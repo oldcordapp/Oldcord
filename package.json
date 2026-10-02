@@ -39,7 +39,7 @@
     "@prisma/client": "^7.9.1",
     "@sapphire/snowflake": "^3.5.5",
     "@vitejs/plugin-react": "^6.0.5",
-    "babel-plugin-react-compiler": "^19.1.0-rc.3",
+    "babel-plugin-react-compiler": "^1.0.0",
     "bcrypt": "^6.0.0",
     "cheerio": "^1.2.0",
     "cookie-parser": "^1.4.7",
@@ -66,7 +66,7 @@
   },
   "devDependencies": {
     "@eslint/css": "^1.4.0",
-    "@eslint/js": "^10.0.1",
+    "@eslint/js": "^9.20.0",
     "@eslint/json": "^2.0.1",
     "@eslint/markdown": "^8.0.3",
     "@types/bcrypt": "^6.0.0",
@@ -84,7 +84,7 @@
     "@types/speakeasy": "^2.0.10",
     "@types/ws": "^8.18.1",
     "dotenv": "^17.4.2",
-    "eslint": "^10.8.0",
+    "eslint": "^9.20.0",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-jsx-a11y": "^6.10.2",
     "eslint-plugin-react": "^7.37.5",
@@ -109,6 +109,9 @@
     "erlpack": "^0.1.4"
   },
   "overrides": {
-    "vite": "npm:rolldown-vite@7.3.1"
+    "vite": "npm:rolldown-vite@7.3.1",
+    "babel-plugin-react-compiler": "^1.0.0",
+    "deepmerge-ts": "^8.0.0",
+    "mysql2": "^3.23.1"
   }
 }

@@ -1,7 +1,7 @@
-import { User, Guild } from '@prisma/client';
-import type session from '../helpers/session.js'; 
-import type { EventEmitter } from 'ws';
+import type { EventEmitter } from 'node:events';
+
 import type { Session } from '../session.ts';
+
 import type { MediaServer } from '@/mrserver.ts';
 
 declare module 'ws' {
