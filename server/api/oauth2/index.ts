@@ -1,10 +1,11 @@
-import { Router } from 'express';
 import type { Request, Response } from "express";
+import { Router } from 'express';
+
 import errors from '../../helpers/errors.js';
 import { logText } from '../../helpers/logger.ts';
+import { OAuthService } from '../services/oauthService.ts';
 import applications from './applications.js';
 import tokens from './tokens.ts';
-import { OAuthService } from '../services/oauthService.ts';
 
 const router = Router({ mergeParams: true });
 
@@ -32,7 +33,7 @@ router.get('/authorize', async (req: Request, res: Response) => {
       scope as string,
       account.id,
       req.is_staff,
-      req.staff_details?.privilege || 0
+      req.staff_details.privilege || 0
     );
 
     return res.status(200).json(oauthDetails);
@@ -53,7 +54,7 @@ router.post('/authorize', async (req: Request, res: Response) => {
     const targetGuildId = bot_guild_id || guild_id;
     const account = req.account;
 
-    let result = await OAuthService.authorizeBotToGuild(client_id as string, targetGuildId, account.id);
+    const result = await OAuthService.authorizeBotToGuild(client_id as string, targetGuildId, account.id);
 
     if (result.status !== 200) {
       return res.status(result.status).json(result);

@@ -35,13 +35,14 @@ JSON.parse = (text: string, reviver?: any): any => {
 };
 
 import cookieParser from 'cookie-parser';
-import express from "express"
 import type { NextFunction, Request, Response } from 'express';
+import express from "express"
 import fs, { existsSync, readFileSync } from 'fs';
 import { createServer, IncomingMessage, Server, ServerResponse } from 'http';
 import https from 'https';
 import { Jimp } from 'jimp';
 import path from 'path';
+
 import router from './api/index.js';
 import gateway from './gateway.ts';
 import errors from './helpers/errors.js';
@@ -57,12 +58,12 @@ const config = globalUtils.config;
 const app = express();
 import { Readable } from 'stream';
 
+import { DatabaseService } from './api/services/databaseService.ts';
+import ctx from './context.ts';
 import emailer from './helpers/emailer.js';
 import mrServer from './mrserver.ts';
-import udpServer from './udpserver.ts';
-import { DatabaseService } from './api/services/databaseService.ts';
 import type { Session } from './types/session.ts';
-import ctx from './context.ts';
+import udpServer from './udpserver.ts';
 
 // TODO: Replace all String() or "as type" conversions with better ones
 
@@ -77,7 +78,7 @@ if (!existsSync(configPath)) {
 
 ctx.config = JSON.parse(readFileSync(configPath, 'utf8'));
 
-globalUtils.config = ctx.config!!;
+globalUtils.config = ctx.config!;
 
 app.set('trust proxy', 1);
 
@@ -122,7 +123,7 @@ if (config.cert_path && config.cert_path !== '' && config.key_path && config.key
 }
 
 //Prepare a HTTP server
-let httpServer: Server<typeof IncomingMessage, typeof ServerResponse> | null = null;
+let httpServer: Server | null = null;
 
 if (certificates) {
   httpServer = https.createServer(certificates);
@@ -131,7 +132,7 @@ else {
   httpServer = createServer();
 }
 
-let gatewayServer: Server<typeof IncomingMessage, typeof ServerResponse> | null = null;
+let gatewayServer: Server | null = null;
 
 if (config.port == config.ws_port) {
   //Reuse the HTTP server
@@ -721,7 +722,7 @@ app.get('/api/users/:userid/avatars/:file', async (req: Request, res: Response) 
       return res.status(404).send('File not found');
     }
 
-    return res.status(200).sendFile(filePath);
+    res.status(200).sendFile(filePath); return;
   } catch (error) {
     logText(error, 'error');
 
@@ -779,7 +780,7 @@ app.get('/launch', (req: Request, res: Response) => {
 );
 
 app.get('/channels/:guildid/:channelid', (_req: Request, res: Response) => {
-  return res.redirect('/');
+  res.redirect('/');
 });
 
 app.get('/instance', (req: Request, res: Response) => {
@@ -810,7 +811,7 @@ app.get(/.*/, (req: Request, res: Response) => {
     }
 
     if (!req.client_build && config.require_release_date_cookie) {
-      return res.redirect('/selector');
+      res.redirect('/selector'); return;
     }
 
     if (!req.cookies.default_client_build || req.cookies.default_client_build !== (config.default_client_build || 'october_5_2017')) {
@@ -822,6 +823,6 @@ app.get(/.*/, (req: Request, res: Response) => {
     res.sendFile(path.join(process.cwd(), 'www_static/assets/bootloader/index.html'));
   } catch (error) {
     logText(error, 'error');
-    return res.redirect('/selector');
+    res.redirect('/selector'); return;
   }
 });

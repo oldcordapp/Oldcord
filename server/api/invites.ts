@@ -1,23 +1,24 @@
+import type { Request, Response } from "express";
 import { Router } from 'express';
+
+import ctx from '../context.ts';
 import errors from '../helpers/errors.ts';
 import { logText } from '../helpers/logger.ts';
-import { cacheForMiddleware, instanceMiddleware, rateLimitMiddleware, inviteMiddleware } from '../helpers/middlewares.ts';
-import type { Request, Response } from "express";
-import { prisma } from '../prisma.ts';
+import { cacheForMiddleware, instanceMiddleware, inviteMiddleware,rateLimitMiddleware } from '../helpers/middlewares.ts';
 import permissions from '../helpers/permissions.ts';
-import ctx from '../context.ts';
-import { AuditLogService } from './services/auditLogService.ts';
+import { prisma } from '../prisma.ts';
 import { AuditLogActionType } from '../types/auditlog.ts';
+import { AuditLogService } from './services/auditLogService.ts';
 import { InviteService } from './services/inviteService.ts';
 
 const router = Router({ mergeParams: true });
 
 //We wont cache stuff like this for everyone because if theyre banned we want the invite to be invalid only for them.
-router.get('/:code', inviteMiddleware, cacheForMiddleware(60 * 30, "private", false), async (req: Request, res: Response) => {
+router.get('/:code', inviteMiddleware, cacheForMiddleware(60 * 30, "private", false), (req: Request, res: Response) => {
   try {
     const invite = req.invite;
 
-    if (!invite) {
+    if (!invite.code) {
       return res.status(404).json(errors.response_404.UNKNOWN_INVITE);
     }
 
@@ -64,7 +65,7 @@ router.delete(
         req.account.id,
         invite.code, 
         AuditLogActionType.INVITE_DELETE,
-        req.headers['x-audit-log-reason'] as string ?? null,
+        req.headers['x-audit-log-reason'] as string || null,
         auditChanges,
         {}
       );
@@ -113,20 +114,23 @@ router.post(
 
       const limits = ctx.config?.limits;
 
-      if (!limits || !limits['guilds_per_account']) {
-        throw 'Failed to get configured limits for useInvite route';
+      if (!limits?.guilds_per_account) {
+        return res.status(400).json({
+          code: 400,
+          message: 'Failed to get configured limits for useInvite route'
+        })
       }
 
-      const guildsPerAccountLimit = limits['guilds_per_account'];
+      const guildsPerAccountLimit = limits.guilds_per_account;
       
       if (usersGuild >= guildsPerAccountLimit.max) {
         return res.status(404).json({
           code: 404,
-          message: `Maximum number of guilds exceeded for this instance (${guildsPerAccountLimit.max})`,
+          message: `Maximum number of guilds exceeded for this instance (${guildsPerAccountLimit.max.toString()})`,
         });
       }
 
-      let result = await InviteService.useInvite(invite.code, sender.id);
+      const result = await InviteService.useInvite(invite.code, sender.id);
 
       if ('status' in result) {
          return res.status(result.status).json({

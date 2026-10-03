@@ -1,17 +1,18 @@
 import { murmur3 } from 'murmurhash-js';
+import type { WebSocket } from 'ws';
+
+import { PUBLIC_USER_SELECT } from '../api/services/accountService.ts';
+import { GuildService } from '../api/services/guildService.ts';
+import ctx from '../context.ts';
+import { prisma } from '../prisma.ts';
+import type { Channel } from '../types/channel.ts';
+import type { Member } from '../types/member.ts';
+import type { StatusType } from '../types/presence.ts';
+import type { Role } from '../types/role.ts';
+import type { Session } from '../types/session.ts';
 import dispatcher from './dispatcher.ts';
 import globalUtils from './globalutils.ts';
-import { GuildService } from '../api/services/guildService.ts';
 import permissions from './permissions.ts';
-import type { WebSocket } from 'ws';
-import type { Session } from '../types/session.ts';
-import type { Channel } from '../types/channel.ts';
-import type { Role } from '../types/role.ts';
-import type { Member } from '../types/member.ts';
-import ctx from '../context.ts';
-import type { StatusType } from '../types/presence.ts';
-import { prisma } from '../prisma.ts';
-import { PUBLIC_USER_SELECT } from '../api/services/accountService.ts';
 
 const lazyRequest = {
   getSortedList: async (guild_id: string): Promise<Member[]> => {
@@ -33,7 +34,7 @@ const lazyRequest = {
       }
     });
 
-    if (!guild_members || !guild_members.length) {
+    if (!guild_members?.length) {
       return [];
     }
 
@@ -157,11 +158,11 @@ const lazyRequest = {
   computeMemberList: async (guild_id: string, channel_id: string, ranges: [number, number], bypassPerms = false): Promise<any> => {
 
     function arrayPartition<T>(array: T[], callback: (elem: T) => boolean): [T[], T[]] {
-      return array.reduce(
+      return array.reduce<[T[], T[]]>(
         ([pass, fail], elem): [T[], T[]] => {
           return callback(elem) ? [[...pass, elem], fail] : [pass, [...fail, elem]];
         },
-        [[], []] as [T[], T[]],
+        [[], []],
       );
     }
 
@@ -195,7 +196,7 @@ const lazyRequest = {
       }
     });
 
-    if (!guildData || !guildData.channels[0]) return { ops: [], groups: [], items: [], count: 0 };
+    if (!guildData?.channels[0]) return { ops: [], groups: [], items: [], count: 0 };
 
     const channel = guildData.channels[0];
     const roles = guildData.roles;
@@ -313,7 +314,7 @@ const lazyRequest = {
     };
   },
   clearGuildSubscriptions: (session: Session, guildId: string) => {
-    if (session.subscriptions && session.subscriptions[guildId]) {
+    if (session.subscriptions?.[guildId]) {
       delete session.subscriptions[guildId];
     }
 
@@ -326,7 +327,7 @@ const lazyRequest = {
     }
   },
   handleMembersSync: async (session: Session, channel: Channel, guild_id: string, subData: any) => {
-    if (!subData || !subData.ranges) {
+    if (!subData?.ranges) {
       return;
     }
 

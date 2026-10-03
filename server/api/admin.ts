@@ -1,22 +1,22 @@
-import { Router, type Request, type Response } from 'express';
-import type { Prisma } from '../generated/prisma/client/client.ts';
+import { type Request, type Response,Router } from 'express';
 
+import type { Prisma } from '../generated/prisma/client/client.ts';
 import { logText } from '../helpers/logger.ts';
 import { staffAccessMiddleware, userMiddleware } from '../helpers/middlewares.ts';
 const router = Router({ mergeParams: true });
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import ctx from '../context.ts';
 import dispatcher from '../helpers/dispatcher.ts';
 import errors from '../helpers/errors.ts';
 import globalUtils from '../helpers/globalutils.ts';
-import { prisma } from '../prisma.ts';
 import { deconstruct, generate } from '../helpers/snowflake.ts';
+import { prisma } from '../prisma.ts';
+import type { Account } from '../types/account.ts';
+import { type StaffAuditLogEntry,StaffPrivilegeLevel } from '../types/staff.ts';
 import type { User } from '../types/user.ts';
 import { GuildService } from './services/guildService.ts';
-import type { Account } from '../types/account.ts';
-import { StaffPrivilegeLevel, type StaffAuditLogEntry } from '../types/staff.ts';
-import ctx from '../context.ts';
 
 /**
  * GET /users/:userid
@@ -409,8 +409,8 @@ router.post('/users/:userid/moderate/disable', staffAccessMiddleware(3), userMid
         return false;
       } // Safety net
 
-      let disabled_until = until ?? 'FOREVER';
-      let disabled_reason = req.body.disabled_reason || audit_log_reason;
+      const disabled_until = until ?? 'FOREVER';
+      const disabled_reason = req.body.disabled_reason || audit_log_reason;
 
       await prisma.user.update({
         where: {

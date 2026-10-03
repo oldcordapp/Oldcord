@@ -5,13 +5,14 @@ import globalUtils from '../helpers/globalutils.ts';
 import { logText } from '../helpers/logger.ts';
 import { cacheForMiddleware, guildPermissionsMiddleware, memberMiddleware, rateLimitMiddleware } from '../helpers/middlewares.ts';
 const router = Router({ mergeParams: true });
-import errors from '../helpers/errors.ts';
 import type { Request, Response } from "express";
+
+import errors from '../helpers/errors.ts';
+import lazyRequest from '../helpers/lazyRequest.ts';
 import { prisma } from '../prisma.ts';
+import { AuditLogActionType } from '../types/auditlog.ts';
 import type { User } from '../types/user.ts';
 import { AuditLogService } from './services/auditLogService.ts';
-import { AuditLogActionType } from '../types/auditlog.ts';
-import lazyRequest from '../helpers/lazyRequest.ts';
 
 //to-do move to use a service
 
@@ -113,7 +114,7 @@ router.put(
         await dispatcher.dispatchEventInGuild(req.guild.id, 'GUILD_MEMBER_REMOVE', {
           type: 'ban',
           moderator: globalUtils.miniUserObject(sender),
-          user: globalUtils.miniUserObject(member?.user as User),
+          user: globalUtils.miniUserObject(member?.user),
           guild_id: String(req.params.guildid),
         });
 
@@ -132,7 +133,7 @@ router.put(
 
           cutoffDate.setDate(cutoffDate.getDate() - deleteMessageDays);
 
-          let messages = await prisma.message.findMany({
+          const messages = await prisma.message.findMany({
             where: {
               guild_id: req.params.guildid as string,
               author_id: member?.user.id,
@@ -143,7 +144,7 @@ router.put(
           });
 
           if (messages.length > 0) {
-            for (var message of messages) {
+            for (const message of messages) {
               const deleteResult = await prisma.message.delete({
                 where: { message_id: message.message_id }
               }).catch(() => null);
@@ -167,7 +168,7 @@ router.put(
 
       await dispatcher.dispatchEventToAllPerms(req.params.guildid as string, null, "BAN_MEMBERS", "GUILD_BAN_ADD", {
         guild_id: req.params.guildid,
-        user: globalUtils.miniUserObject(member?.user as User),
+        user: globalUtils.miniUserObject(member?.user),
       });
 
       return res.status(204).send();

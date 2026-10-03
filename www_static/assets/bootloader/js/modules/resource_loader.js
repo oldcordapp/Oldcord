@@ -119,7 +119,6 @@ export class ResourceLoader {
             if (srcValue.startsWith('blob:')) {
               blobUrl = srcValue;
             }
-            return true;
           },
           configurable: true,
         });
@@ -146,7 +145,6 @@ export class ResourceLoader {
             if (hrefValue.startsWith('blob:')) {
               blobUrl = hrefValue;
             }
-            return true;
           },
           configurable: true,
         });
@@ -201,7 +199,7 @@ export class ResourceLoader {
     let match;
 
     while ((match = this.chunkRegex.exec(content)) !== null) {
-      const [_, id, hash] = match;
+      const [, id, hash] = match;
       if (!urlsByHash.has(hash)) {
         urlsByHash.set(hash, [
           `/assets/${id}.${hash}.js`,
@@ -274,7 +272,7 @@ export class ResourceLoader {
       utils.loadLog(`Successfully patched chunk: ${normalizedUrl}`);
       return true;
     } catch (error) {
-      utils.loadLog(`Failed to load chunk ${normalizedUrl}`, 'error');
+      utils.loadLog(`Failed to load chunk ${normalizedUrl}: ${error}`, 'error');
       return false;
     }
   }

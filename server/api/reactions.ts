@@ -1,14 +1,14 @@
-import { Router, type Request, type Response } from 'express';
+import { type Request, type Response,Router } from 'express';
 
 import dispatcher from '../helpers/dispatcher.ts';
 import errors from '../helpers/errors.ts';
 import { logText } from '../helpers/logger.ts';
 import { cacheForMiddleware, channelPermissionsMiddleware, rateLimitMiddleware, userMiddleware } from '../helpers/middlewares.ts';
-import { MessageService } from './services/messageService.ts';
-import { ChannelType } from '../types/channel.ts';
 import permissions from '../helpers/permissions.ts';
 import { prisma } from '../prisma.ts';
+import { ChannelType } from '../types/channel.ts';
 import { PUBLIC_USER_SELECT } from './services/accountService.ts';
+import { MessageService } from './services/messageService.ts';
 
 const router = Router({ mergeParams: true });
 
@@ -23,13 +23,13 @@ router.delete(
       const channel = req.channel;
       const guild = req.guild;
 
-      if (channel.type != ChannelType.DM && channel.type != ChannelType.GROUPDM && !guild) {
+      if (channel.type != ChannelType.DM && channel.type != ChannelType.GROUPDM) {
         return res.status(404).json(errors.response_404.UNKNOWN_CHANNEL);
       }
 
       const message = req.message;
 
-      if (guild && guild.exclusions?.includes('reactions')) {
+      if (guild.exclusions?.includes('reactions')) {
         return res.status(400).json({
           code: 400,
           message: 'Reactions are disabled in this server due to its maximum support',
@@ -67,7 +67,7 @@ router.delete(
         },
       };
 
-      if (guild)
+      if (guild.id)
         await dispatcher.dispatchEventInChannel(
           req.guild.id,
           channel.id,
@@ -99,13 +99,13 @@ router.delete(
       const channel = req.channel;
       const guild = req.guild;
 
-      if (channel.type != ChannelType.DM && channel.type != ChannelType.GROUPDM && !guild) {
+      if (channel.type != ChannelType.DM && channel.type != ChannelType.GROUPDM) {
         return res.status(404).json(errors.response_404.UNKNOWN_CHANNEL);
       }
 
       const message = req.message;
 
-      if (guild && guild.exclusions?.includes('reactions')) {
+      if (guild.exclusions?.includes('reactions')) {
         return res.status(400).json({
           code: 400,
           message: 'Reactions are disabled in this server due to its maximum support',
@@ -143,7 +143,7 @@ router.delete(
         },
       };
 
-      if (guild)
+      if (guild.id)
         await dispatcher.dispatchEventInChannel(
           req.guild.id,
           channel.id,
@@ -173,13 +173,13 @@ router.put(
       const channel = req.channel;
       const guild = req.guild;
 
-      if (channel.type != ChannelType.DM && channel.type != ChannelType.GROUPDM && !guild) {
+      if (channel.type != ChannelType.DM && channel.type != ChannelType.GROUPDM) {
         return res.status(404).json(errors.response_404.UNKNOWN_CHANNEL);
       }
 
       const message = req.message;
 
-      if (guild && guild.exclusions?.includes('reactions')) {
+      if (guild.exclusions?.includes('reactions')) {
         return res.status(400).json({
           code: 400,
           message: 'Reactions are disabled in this server due to its maximum support',
@@ -240,7 +240,7 @@ router.put(
         },
       };
 
-      if (guild)
+      if (guild.id)
         await dispatcher.dispatchEventInChannel(
           req.guild.id,
           channel.id,
@@ -263,13 +263,13 @@ router.get('/:urlencoded', cacheForMiddleware(60 * 5, "private", false), async (
     const channel = req.channel;
     const guild = req.guild;
 
-    if (channel.type != ChannelType.DM && channel.type != ChannelType.GROUPDM && !guild) {
+    if (channel.type != ChannelType.DM && channel.type != ChannelType.GROUPDM) {
       return res.status(404).json(errors.response_404.UNKNOWN_CHANNEL);
     }
 
     const message = req.message;
 
-    if (guild && guild.exclusions?.includes('reactions')) {
+    if (guild.exclusions?.includes('reactions')) {
       return res.status(400).json({
         code: 400,
         message: 'Reactions are disabled in this server due to its maximum support',
@@ -286,22 +286,27 @@ router.get('/:urlencoded', cacheForMiddleware(60 * 5, "private", false), async (
       dispatch_name = encoded;
     }
 
-    let queryLimit = req.query.limit as string;
+    const queryLimit = req.query.limit as string;
     let limit = parseInt(queryLimit);
 
     if (limit > 100 || !limit) {
       limit = 100;
     }
 
-    const reactions = message.reactions!!;
+    const reactions = message.reactions;
     const filteredReactions = reactions?.filter(
       (x) => x.emoji.name == dispatch_name && x.emoji.id == id,
     );
 
-    const userIds = [...new Set(filteredReactions!!.map(r => r.user_id!!))];
+    const userIds = [
+      ...new Set(
+        filteredReactions?.map((r) => r.user_id)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    ];
     const users = await prisma.user.findMany({
       where: {
-        id: { in: userIds }
+        id: { in: userIds  }
       },
       select: PUBLIC_USER_SELECT
     });

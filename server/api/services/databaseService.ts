@@ -1,5 +1,5 @@
-import { prisma } from "../../prisma.ts";
 import { logText } from "../../helpers/logger.ts";
+import { prisma } from "../../prisma.ts";
 
 export const DatabaseService = {
     setup: async () => {

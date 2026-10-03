@@ -1,26 +1,26 @@
+import { compareSync, genSalt, hash } from 'bcrypt';
 import { createHmac, randomBytes } from 'crypto';
+import type { Request } from "express"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
+import type { WebSocket } from "ws";
 import { z } from 'zod';
 
+import { MessageService } from '../api/services/messageService.ts';
+import ctx from '../context.ts';
+import { prisma } from "../prisma.ts";
+import type { Account } from '../types/account.ts';
+import type { Bot } from '../types/bot.ts';
+import { type Channel, ChannelType, type PermissionOverwrite } from '../types/channel.ts';
+import type { Config } from '../types/config.ts';
+import type { GuildRegion } from '../types/guild.ts';
+import type { Presence } from '../types/presence.ts';
+import { RelationshipType } from '../types/relationship.ts';
+import type { User } from '../types/user.ts';
 import encode from './base64url.js';
 import dispatcher from './dispatcher.js';
 import { logText } from './logger.ts';
-import { generate } from './snowflake.js';
-import { prisma } from "../prisma.ts";
 import md5 from './md5.ts';
-import { compareSync, genSalt, hash } from 'bcrypt';
-import type { Request } from "express"
-import type { GuildRegion } from '../types/guild.ts';
-import type { Config } from '../types/config.ts';
-import type { User } from '../types/user.ts';
-import type { Account } from '../types/account.ts';
-import { ChannelType, type Channel, type PermissionOverwrite } from '../types/channel.ts';
-import type { Bot } from '../types/bot.ts';
-import ctx from '../context.ts';
-import { RelationshipType } from '../types/relationship.ts';
-import { MessageService } from '../api/services/messageService.ts';
-import type { Presence } from '../types/presence.ts';
-import type { WebSocket } from "ws";
+import { generate } from './snowflake.js';
 
 const SuperPropsSchema = z.object({
   os: z.string().min(1),
@@ -138,7 +138,7 @@ const globalUtils = {
         new_avatar = avatar;
       }
 
-      let userCount = await prisma.user.count({
+      const userCount = await prisma.user.count({
         where: {
           username: new_username
         }
@@ -189,7 +189,7 @@ const globalUtils = {
         new_username != account.username ||
         new_discriminator != account.discriminator
       ) {
-        if (new_avatar != null && new_avatar.includes('data:image/')) {
+        if (new_avatar?.includes('data:image/')) {
           const extension = new_avatar.split('/')[1].split(';')[0];
           const imgData = new_avatar.replace(`data:image/${extension};base64,`, '');
           const name = generateString(30);
@@ -246,7 +246,7 @@ const globalUtils = {
             token: new_token
           }
         });
-      } else if (new_avatar != null && new_avatar.includes('data:image/')) {
+      } else if (new_avatar?.includes('data:image/')) {
         const extension = new_avatar.split('/')[1].split(';')[0];
         const imgData = new_avatar.replace(`data:image/${extension};base64,`, '');
         const name = generateString(30);
@@ -283,7 +283,7 @@ const globalUtils = {
     }
   },
   generateGatewayURL: (req: Request | null): string => {
-    let host = req?.headers['host'];
+    let host = req?.headers.host;
 
     if (host && _config.includePortInWsUrl) {
       host = host.split(':')[0];
@@ -641,7 +641,7 @@ const globalUtils = {
 
     let ret = '';
 
-    for (var overwrite of overwrites) {
+    for (const overwrite of overwrites) {
       ret += `${globalUtils.SerializeOverwriteToString(overwrite)}:`;
     }
 
@@ -941,7 +941,7 @@ const globalUtils = {
     return result;
   },
   pingPrivateChannel: async (channel: any) => {
-    if (!channel || !channel.recipients) return;
+    if (!channel?.recipients) return;
 
     await Promise.all(
       channel.recipients.map((recipient: any) =>
@@ -1136,7 +1136,7 @@ const globalUtils = {
       bot: true
     };
   },
-  getChannelMessages: async (channel_id: string, requester_id: string, limit: number = 25, before_id?: string | null, after_id?: string | null, includeReactions: boolean = false) => {
+  getChannelMessages: async (channel_id: string, requester_id: string, limit = 25, before_id?: string | null, after_id?: string | null, includeReactions = false) => {
     try {
       const where: any = { channel_id };
 
@@ -1175,7 +1175,7 @@ const globalUtils = {
       const userMap = new Map(users.map(u => [u.id, u]));
 
       const finalMessages = await Promise.all(messages.map(async (msg) => {
-        let isWebhook: boolean = msg.author_id!.startsWith('WEBHOOK_');
+        const isWebhook: boolean = msg.author_id!.startsWith('WEBHOOK_');
         let author: any = null;
 
         if (isWebhook) {

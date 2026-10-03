@@ -2,6 +2,8 @@ import express from 'express';
 
 import { authMiddleware, instanceMiddleware } from '../helpers/middlewares.ts';
 const app = express();
+import type { Request, Response } from "express";
+
 import { generateGatewayURL } from '../helpers/globalutils.ts';
 import activities from './activities.ts';
 import admin from './admin.ts';
@@ -11,8 +13,8 @@ import connections from './connections.ts';
 import entitlements from './entitlements.ts';
 import gifs from './gifs.ts';
 import guilds from './guilds.js';
-import integrations from './integrations.ts';
 import hypesquad from "./hypesquad.ts";
+import integrations from './integrations.ts';
 import invites from './invites.js';
 import oauth2 from './oauth2/index.ts';
 import reports from './reports.ts';
@@ -23,7 +25,6 @@ import tutorial from './tutorial.ts';
 import users from './users/index.ts';
 import voice from './voice.ts';
 import webhooks from './webhooks.js';
-import type { Request, Response } from "express";
 
 
 app.use('/auth', auth);

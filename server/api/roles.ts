@@ -1,21 +1,20 @@
+import type { Request, Response } from "express";
 import { Router } from 'express';
 
+import ctx from '../context.ts';
 import dispatcher from '../helpers/dispatcher.ts';
 import errors from '../helpers/errors.ts';
 import globalUtils from '../helpers/globalutils.ts';
 import { logText } from '../helpers/logger.ts';
 import { guildPermissionsMiddleware, rateLimitMiddleware, roleMiddleware } from '../helpers/middlewares.ts';
-import { RoleService } from './services/roleService.ts';
-import type { Request, Response } from "express";
-import type { User } from '../types/user.ts';
 import { prisma } from '../prisma.ts';
-import ctx from '../context.ts';
+import { AuditLogActionType, type AuditLogChange } from '../types/auditlog.ts';
 import { AuditLogService } from './services/auditLogService.ts';
-import { AuditLogActionType } from '../types/auditlog.ts';
+import { RoleService } from './services/roleService.ts';
 
 const router = Router({ mergeParams: true });
 
-router.get('/:roleid', roleMiddleware, async (req: Request, res: Response) => {
+router.get('/:roleid', roleMiddleware, (req: Request, res: Response) => {
   return res.status(200).json(req.role);
 });
 
@@ -31,7 +30,7 @@ router.patch(
       const guild = req.guild;
       const roles = guild.roles;
 
-      if (!roles || !roles.length || roles.length === 0) {
+      if (!roles?.length || roles.length === 0) {
         return res.status(404).json(errors.response_404.UNKNOWN_ROLE);
       }
 
@@ -46,11 +45,14 @@ router.patch(
 
       const limits = ctx.config?.limits;
 
-      if (!limits || !limits['role_name']) {
-          throw 'Failed to get configured min-max limits for role_name length'
+      if (!limits?.role_name) {
+          return res.status(400).json({
+            code: 400,
+            message: "Failed to get configured min-max limits for role_name length"
+          });
       }
 
-      const roleNameLimit = limits['role_name'];
+      const roleNameLimit = limits.role_name;
 
       if (
         req.body.name.length < roleNameLimit.min ||
@@ -58,11 +60,11 @@ router.patch(
       ) {
         return res.status(400).json({
           code: 400,
-          name: `Must be between ${roleNameLimit.min} and ${roleNameLimit.max} characters.`,
+          name: `Must be between ${roleNameLimit.min.toString()} and ${roleNameLimit.max.toString()} characters.`,
         });
       }
 
-      const auditChanges: any[] = [];
+      const auditChanges: AuditLogChange[] = [];
       const fields = ['name', 'color', 'hoist', 'mentionable', 'permissions'];
 
       for (const key of fields) {
@@ -84,7 +86,7 @@ router.patch(
           req.account.id,
           role.id,
           AuditLogActionType.ROLE_UPDATE,
-          req.headers['x-audit-log-reason'] as string ?? null,
+          req.headers['x-audit-log-reason'] as string || null,
           auditChanges,
           {}
         );
@@ -148,7 +150,7 @@ router.delete(
         req.account.id,
         role.id,
         AuditLogActionType.ROLE_DELETE,
-        req.headers['x-audit-log-reason'] as string ?? null,
+        req.headers['x-audit-log-reason'] as string || null,
         auditChanges,
         {}
       );
@@ -164,15 +166,15 @@ router.delete(
         role_id: req.params.roleid,
       });
 
-      if (members_with_role!.length > 0) {
-        for (var member_with_role of members_with_role!!) {
+      if (members_with_role && members_with_role.length > 0) {
+        for (const member_with_role of members_with_role) {
           let member_with_roles = member_with_role.roles;
 
           member_with_roles = member_with_roles.filter((x) => x !== role.id);
 
           await dispatcher.dispatchEventInGuild(guild.id, 'GUILD_MEMBER_UPDATE', {
             roles: member_with_roles,
-            user: globalUtils.miniUserObject(member_with_role.user as User),
+            user: globalUtils.miniUserObject(member_with_role.user),
             guild_id: guild.id,
             nick: member_with_role.nick,
           });
@@ -256,16 +258,19 @@ router.post(
       const guild = req.guild;
       const limits = ctx.config?.limits;
 
-      if (!limits || !limits['role_name']) {
-          throw 'Failed to get configured limits for createRole route'
+      if (!limits?.role_name) {
+          return res.status(400).json({
+            code: 400,
+            message: "Failed to get configured limits for createRole route"
+          });
       }
 
-      const rolesPerGuildLimit = limits['role_name'];
+      const rolesPerGuildLimit = limits.role_name;
 
-      if (guild.roles!.length >= rolesPerGuildLimit.max) {
+      if (guild.roles && guild.roles.length >= rolesPerGuildLimit.max) {
         return res.status(400).json({
           code: 400,
-          message: `Maximum number of roles per guild exceeded (${rolesPerGuildLimit.max})`,
+          message: `Maximum number of roles per guild exceeded (${rolesPerGuildLimit.max.toString()})`,
         });
       }
 
@@ -288,7 +293,7 @@ router.post(
         req.account.id,
         role.id,
         AuditLogActionType.ROLE_CREATE,
-        req.headers['x-audit-log-reason'] as string ?? null,
+        req.headers['x-audit-log-reason'] as string || null,
         auditChanges,
         {}
       );

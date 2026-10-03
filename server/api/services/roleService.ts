@@ -1,6 +1,6 @@
-import { prisma } from "../../prisma.ts";
 import { logText } from "../../helpers/logger.ts";
 import Snowflake from "../../helpers/snowflake.ts";
+import { prisma } from "../../prisma.ts";
 import type { Role } from "../../types/role.ts";
 
 export const RoleService = {
@@ -30,7 +30,7 @@ export const RoleService = {
                 color: newRole.color,
                 hoist: newRole.hoist,
                 mentionable: newRole.mentionable,
-            } as Role;
+            };
         } catch (error) {
             logText(error, 'error');
             return null;
@@ -94,7 +94,7 @@ export const RoleService = {
                 color: role.color,
                 hoist: role.hoist,
                 mentionable: role.mentionable,
-            } as Role));
+            }));
         } catch (error) {
             logText(error, 'error');
             return [];

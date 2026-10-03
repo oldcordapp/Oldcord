@@ -1,8 +1,11 @@
-import { Router, type Request, type Response } from 'express';
+import { type Request, type Response,Router } from 'express';
+import type { WebSocket } from "ws";
 
+import ctx from '../context.ts';
 import dispatcher from '../helpers/dispatcher.ts';
 import errors from '../helpers/errors.ts';
 import globalUtils from '../helpers/globalutils.ts';
+import lazyRequest from '../helpers/lazyRequest.ts';
 import { logText } from '../helpers/logger.ts';
 import {
   cacheForMiddleware,
@@ -13,21 +16,18 @@ import {
   rateLimitMiddleware,
   recipientMiddleware,
 } from '../helpers/middlewares.ts';
+import permissions from '../helpers/permissions.ts';
+import { prisma } from '../prisma.ts';
+import { AuditLogActionType, type AuditLogChange } from '../types/auditlog.ts';
+import { type Channel,ChannelType } from '../types/channel.ts';
+import { MessageType } from '../types/message.ts';
 import messages from './messages.js';
 import pins from './pins.js';
-import { ChannelService } from './services/channelService.ts';
-import { MessageService } from './services/messageService.ts';
-import { InviteService } from './services/inviteService.ts';
-import { WebhookService } from './services/webhookService.ts';
-import lazyRequest from '../helpers/lazyRequest.ts';
-import { ChannelType, type Channel } from '../types/channel.ts';
-import { MessageType } from '../types/message.ts';
-import ctx from '../context.ts';
-import permissions from '../helpers/permissions.ts';
 import { AuditLogService } from './services/auditLogService.ts';
-import { AuditLogActionType, type AuditLogChange } from '../types/auditlog.ts';
-import type { WebSocket } from "ws";
-import { prisma } from '../prisma.ts';
+import { ChannelService } from './services/channelService.ts';
+import { InviteService } from './services/inviteService.ts';
+import { MessageService } from './services/messageService.ts';
+import { WebhookService } from './services/webhookService.ts';
 
 const router = Router({ mergeParams: true });
 
@@ -56,7 +56,7 @@ router.post(
       const channel = req.channel;
       const account = req.account;
 
-      var payload = {
+      const payload = {
         channel_id: req.params.channelid,
         guild_id: channel.guild_id,
         user_id: account.id,
@@ -118,11 +118,11 @@ router.patch(
 
       const limits = ctx.config?.limits;
 
-      if (!limits || !limits['channel_name']) {
+      if (!limits?.channel_name) {
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
       }
 
-      const channelNameLimit = limits['channel_name'];
+      const channelNameLimit = limits.channel_name;
 
       if (
         req.body.name &&
@@ -336,11 +336,11 @@ router.post(
       const channel = req.channel;
       const limits = ctx.config?.limits;
 
-      if (!limits || !limits['invites_per_guild']) {
+      if (!limits?.invites_per_guild) {
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
       }
 
-      const invitesPerGuildLimit = limits['invites_per_guild'];
+      const invitesPerGuildLimit = limits.invites_per_guild;
 
       if (ctx.config?.instance.flags.includes('NO_INVITE_CREATION')) {
         return res.status(400).json({
@@ -358,11 +358,11 @@ router.post(
         });
       }
 
-      let max_age = (req.body.max_age as number | undefined) || 0;
-      let max_uses = (req.body.max_uses as number | undefined) || 0;
-      let temporary = (req.body.temporary as boolean | undefined) ?? false;
-      let xkcdpass = (req.body.xkcdpass as boolean | undefined) ?? false;
-      let regenerate = (req.body.regenerate as boolean | undefined) ?? true;
+      const max_age = (req.body.max_age as number | undefined) || 0;
+      const max_uses = (req.body.max_uses as number | undefined) || 0;
+      const temporary = (req.body.temporary as boolean | undefined) ?? false;
+      const xkcdpass = (req.body.xkcdpass as boolean | undefined) ?? false;
+      const regenerate = (req.body.regenerate as boolean | undefined) ?? true;
 
       if (!channel.guild_id) {
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
@@ -497,7 +497,7 @@ router.put(
   async (req: Request, res: Response) => {
     try {
       const id = req.params.id as string;
-      let type = req.body.type ?? 'role';
+      const type = req.body.type ?? 'role';
 
       if (type != 'member' && type != 'role') {
         return res.status(400).json({
@@ -511,8 +511,8 @@ router.put(
         });
       } //cbf so im just doing what discord does
 
-      let channel: Channel | null = req.channel;
-      let guild = req.guild;
+      const channel: Channel | null = req.channel;
+      const guild = req.guild;
 
       const channel_overwrites = await ChannelService.getChannelPermissionOverwrites(
         channel.id
@@ -639,7 +639,7 @@ router.delete(
     try {
       const id = req.params.id;
 
-      let channel: Channel | null = req.channel;
+      const channel: Channel | null = req.channel;
 
       const channel_overwrites = await ChannelService.getChannelPermissionOverwrites(
         channel.id
@@ -806,7 +806,7 @@ router.delete(
       //Remove recipient
       channel.recipients = channel.recipients?.filter((recip) => recip.id !== recipient.id);
 
-      if (!(await ChannelService.updateChannelRecipients(channel.id, channel.recipients!!.map((recipient) => recipient.id))))
+      if (!(await ChannelService.updateChannelRecipients(channel.id, channel.recipients!.map((recipient) => recipient.id))))
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
 
       //Notify everyone else
@@ -889,7 +889,7 @@ router.delete(
 
           //handover logic
           if (channel.owner_id === sender.id && newRecipientsList!.length > 0) {
-            const newOwnerId = newRecipientsList!![0].id;
+            const newOwnerId = newRecipientsList![0].id;
 
             channel.owner_id = newOwnerId;
 
@@ -901,7 +901,7 @@ router.delete(
             return res.status(204).send(); //delete group channel to free up the db
           }
 
-          if (!(await ChannelService.updateChannelRecipients(channel.id, newRecipientsList?.map((recipient) => recipient.id)!!)))
+          if (!(await ChannelService.updateChannelRecipients(channel.id, newRecipientsList?.map((recipient) => recipient.id)!)))
            return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
 
           await dispatcher.dispatchEventInPrivateChannel(channel.id, 'CHANNEL_UPDATE', function (socket: WebSocket) {
@@ -943,7 +943,7 @@ router.delete(
         }
         
         await AuditLogService.insertEntry(
-          channel.guild_id!!,
+          channel.guild_id!,
           req.account.id,
           channel.id,
           AuditLogActionType.CHANNEL_DELETE,

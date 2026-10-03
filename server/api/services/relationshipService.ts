@@ -1,11 +1,11 @@
-import { RelationshipType, type Relationship } from "../../types/relationship.ts";
-import { prisma } from "../../prisma.ts";
+import dispatcher from "../../helpers/dispatcher.ts";
 import globalUtils from "../../helpers/globalutils.ts";
 import { logText } from "../../helpers/logger.ts";
+import { prisma } from "../../prisma.ts";
+import type { AccountSettings } from "../../types/account.ts";
+import { type Relationship,RelationshipType } from "../../types/relationship.ts";
 import type { User } from "../../types/user.ts";
 import { GuildService } from "./guildService.ts";
-import type { AccountSettings } from "../../types/account.ts";
-import dispatcher from "../../helpers/dispatcher.ts";
 
 export const RelationshipService = {
     async getRelationshipsByUserId(userId: string): Promise<Relationship[]> {

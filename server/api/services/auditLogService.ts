@@ -1,9 +1,9 @@
-import { prisma } from "../../prisma.ts";
+import dispatcher from "../../helpers/dispatcher.ts";
+import globalUtils from "../../helpers/globalutils.ts";
 import Snowflake from "../../helpers/snowflake.ts";
+import { prisma } from "../../prisma.ts";
 import { type AuditLogChange, type AuditLogEntry, type AuditLogOptions } from "../../types/auditlog.ts";
 import { AccountService } from "./accountService.ts";
-import globalUtils from "../../helpers/globalutils.ts";
-import dispatcher from "../../helpers/dispatcher.ts";
 
 export const AuditLogService = {
     async insertEntry(guildId: string, userId: string, targetId: string | null, actionType: number, reason: string | null, changes: AuditLogChange[], options: AuditLogOptions): Promise<AuditLogEntry> {
@@ -32,7 +32,7 @@ export const AuditLogService = {
             reason: reason ?? null,
         };
 
-        let entrySend = {
+        const entrySend = {
             ...entry,
             guild_id: guildId
         };

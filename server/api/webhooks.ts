@@ -1,4 +1,4 @@
-import { Router, type Request, type Response } from 'express';
+import { type Request, type Response,Router } from 'express';
 import { copyFileSync, existsSync, mkdirSync, promises } from 'fs';
 
 import dispatcher from '../helpers/dispatcher.ts';
@@ -8,14 +8,14 @@ import { logText } from '../helpers/logger.ts';
 import md5 from '../helpers/md5.ts';
 import { authMiddleware, guildPermissionsMiddleware, webhookMiddleware } from '../helpers/middlewares.ts';
 import Snowflake from '../helpers/snowflake.ts';
-import { ChannelService } from './services/channelService.ts';
-import { WebhookService } from './services/webhookService.ts';
+import { AuditLogActionType } from '../types/auditlog.ts';
 import type { Embed } from '../types/embed.ts';
-import { MessageService } from './services/messageService.ts';
-import { GuildService } from './services/guildService.ts';
 import type { WebhookOverride } from '../types/webhook.ts';
 import { AuditLogService } from './services/auditLogService.ts';
-import { AuditLogActionType } from '../types/auditlog.ts';
+import { ChannelService } from './services/channelService.ts';
+import { GuildService } from './services/guildService.ts';
+import { MessageService } from './services/messageService.ts';
+import { WebhookService } from './services/webhookService.ts';
 
 const router = Router({ mergeParams: true });
 
@@ -167,8 +167,8 @@ router.post('/:webhookid/:webhooktoken', webhookMiddleware, async (req: Request,
 
           let extension = contentType?.split('/')[1];
 
-          var name = globalUtils.generateString(30);
-          var name_hash = md5(name);
+          const name = globalUtils.generateString(30);
+          const name_hash = md5(name);
 
           if (extension == 'jpeg') {
             extension = 'jpg';
@@ -214,7 +214,7 @@ router.post('/:webhookid/:webhooktoken', webhookMiddleware, async (req: Request,
         if (embed.timestamp) embedObj.timestamp = embed.timestamp;
 
         if (embed.author) {
-          const icon = proxyUrl(embed.author.icon_url!!);
+          const icon = proxyUrl(embed.author.icon_url!);
 
           embedObj.author = {
             name: embed.author.name ?? null,
@@ -244,7 +244,7 @@ router.post('/:webhookid/:webhooktoken', webhookMiddleware, async (req: Request,
         }
 
         if (embed.footer) {
-          const footerIcon = proxyUrl(embed.footer.icon_url!!);
+          const footerIcon = proxyUrl(embed.footer.icon_url!);
 
           embedObj.footer = {
             text: embed.footer.text ?? null,

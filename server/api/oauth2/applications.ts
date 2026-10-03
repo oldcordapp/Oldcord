@@ -1,13 +1,13 @@
-import { Router } from 'express';
 import type { Request, Response } from 'express';
+import { Router } from 'express';
 
 import { logText } from '../../helpers/logger.ts';
 const router = Router({ mergeParams: true });
 import errors from '../../helpers/errors.ts';
+import { applicationMiddleware } from '../../helpers/middlewares.ts';
 import { prisma } from '../../prisma.ts';
 import { OAuthService } from '../services/oauthService.ts';
 import { UploadService } from '../services/uploadService.ts';
-import { applicationMiddleware } from '../../helpers/middlewares.ts';
 
 router.get('/', async (req: Request, res: Response) => {
   const account = req.account;
@@ -17,7 +17,7 @@ router.get('/', async (req: Request, res: Response) => {
     include: { bot: true }
   });
 
-  return res.json(apps.map(OAuthService.formatApplication));
+  res.json(apps.map((app) => OAuthService.formatApplication(app)));
 });
 
 router.post('/', async (req: Request, res: Response) => {
@@ -53,7 +53,7 @@ router.get('/:applicationid', applicationMiddleware, async (req: Request, res: R
   try {
     const account = req.account;
 
-    if (!req.application) {
+    if (req.application.id) {
       return res.status(404).json(errors.response_404.UNKNOWN_APPLICATION);
     }
 
@@ -165,7 +165,7 @@ router.post('/:applicationid/bot', applicationMiddleware, async (req: Request, r
       });
     }
 
-    let tryCreateBot = await OAuthService.createBot(application);
+    const tryCreateBot = await OAuthService.createBot(application);
 
     return res.status(200).json(tryCreateBot);
   } catch (error) {

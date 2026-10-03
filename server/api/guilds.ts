@@ -1,8 +1,11 @@
-import { Router, type Request, type Response } from 'express';
+import { type Request, type Response,Router } from 'express';
+import type { WebSocket } from "ws";
 
+import ctx from '../context.ts';
 import dispatcher from '../helpers/dispatcher.ts';
 import errors from '../helpers/errors.ts';
 import globalUtils from '../helpers/globalutils.ts';
+import lazyRequest from '../helpers/lazyRequest.ts';
 import { logText } from '../helpers/logger.ts';
 import {
   cacheForMiddleware,
@@ -12,22 +15,19 @@ import {
   rateLimitMiddleware,
   subscriptionMiddleware,
 } from '../helpers/middlewares.ts';
+import permissions from '../helpers/permissions.ts';
+import { prisma } from '../prisma.ts';
+import { AuditLogActionType } from '../types/auditlog.ts';
+import { ChannelType } from '../types/channel.ts';
+import type { User } from '../types/user.ts';
 import bans from './bans.ts';
 import emojis from './emojis.ts';
 import members from './members.ts';
 import roles from './roles.js';
 import { AccountService } from './services/accountService.ts';
+import { AuditLogService } from './services/auditLogService.ts';
 import { ChannelService } from './services/channelService.ts';
 import { GuildService } from './services/guildService.ts';
-import permissions from '../helpers/permissions.ts';
-import { ChannelType } from '../types/channel.ts';
-import ctx from '../context.ts';
-import { AuditLogService } from './services/auditLogService.ts';
-import { AuditLogActionType } from '../types/auditlog.ts';
-import { prisma } from '../prisma.ts';
-import type { WebSocket } from "ws";
-import type { User } from '../types/user.ts';
-import lazyRequest from '../helpers/lazyRequest.ts';
 
 const router = Router({
   mergeParams: true
@@ -54,11 +54,11 @@ router.post(
       const client_date = req.client_build_date;
       const limits = ctx.config?.limits;
 
-      if (!limits || !limits['guild_name']) {
+      if (!limits?.guild_name) {
           throw 'Failed to get configured min-max limits for guild_name length'
       }
 
-      const guildLimits = limits['guild_name'];
+      const guildLimits = limits.guild_name;
 
       if (
         req.body.name.length < guildLimits.min ||
@@ -114,10 +114,10 @@ router.post(
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
       } else {
         if (!req.channel_types_are_ints) {
-          guild.channels!![0].type = 'text';
+          guild.channels![0].type = 'text';
         }
 
-        const presence = guild.presences!![0];
+        const presence = guild.presences![0];
         const isOnline = presence.status !== 'offline';
 
         const onlineCount = isOnline ? 1 : 0;
@@ -284,7 +284,7 @@ router.get(
       const guild = req.guild;
       const channelsMap = new Map();
 
-      for (const channel of guild.channels!!) {
+      for (const channel of guild.channels!) {
         channelsMap.set(channel.id, channel);
       }
 
@@ -325,7 +325,7 @@ router.get(
       const ret_results: any[] = [];
       let minus = 0;
 
-      for (var result of results.messages) {
+      for (const result of results.messages) {
         const chan_id = result.channel_id;
         const channel = channelsMap.get(chan_id);
 
@@ -378,11 +378,11 @@ router.patch(
 
       const limits = ctx.config?.limits;
 
-      if (!limits || !limits['guild_name']) {
+      if (!limits?.guild_name) {
           throw 'Failed to get configured min-max limits for guild_name length'
       }
 
-      const guildLimits = limits['guild_name'];
+      const guildLimits = limits.guild_name;
 
       if (
         req.body.name &&
@@ -626,7 +626,7 @@ router.post(
           },
         });
 
-        for (var member of members) {
+        for (const member of members) {
           await dispatcher.dispatchEventInGuild(guildId, "GUILD_MEMBER_REMOVE", {
             type: 'prune',
             user: globalUtils.miniUserObject(member.user as User),
@@ -821,13 +821,13 @@ router.post(
 
       const limits = ctx.config?.limits;
 
-      if (!limits || !limits['channel_name'] || !limits['channels_per_guild']) {
+      if (!limits?.channel_name || !limits.channels_per_guild) {
           throw 'Failed to get configured limits for createChannel route'
       }
 
-      let channels = guild.channels ?? [];
-      const channelNameLimit = limits['channel_name'];
-      const channelsPerGuildLimit = limits['channels_per_guild'];
+      const channels = guild.channels ?? [];
+      const channelNameLimit = limits.channel_name;
+      const channelsPerGuildLimit = limits.channels_per_guild;
 
       if (channels.length >= channelsPerGuildLimit.max) {
         return res.status(400).json({
@@ -855,7 +855,7 @@ router.post(
 
       req.body.name = req.body.name.replace(/ /g, '-');
 
-      let permission_overwrites = req.body.permission_overwrites ?? [];
+      const permission_overwrites = req.body.permission_overwrites ?? [];
       let number_type = ChannelType.TEXT;
 
       if (typeof req.body.type === 'string') {
@@ -873,7 +873,7 @@ router.post(
       let send_parent_id = null;
 
       if (req.body.parent_id) {
-        if (!guild.channels!!.find((x) => x.id === req.body.parent_id && x.type === ChannelType.CATEGORY)) {
+        if (!guild.channels!.find((x) => x.id === req.body.parent_id && x.type === ChannelType.CATEGORY)) {
           return res.status(404).json(errors.response_404.UNKNOWN_CHANNEL);
         }
 
@@ -945,12 +945,12 @@ router.patch(
       const ret: any[] = []; //to-do: fix
       const guild = req.guild;
 
-      for (var shit of req.body) {
+      for (const shit of req.body) {
         var channel_id = shit.id;
-        var position = shit.position;
+        const position = shit.position;
         var parent_id = shit.parent_id;
 
-        const channel = guild.channels!!.find((x) => x.id === channel_id);
+        const channel = guild.channels!.find((x) => x.id === channel_id);
 
         if (channel == null) {
           return res.status(404).json(errors.response_404.UNKNOWN_CHANNEL);
@@ -994,7 +994,7 @@ router.patch(
           if (parent_id === null) {
             channel.parent_id = null;
           } else {
-            if (guild.channels!!.find((x) => x.id === parent_id && x.type === 4)) {
+            if (guild.channels!.find((x) => x.id === parent_id && x.type === 4)) {
                 channel.parent_id = parent_id;
             }
           }
@@ -1013,7 +1013,7 @@ router.patch(
         ret.push(channel);
 
         await dispatcher.dispatchEventToAllPerms(
-          channel.guild_id!!,
+          channel.guild_id!,
           channel.id,
           'READ_MESSAGES',
           'CHANNEL_UPDATE',

@@ -1,14 +1,13 @@
-import { Request } from 'express';
-import type { RateLimitRequestHandler } from 'express-rate-limit';
 import type { Account } from '../account.ts';
-import type { User } from '../user.ts';
+import type { Application } from '../application.ts';
 import type { Channel } from '../channel.ts';
-import type { Message } from '../message.ts';
-import type { Guild } from '../guild.ts';
-import type { StaffDetails } from '../staff.ts';
-import type { Member } from '../member.ts';
-import type { Role } from '../role.ts';
+import type { Guild, GuildSubscription } from '../guild.ts';
 import type { Invite } from '../invite.ts';
+import type { Member } from '../member.ts';
+import type { Message } from '../message.ts';
+import type { Role } from '../role.ts';
+import type { StaffDetails } from '../staff.ts';
+import type { User } from '../user.ts';
 import type { Webhook } from '../webhook.ts';
 
 declare global {
@@ -21,12 +20,11 @@ declare global {
       account: Account;
       member: Member;
       role: Role;
-      application: any;
+      application: Application;
       fingerprint: string;
       is_staff: boolean;
       apiVersion: number;
-      rateLimit: any;
-      subscription: any;
+      subscription: GuildSubscription;
       invite: Invite;
       staff_details: StaffDetails; 
       user_staff_details: StaffDetails;
@@ -45,7 +43,7 @@ declare global {
       plural_recipients: User[];
     }
     interface Response {
-      json: (body: any) => Response; 
+      json: (body: unknown) => Response; 
     }
   }
 }

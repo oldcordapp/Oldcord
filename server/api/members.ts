@@ -1,33 +1,28 @@
+import type { Request,Response } from 'express';
 import { Router } from 'express';
-import type { Response, Request } from 'express';
 
+import ctx from '../context.ts';
 import dispatcher from '../helpers/dispatcher.js';
 import errors from '../helpers/errors.ts';
 import globalUtils from '../helpers/globalutils.ts';
 import lazyRequest from '../helpers/lazyRequest.js';
 import { logText } from '../helpers/logger.ts';
-import { cacheForMiddleware, guildPermissionsMiddleware, rateLimitMiddleware, memberMiddleware } from '../helpers/middlewares.js';
+import { cacheForMiddleware, guildPermissionsMiddleware, memberMiddleware,rateLimitMiddleware } from '../helpers/middlewares.js';
+import permissions from '../helpers/permissions.ts';
+import { prisma } from '../prisma.ts';
+import { AuditLogActionType, type AuditLogChange } from '../types/auditlog.ts';
+import type { Guild } from '../types/guild.ts';
+import type { Member } from '../types/member.ts';
+import type { Role } from '../types/role.ts';
+import type { User } from '../types/user.ts';
+import { PUBLIC_USER_SELECT } from './services/accountService.ts';
+import { AuditLogService } from './services/auditLogService.ts';
 import { GuildService } from './services/guildService.ts';
 import { RoleService } from './services/roleService.ts';
-import type { User } from '../types/user.ts';
-import type { Member } from '../types/member.ts';
-import ctx from '../context.ts';
-import type { Guild } from '../types/guild.ts';
-import { AuditLogService } from './services/auditLogService.ts';
-import { AuditLogActionType, type AuditLogChange } from '../types/auditlog.ts';
-import { prisma } from '../prisma.ts';
-import { PUBLIC_USER_SELECT } from './services/accountService.ts';
-import type { Role } from '../types/role.ts';
-import permissions from '../helpers/permissions.ts';
-
-interface ErrorReponse {
-  code: number;
-  message: string;
-}
 
 const router = Router({ mergeParams: true });
 
-router.get('/:memberid', memberMiddleware, cacheForMiddleware(60 * 30, "private", false), async (req: Request, res: Response) => {
+router.get('/:memberid', memberMiddleware, cacheForMiddleware(60 * 30, "private", false), (req: Request, res: Response) => {
   return res.status(200).json(req.member);
 });
 
@@ -43,7 +38,7 @@ router.delete(
       const sender = req.account;
       const member = req.member;
 
-      if (member == null) {
+      if (!member.joined_at) {
         return res.status(404).json(errors.response_404.UNKNOWN_MEMBER);
       }
 
@@ -52,7 +47,7 @@ router.delete(
         sender.id,
         member.user.id,
         AuditLogActionType.MEMBER_KICK,
-        req.headers['x-audit-log-reason'] as string ?? null,
+        req.headers['x-audit-log-reason'] as string || null,
         [],
         {}
       );
@@ -69,8 +64,8 @@ router.delete(
 
       await dispatcher.dispatchEventInGuild(req.guild.id, 'GUILD_MEMBER_REMOVE', {
         type: 'kick',
-        moderator: globalUtils.miniUserObject(sender as User),
-        user: globalUtils.miniUserObject(member.user!! as User),
+        moderator: globalUtils.miniUserObject(sender),
+        user: globalUtils.miniUserObject(member.user),
         guild_id: String(req.params.guildid),
       });
 
@@ -106,7 +101,7 @@ async function updateMember(guild_id: string, member: {
       const success = await RoleService.setRoles(guild_id, newRoles, member.user_id);
 
       if (!success) {
-        return errors.response_500.INTERNAL_SERVER_ERROR as ErrorReponse;
+        return errors.response_500.INTERNAL_SERVER_ERROR;
       }
 
       member.roles = newRoles;
@@ -115,11 +110,14 @@ async function updateMember(guild_id: string, member: {
 
   const limits = ctx.config?.limits;
 
-  if (!limits || !limits['nickname']) {
-    throw 'Failed to get configured limits for updateMember route';
+  if (!limits?.nickname) {
+     return {
+      code: 400,
+      message: 'Failed to get configured limits for updateMember route'
+     }
   }
 
-  const nicknameLimit = limits['nickname'];
+  const nicknameLimit = limits.nickname;
 
   if (nick !== undefined && nick !== member.nick) {
     if (nick === '' || nick === member.user.username) {
@@ -130,7 +128,7 @@ async function updateMember(guild_id: string, member: {
       (nick.length < nicknameLimit.min ||
         nick.length >= nicknameLimit.max)
     ) {
-      return errors.response_400.INVALID_NICKNAME_LENGTH as ErrorReponse;
+      return errors.response_400.INVALID_NICKNAME_LENGTH;
     }
 
     nickChanged = true;
@@ -138,7 +136,7 @@ async function updateMember(guild_id: string, member: {
     const success = await GuildService.updateGuildMemberNick(guild_id, member.user_id, nick);
 
     if (!success) {
-      return errors.response_500.INTERNAL_SERVER_ERROR as ErrorReponse;
+      return errors.response_500.INTERNAL_SERVER_ERROR;
     }
 
     member.nick = nick;
@@ -169,7 +167,7 @@ const getMemberHighestRole = (member: Member, guild: Guild) => {
 
   const memberRoles = guild.roles?.filter((r) => member.roles.includes(r.id));
 
-  if (!memberRoles || memberRoles?.length === 0) return 0;
+  if (!memberRoles || memberRoles.length === 0) return 0;
 
   return Math.max(...memberRoles.map((r) => r.position));
 };
@@ -188,7 +186,7 @@ router.patch(
       const guild = req.guild;
       const actorId = req.account.id;
       const auditChanges: AuditLogChange[] = [];
-      const voiceStates = ctx.guild_voice_states.get(guild.id) || [];
+      const voiceStates = ctx.guild_voice_states.get(guild.id) ?? [];
       const existingIndex = voiceStates.findIndex(v => v.user_id === member.user.id);
       const voiceState = voiceStates[existingIndex] ?? null;
 
@@ -198,8 +196,8 @@ router.patch(
 
         auditChanges.push({
           key: 'nick',
-          old_value: member.nick || null,
-          new_value: req.body.nick || null
+          old_value: member.nick ?? null,
+          new_value: req.body.nick ?? null
         });
       }
 
@@ -226,7 +224,7 @@ router.patch(
       }
 
       if (req.body.channel_id !== undefined) {
-        if (!voiceState) {
+        if (!voiceState.channel_id) {
           return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR); //uhh get a voice state loser
         }
 
@@ -237,13 +235,13 @@ router.patch(
           auditChanges.push({
             key: 'channel_id',
             old_value: voiceState.channel_id || null,
-            new_value: req.body.channel_id || null
+            new_value: req.body.channel_id ?? null
           });
 
           voiceState.channel_id = req.body.channel_id;
 
           const sessions = ctx.userSessions.get(member.user.id);
-          const session = sessions && sessions.length > 0 ? sessions && sessions[0] : null;
+          const session = sessions && sessions.length > 0 ? sessions[0] : null;
 
           await dispatcher.dispatchEventTo(member.user.id, 'VOICE_STATE_UPDATE', {
             channel_id: null,
@@ -266,7 +264,7 @@ router.patch(
           req.account.id,
           member.user.id,
           AuditLogActionType.MEMBER_UPDATE,
-          req.headers['x-audit-log-reason'] as string ?? null,
+          req.headers['x-audit-log-reason'] as string || null,
           auditChanges,
           {}
         );
@@ -283,7 +281,7 @@ router.patch(
         const addedRoles = newRoleIds.filter((id: string) => !oldRoleIds.includes(id));
         const removedRoles = oldRoleIds.filter((id: string) => !newRoleIds.includes(id));
         const affectedRoles = [...addedRoles, ...removedRoles];
-        const roleAuditLogChanges: any[] = [];
+        const roleAuditLogChanges: AuditLogChange[] = [];
         const ourMember = guild.members?.find(x => x.user.id === actorId);
 
         if (!ourMember) {
@@ -310,7 +308,7 @@ router.patch(
             key: '$add',
             new_value: addedRoles.map((id: string) => ({
               id,
-              name: guild.roles!.find(r => r.id === id)?.name || "Unknown Role"
+              name: guild.roles?.find(r => r.id === id)?.name ?? "Unknown Role"
             }))
           });
         }
@@ -320,7 +318,7 @@ router.patch(
             key: '$remove',
             new_value: removedRoles.map((id: string) => ({
               id,
-              name: guild.roles!.find(r => r.id === id)?.name || "Unknown Role"
+              name: guild.roles?.find(r => r.id === id)?.name ?? "Unknown Role"
             }))
           });
         }
@@ -331,7 +329,7 @@ router.patch(
             actorId,
             member.user.id,
             AuditLogActionType.MEMBER_ROLE_UPDATE,
-            req.headers['x-audit-log-reason'] as string ?? null,
+            req.headers['x-audit-log-reason'] as string || null,
             roleAuditLogChanges,
             {}
           );
@@ -339,7 +337,7 @@ router.patch(
       }
 
       const newMember = await updateMember(guild.id, {
-        user: globalUtils.miniUserObject(member.user as User),
+        user: globalUtils.miniUserObject(member.user),
         user_id: member.user.id,
         roles: member.roles,
         nick: member.nick
@@ -354,7 +352,7 @@ router.patch(
         nick: newMember.nick,
         guild_id: req.guild.id,
         roles: newMember.roles,
-        channel_id: voiceState?.channel_id ?? null,
+        channel_id: voiceState.channel_id ?? null,
         joined_at: member.joined_at,
         deaf: member.deaf,
         mute: member.mute,

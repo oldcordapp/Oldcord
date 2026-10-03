@@ -1,16 +1,17 @@
-import { generate } from "../../helpers/snowflake.ts";
-import errors from "../../helpers/errors.ts";
-import { prisma } from "../../prisma.ts";
 import { compareSync, genSalt, hash } from "bcrypt";
-import { generateString, generateToken, config } from "../../helpers/globalutils.ts";
+
+import ctx from "../../context.ts";
+import errors from "../../helpers/errors.ts";
+import { config,generateString, generateToken } from "../../helpers/globalutils.ts";
+import { logText } from "../../helpers/logger.ts";
+import { generate } from "../../helpers/snowflake.ts";
+import { prisma } from "../../prisma.ts";
+import type { AccountRegisterPayload } from "../../types/requests/accountRegisterPayload.ts";
+import type { LoginMFARequiredResponse } from "../../types/responses/loginMFARequiredResponse.ts";
+import type { LoginSuccessResponse } from "../../types/responses/loginSuccessResponse.ts";
+import type { User } from "../../types/user.ts";
 import { GuildService } from "./guildService.ts";
 import { InviteService } from "./inviteService.ts";
-import type { AccountRegisterPayload } from "../../types/requests/accountRegisterPayload.ts";
-import type { User } from "../../types/user.ts";
-import type { LoginSuccessResponse } from "../../types/responses/loginSuccessResponse.ts";
-import type { LoginMFARequiredResponse } from "../../types/responses/loginMFARequiredResponse.ts";
-import { logText } from "../../helpers/logger.ts";
-import ctx from "../../context.ts";
 
 export const AuthService = {
     async register(data: AccountRegisterPayload): Promise<string | null> {
@@ -88,7 +89,7 @@ export const AuthService = {
             );
 
             if (autoJoinGuild.length > 0) {
-                let guildId = autoJoinGuild[0].split(':')[1];
+                const guildId = autoJoinGuild[0].split(':')[1];
 
                 await GuildService.addMember(newUser.id, guildId);
             }
@@ -168,13 +169,13 @@ export const AuthService = {
         );
 
         if (autoJoinGuild.length > 0) {
-            let guildId = autoJoinGuild[0].split(':')[1];
+            const guildId = autoJoinGuild[0].split(':')[1];
 
             await GuildService.addMember(newUser.id, guildId);
         }
 
         return {
-            token: newUser.token!!,
+            token: newUser.token!,
             login: login
         };
     },
@@ -194,7 +195,7 @@ export const AuthService = {
         }
 
         return {
-            token: user.token!!,
+            token: user.token!,
             settings: {}
         }
     },
@@ -211,7 +212,7 @@ export const AuthService = {
             include: { staff: true }
         });
 
-        if (!user || !user.password || !compareSync(data.password, user.password)) {
+        if (!user?.password || !compareSync(data.password, user.password)) {
             throw {
                 status: 400,
                 message: { code: 400, email: 'Email and/or password is invalid.', password: 'Email and/or password is invalid.' }
@@ -222,7 +223,7 @@ export const AuthService = {
             throw { status: 400, message: { code: 400, email: 'This account has been disabled.' } };
         }
 
-        if (referer && referer.includes('redirect_to=%2Fadmin')) {
+        if (referer?.includes('redirect_to=%2Fadmin')) {
             if (!user.staff) {
                 console.log(
                     `[${user.id}] ${user.username}#${user.discriminator} just tried to login to the Oldcord instance staff admin panel without permission. Further investigation necessary.`,
@@ -249,7 +250,7 @@ export const AuthService = {
         }
 
         return {
-            token: user.token!!,
+            token: user.token!,
             settings: {}
         };
     }

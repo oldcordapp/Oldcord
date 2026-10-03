@@ -1,4 +1,5 @@
 import * as z from 'zod';
+
 import type { Activity, Game } from './presence.ts';
 
 // TODO: Add in all payloads

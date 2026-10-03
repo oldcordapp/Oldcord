@@ -19,8 +19,8 @@ declare module 'ws' {
     ip_address?: string;
     hb?: {
       reset: () => void;
-      timeout: any;
-      acknowledge: (data: any) => void;
+      timeout: NodeJS.Timeout;
+      acknowledge: (data: never) => void;
     };
     client_build_date?: Date;
     client_build?: string;

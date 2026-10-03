@@ -13,7 +13,9 @@ export const utils = {
 
     const shouldShow = status !== 'info' || this.isDebugMode();
 
-    shouldShow && console.log(`[Oldcord bootloader] ${message}`);
+    if (shouldShow) {
+      console.log(`[Oldcord bootloader] ${message}`);
+    }
 
     const logElement = document.createElement('div');
     logElement.textContent = message;

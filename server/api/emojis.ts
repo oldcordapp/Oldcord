@@ -1,5 +1,5 @@
-import { Router } from 'express';
 import type { Request, Response } from "express";
+import { Router } from 'express';
 import { existsSync, mkdirSync, writeFileSync } from 'fs';
 
 import globalUtils from '../helpers/globalutils.ts';
@@ -7,12 +7,12 @@ import { logText } from '../helpers/logger.ts';
 import { guildPermissionsMiddleware } from '../helpers/middlewares.ts';
 import Snowflake from '../helpers/snowflake.ts';
 const router = Router({ mergeParams: true });
+import ctx from '../context.ts';
 import dispatcher from '../helpers/dispatcher.ts';
 import errors from '../helpers/errors.ts';
 import { prisma } from '../prisma.ts';
-import ctx from '../context.ts';
-import { AuditLogService } from './services/auditLogService.ts';
 import { AuditLogActionType } from '../types/auditlog.ts';
+import { AuditLogService } from './services/auditLogService.ts';
 
 //to-do move to use a service
 
@@ -40,14 +40,14 @@ router.post('/', guildPermissionsMiddleware('MANAGE_EMOJIS'), async (req: Reques
 
     const limits = ctx.config?.limits;
 
-    if (!limits || !limits['emojis_per_guild'] || !limits['emoji_name']) {
+    if (!limits?.emojis_per_guild || !limits.emoji_name) {
       throw 'Failed to get configured limits for createEmoji route'
     }
 
-    const emojisPerGuildLimit = limits['emojis_per_guild'];
-    const emojiNameLimit = limits['emoji_name'];
+    const emojisPerGuildLimit = limits.emojis_per_guild;
+    const emojiNameLimit = limits.emoji_name;
 
-    if (guild.emojis!!.length >= emojisPerGuildLimit.max) {
+    if (guild.emojis!.length >= emojisPerGuildLimit.max) {
       return res.status(404).json({
         code: 404,
         message: `Maximum emojis per guild exceeded (${emojisPerGuildLimit.max})`,
@@ -120,7 +120,7 @@ router.post('/', guildPermissionsMiddleware('MANAGE_EMOJIS'), async (req: Reques
 
     const currentEmojis: any = updatedGuild.custom_emojis;
 
-    for (var emoji of currentEmojis) {
+    for (const emoji of currentEmojis) {
       emoji.roles = [];
       emoji.require_colons = true;
       emoji.managed = false;
@@ -171,7 +171,7 @@ router.patch(
     try {
       const guild = req.guild;
       const emoji_id = req.params.emoji as string;
-      const emoji = guild.emojis!!.find((x) => x.id === emoji_id);
+      const emoji = guild.emojis!.find((x) => x.id === emoji_id);
 
       if (emoji == null) {
         return res.status(404).json(errors.response_404.UNKNOWN_EMOJI);
@@ -186,11 +186,11 @@ router.patch(
 
       const limits = ctx.config?.limits;
 
-      if (!limits || !limits['emoji_name']) {
+      if (!limits?.emoji_name) {
         throw 'Failed to get configured limits for updateEmoji route'
       }
 
-      const emojiNameLimit = limits['emoji_name'];
+      const emojiNameLimit = limits.emoji_name;
 
       if (
         req.body.name.length < emojiNameLimit.min ||
@@ -224,7 +224,7 @@ router.patch(
       }
 
       const emojis = guild.emojis; 
-      const customEmoji = emojis!!.find((x) => x.id === emoji_id);
+      const customEmoji = emojis!.find((x) => x.id === emoji_id);
 
       if (!customEmoji) {
         return res.status(404).json(errors.response_404.UNKNOWN_EMOJI);
@@ -249,7 +249,7 @@ router.patch(
         allNamesString: `:${e.name}:`,
       }));
 
-      for (var emoji2 of currentEmojis) {
+      for (const emoji2 of currentEmojis) {
         emoji2.roles = [];
         emoji2.require_colons = true;
         emoji2.managed = false;

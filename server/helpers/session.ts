@@ -1,27 +1,26 @@
 import { constants, deflateSync } from 'zlib';
 
+import { AccountService } from '../api/services/accountService.ts';
+import { ChannelService } from '../api/services/channelService.ts';
+import { GuildService } from '../api/services/guildService.ts';
+import { OAuthService } from '../api/services/oauthService.ts';
+import { RelationshipService } from '../api/services/relationshipService.ts';
+import ctx from '../context.ts';
+import { prisma } from '../prisma.ts';
+import type { Account } from '../types/account.ts';
+import { type Channel,ChannelType } from '../types/channel.ts';
+import type { Guild } from '../types/guild.ts';
+import type { Member } from '../types/member.ts';
+import type { Game, Presence, StatusType } from '../types/presence.ts';
+import type { Session } from '../types/session.ts';
+import type { User } from '../types/user.ts';
+import type { Webhook } from '../types/webhook.ts';
 import dispatcher from './dispatcher.ts';
 import globalUtils from './globalutils.ts';
 import Intents, { IntentBit } from './intents.ts';
 import lazyRequest from './lazyRequest.ts';
 import { logText } from './logger.ts';
-import { prisma } from '../prisma.ts';
-import { AccountService } from '../api/services/accountService.ts';
-import { OAuthService } from '../api/services/oauthService.ts';
-import { ChannelType, type Channel } from '../types/channel.ts';
-import { ChannelService } from '../api/services/channelService.ts';
-import type { Account } from '../types/account.ts';
-import { GuildService } from '../api/services/guildService.ts';
-import type { Member } from '../types/member.ts';
-import type { User } from '../types/user.ts';
-import type { Session } from '../types/session.ts';
-
 import permissions from './permissions.ts';
-import ctx from '../context.ts';
-import type { Guild } from '../types/guild.ts';
-import { RelationshipService } from '../api/services/relationshipService.ts';
-import type { Game, Presence, StatusType } from '../types/presence.ts';
-import type { Webhook } from '../types/webhook.ts';
 
 let erlpack: any = null;
 
@@ -474,7 +473,7 @@ class session implements Session {
       });
 
       for (const guild_row of guilds_rows) {
-        let guild = GuildService._formatResponse(guild_row);
+        const guild = GuildService._formatResponse(guild_row);
 
         if (this.user.bot) {
           this.guildCache.push(guild);
@@ -511,14 +510,14 @@ class session implements Session {
 
           merged_members.push(formattedMembers);
 
-          if (guild.region != 'everything' && !globalUtils.canUseServer(year, guild.region!!)) {
-            let msgid = `12792182114301050${Math.round(Math.random() * 100).toString()}`;
+          if (guild.region != 'everything' && !globalUtils.canUseServer(year, guild.region!)) {
+            const msgid = `12792182114301050${Math.round(Math.random() * 100).toString()}`;
 
             guild.channels = [
               {
                 type: this.socket.channel_types_are_ints ? 0 : 'text',
                 name: 'readme',
-                topic: `This server only supports ${globalUtils.serverRegionToYear(guild.region!!)} builds! Please change your client and try again.`,
+                topic: `This server only supports ${globalUtils.serverRegionToYear(guild.region!)} builds! Please change your client and try again.`,
                 last_message_id: msgid,
                 id: msgid,
                 parent_id: null,
@@ -541,7 +540,7 @@ class session implements Session {
               },
             ];
 
-            guild.name = `${globalUtils.serverRegionToYear(guild.region!!)} ONLY! CHANGE BUILD`;
+            guild.name = `${globalUtils.serverRegionToYear(guild.region!)} ONLY! CHANGE BUILD`;
             guild.owner_id = '643945264868098049';
 
             guild.properties = {
@@ -572,7 +571,7 @@ class session implements Session {
             guild_presences = [guild_presences.find((x) => x.user.id === this.user.id)];
           }
 
-          for (let presence of guild_presences) {
+          for (const presence of guild_presences) {
             if (this.presences.find((x) => x.user.id === presence.user.id)) continue;
 
             this.presences.push({
@@ -583,7 +582,7 @@ class session implements Session {
             });
           }
 
-          for (let channel of guild.channels!!) {
+          for (const channel of guild.channels!) {
             if ((year === 2017 && month < 9) || year < 2017) {
               if (channel.type === ChannelType.CATEGORY) {
                 guild.channels = guild.channels?.filter((x) => x.id !== channel.id);
@@ -710,7 +709,7 @@ class session implements Session {
 
         if (!chan) continue;
 
-        chan = globalUtils.personalizeChannelObject(this.socket, chan as Channel);
+        chan = globalUtils.personalizeChannelObject(this.socket, chan);
 
         if (!chan) continue;
 
@@ -787,7 +786,7 @@ class session implements Session {
         _trace: [JSON.stringify(['oldcord-v4', { micros: 0, calls: ['oldcord-v4'] }])],
       });
 
-      for (let guild of this.unavailable_guilds) {
+      for (const guild of this.unavailable_guilds) {
         await this.dispatch('GUILD_DELETE', {
           id: guild.id,
           unavailable: true,
@@ -795,7 +794,7 @@ class session implements Session {
       }
 
       if (this.user.bot) {
-        for (let guild of this.guildCache) {
+        for (const guild of this.guildCache) {
           await this.dispatch(
               'GUILD_CREATE',
               guild,

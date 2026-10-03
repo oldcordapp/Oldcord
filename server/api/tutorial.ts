@@ -1,12 +1,12 @@
-import { Router } from 'express';
 import type { Request, Response } from "express";
+import { Router } from 'express';
 
 import { response_500 } from '../helpers/errors.js';
 import { logText } from '../helpers/logger.ts';
 
 const router = Router();
 
-router.get('/', async (_req: Request, res: Response) => {
+router.get('/', (_req: Request, res: Response) => {
   try {
     return res.status(200).json({
       indicators_suppressed: true,
@@ -30,7 +30,7 @@ router.get('/', async (_req: Request, res: Response) => {
   }
 });
 
-router.post('/indicators/suppress', async (_req: Request, res: Response) => {
+router.post('/indicators/suppress', (_req: Request, res: Response) => {
   try {
     return res.status(200).json({
       indicators_suppressed: true,
@@ -54,7 +54,7 @@ router.post('/indicators/suppress', async (_req: Request, res: Response) => {
   }
 });
 
-router.put('/indicators/:indicator', async (_req: Request, res: Response) => {
+router.put('/indicators/:indicator', (_req: Request, res: Response) => {
   try {
     return res.status(200).json({
       indicators_suppressed: true,

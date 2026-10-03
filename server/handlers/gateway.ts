@@ -1,23 +1,24 @@
-import { prisma } from '../prisma.ts';
+import type WebSocket from 'ws';
+
+import ctx from '../context.ts';
 import dispatcher from '../helpers/dispatcher.ts';
 import globalUtils from '../helpers/globalutils.ts';
 import lazyRequest from '../helpers/lazyRequest.ts';
+import { logText } from '../helpers/logger.ts';
 import session from '../helpers/session.js';
-import type WebSocket from 'ws';
-import { GatewayOpcode, type GatewayHeartbeatPacket, type GatewayIdentifyPacket, type GatewayLazyFetchPacket, type GatewayMemberChunksPacket, type GatewayPresencePacket, type GatewayResumePacket, type GatewayVoiceStatePacket } from '../types/gateway.ts';
+import { prisma } from '../prisma.ts';
 import type { AccountSettings } from '../types/account.ts';
 import { ChannelType } from '../types/channel.ts';
-import type { User } from '../types/user.ts';
+import { type GatewayHeartbeatPacket, type GatewayIdentifyPacket, type GatewayLazyFetchPacket, type GatewayMemberChunksPacket, GatewayOpcode, type GatewayPresencePacket, type GatewayResumePacket, type GatewayVoiceStatePacket } from '../types/gateway.ts';
 import type { Member } from '../types/member.ts';
-import { logText } from '../helpers/logger.ts';
-import ctx from '../context.ts';
 import type { Activity, Game, StatusType } from '../types/presence.ts';
+import type { User } from '../types/user.ts';
 
 async function handleIdentify(socket: WebSocket, packet: GatewayIdentifyPacket) {
   const { token, intents, presence } = packet.d;
 
   if (socket.session) {
-    return socket.close(4005, 'You have already identified.');
+    socket.close(4005, 'You have already identified.'); return;
   }
 
   const user = await prisma.user.findUnique({
@@ -39,7 +40,7 @@ async function handleIdentify(socket: WebSocket, packet: GatewayIdentifyPacket) 
   })
 
   if (!user || user.disabled_until) {
-    return socket.close(4004, 'Authentication failed');
+    socket.close(4004, 'Authentication failed'); return;
   }
 
   ctx.gateway?.debug(`Client identified: ${user.username} (${user.id})`);
@@ -92,7 +93,7 @@ async function handleHeartbeat(socket: WebSocket, packet: GatewayHeartbeatPacket
 
 async function handlePresence(socket: WebSocket, packet: GatewayPresencePacket) {
   if (!socket.session || !socket.user_id) {
-    return socket.close(4003, 'Not authenticated');
+    socket.close(4003, 'Not authenticated'); return;
   }
 
   const allSessions = ctx.userSessions.get(socket.user_id);
@@ -112,7 +113,7 @@ async function handlePresence(socket: WebSocket, packet: GatewayPresencePacket) 
       gameField = d.activities[0];
   }
 
-  let activitiesField: Activity[] = d.activities || (gameField ? [gameField] : []);
+  const activitiesField: Activity[] = d.activities || (gameField ? [gameField] : []);
 
   if (!gameField && activitiesField.length > 0) {
     gameField = activitiesField[0];
@@ -120,7 +121,7 @@ async function handlePresence(socket: WebSocket, packet: GatewayPresencePacket) 
 
   let setStatusTo = (!isLegacy && d.status) ? d.status.toLowerCase() : 'online';
 
-  const isIdleRequested = isLegacy ? (d.idle_since != null || d.afk === true) : (d.since != 0 || d.afk === true);
+  const isIdleRequested = isLegacy ? (d.idle_since != null || d.afk) : (d.since != 0 || d.afk);
 
   if (isIdleRequested) {
     setStatusTo = 'idle';
@@ -170,7 +171,7 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
   const { user_id, session } = socket;
 
   if (!session) {
-    return socket.close(4003, 'Not authenticated');
+    socket.close(4003, 'Not authenticated'); return;
   }
 
   if (guild_id === null && channel_id === null) {
@@ -179,7 +180,7 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
       const existingIndex = voiceStates.findIndex(v => v.user_id === user_id);
 
       const newState = {
-          user_id: user_id!,
+          user_id: user_id,
           session_id: socket.session.id,
           guild_id: guild_id,
           channel_id: channel_id,
@@ -266,7 +267,7 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
         }
       });
 
-      if (!memberData || !memberData.user) {
+      if (!memberData?.user) {
         return;
       }
 
@@ -304,7 +305,7 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
 
     if (voiceStates && !voiceStates.find((y) => y.user_id === socket.user_id)) {
       voiceStates.push({
-        user_id: user_id!!,
+        user_id: user_id!,
         session_id: socket.session.id,
         guild_id: guild_id,
         channel_id: channel_id,
@@ -319,15 +320,15 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
   }
   
   if (!socket.inCall && socket.current_guild_id) {
-    let url = globalUtils.generateRTCServerURL();
+    const url = globalUtils.generateRTCServerURL();
 
     if (url === '') {
       return;
     } //No support for RTC on this instance
 
-    let token = globalUtils.generateString(30);
+    const token = globalUtils.generateString(30);
 
-    let output = await fetch(`http://${url}/internal/sync`, {
+    const output = await fetch(`http://${url}/internal/sync`, {
       headers: {
         'Authorization' : `Bearer ${process.env.RTC_SECRET_KEY}`
       },
@@ -564,11 +565,11 @@ async function handleResume(socket: WebSocket, packet: GatewayResumePacket) {
   const session_id = packet.d.session_id;
 
   if (!token || !session_id) {
-    return socket.close(4000, 'Invalid payload');
+    socket.close(4000, 'Invalid payload'); return;
   }
 
   if (socket.session || socket.resumed) {
-    return socket.close(4005, 'Cannot resume at this time');
+    socket.close(4005, 'Cannot resume at this time'); return;
   }
 
   socket.resumed = true;
@@ -607,17 +608,17 @@ async function handleResume(socket: WebSocket, packet: GatewayResumePacket) {
   })
 
   if (!user || user.disabled_until) {
-    return socket.close(4004, 'Authentication failed');
+    socket.close(4004, 'Authentication failed'); return;
   }
 
   socket.user_id = user.id;
 
   if (session2.user.id !== socket.user_id) {
-    return socket.close(4004, 'Authentication failed');
+    socket.close(4004, 'Authentication failed'); return;
   }
 
   if (session2.seq < packet.d.seq) {
-    return socket.close(4007, 'Invalid seq');
+    socket.close(4007, 'Invalid seq'); return;
   }
 
   if (session2.eventsBuffer.find((x) => x.seq == packet.d.seq)) {
@@ -628,7 +629,7 @@ async function handleResume(socket: WebSocket, packet: GatewayResumePacket) {
       data: { last_seen_at: new Date().toISOString() }
     });
 
-    return await socket.session.resume(session2.seq, socket);
+    await socket.session.resume(session2.seq, socket); return;
   } else {
     socket.send(JSON.stringify({
       op: GatewayOpcode.INVALID_SESSION,

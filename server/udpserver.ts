@@ -1,8 +1,9 @@
 import udp from 'dgram';
 import sodium from 'libsodium-wrappers';
-import { logText } from './helpers/logger.ts';
-import { UdpPacketType, UdpPacketTypeByLength, type UdpDiscoveryPacket, type UdpPacket, type UdpVoicePacket } from './types/udp.ts';
 import { EventEmitter } from 'node:events';
+
+import { logText } from './helpers/logger.ts';
+import { type UdpDiscoveryPacket, type UdpPacket, UdpPacketType, UdpPacketTypeByLength, type UdpVoicePacket } from './types/udp.ts';
 
 const DEFAULT_ENCRYPTION_MODE = "xsalsa20_poly1305";
 const DEFAULT_ENCRYPTION_KEY = [
@@ -10,12 +11,23 @@ const DEFAULT_ENCRYPTION_KEY = [
   82, 96, 98, 107, 155, 92, 72, 52, 246, 52, 109, 142, 194,
 ];
 
+interface Encryption {
+  mode: string;
+  key: number[];
+}
+
+interface UdpSession {
+  ip_addr: string;
+  ip_port: number;
+  encryption: Encryption;
+};
+
 export class UdpServer extends EventEmitter {
   private socket: udp.Socket;
-  private debugLogs: boolean = false;
+  private debugLogs = false;
 
-  public clients = new Map();
-  public encryptionsMap = new Map();
+  public clients = new Map<number, UdpSession>();
+  public encryptionsMap = new Map<number, Encryption>();
 
   constructor() {
     super();
@@ -34,20 +46,20 @@ export class UdpServer extends EventEmitter {
     this.socket.on('listening', () => {
       const addr = this.socket.address();
 
-      this.debug(`Ready on ${addr.address}:${addr.port}`);
+      this.debug(`Ready on ${addr.address}:${addr.port.toString()}`);
     });
 
     this.socket.on('error', (err) => {
-      this.debug(`Server error: ${err.stack}`);
+      this.debug(`Server error: ${(err.stack ?? "Unknown error. Contact the Oldcord developers about this issue!")}`);
 
       this.socket.close();
     });
 
-    this.socket.on('message', (msg, info) => this.handleIncoming(msg, info));
+    this.socket.on('message', (msg, info) => { this.handleIncoming(msg, info); });
   }
 
   private ensureSession(ssrc: number, info: udp.RemoteInfo) {
-    let session = this.clients.get(ssrc);
+    const session = this.clients.get(ssrc);
 
     if (!session) {
       let encryption = this.encryptionsMap.get(ssrc);
@@ -60,8 +72,7 @@ export class UdpServer extends EventEmitter {
       const sesh = {
         ip_addr: info.address,
         ip_port: info.port,
-        encryption_mode: encryption.mode,
-        encryption_key: encryption.key,
+        encryption: encryption
       };
 
       this.clients.set(ssrc, sesh);
@@ -141,9 +152,9 @@ export class UdpServer extends EventEmitter {
         return;
       }
 
-      let msg = packet.d;
+      const msg = packet.d;
 
-      const voiceKey = Buffer.from(session.encryption_key);
+      const voiceKey = Buffer.from(session.encryption.key);
       const nonce = Buffer.alloc(24).fill(0);
 
       msg.subarray(0, 12).copy(nonce, 0);
@@ -155,7 +166,7 @@ export class UdpServer extends EventEmitter {
         voiceKey,
       );
 
-      if (!decryptedOpusData) {
+      if (decryptedOpusData.length === 0) {
         this.debug(`Failed to decrypt voice packet from SSRC: ${String(ssrc)}`);
 
         return;
@@ -163,7 +174,7 @@ export class UdpServer extends EventEmitter {
 
       for (const [otherSsrc, otherSession] of this.clients) {
         if (otherSsrc !== ssrc) {
-          const otherKey = Buffer.from(otherSession.encryption_key);
+          const otherKey = Buffer.from(otherSession.encryption.key);
           const reEncryptionNonce = Buffer.alloc(24).fill(0);
 
           msg.subarray(0, 12).copy(reEncryptionNonce, 0);
@@ -185,16 +196,16 @@ export class UdpServer extends EventEmitter {
           this.emit('speaking', { ssrc, speaking: true, delay: 0 }); //we need to then loop through rtc server clients and dispatch op speaking to them with tehse properties
           /*
           udpServer.on('speaking', (data) => {
-  rtcServer.broadcast({
-    op: OPCODES.SPEAKING,
-    d: {
-      ssrc: data.ssrc,
-      speaking: data.speaking,
-      delay: 0,
-    },
-  });
-});
-*/
+            rtcServer.broadcast({
+              op: OPCODES.SPEAKING,
+              d: {
+                ssrc: data.ssrc,
+                speaking: data.speaking,
+                delay: 0,
+              },
+            });
+          });
+          */
         }
       }
     }

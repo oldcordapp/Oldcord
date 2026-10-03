@@ -1,11 +1,13 @@
 import { json, Router } from 'express';
 import ffmpeg from 'fluent-ffmpeg';
 const { ffprobe } = ffmpeg;
+import type { NextFunction, Request, Response } from "express";
 import { mkdir, writeFile } from 'fs/promises';
 import { Jimp } from 'jimp';
 import multer from 'multer';
 import { extname, join } from 'path';
 
+import ctx from '../context.ts';
 import dispatcher from '../helpers/dispatcher.ts';
 import errors from '../helpers/errors.ts';
 import globalUtils from '../helpers/globalutils.ts';
@@ -13,24 +15,21 @@ import { logText } from '../helpers/logger.ts';
 import {
   channelPermissionsMiddleware,
   instanceMiddleware,
-  rateLimitMiddleware,
-  messageMiddleware
-} from '../helpers/middlewares.ts';
-import Snowflake from '../helpers/snowflake.ts';
-import reactions from './reactions.ts';
-import { MessageService } from './services/messageService.ts';
-import type { NextFunction, Request, Response } from "express";
-import { ChannelType, type Channel } from '../types/channel.ts';
-import type { Account, AccountSettings } from '../types/account.ts';
-import { RelationshipType } from '../types/relationship.ts';
-import { GuildService } from './services/guildService.ts';
-import type { Message } from '../types/message.ts';
+  messageMiddleware,
+  rateLimitMiddleware} from '../helpers/middlewares.ts';
 import permissions from '../helpers/permissions.ts';
-import ctx from '../context.ts';
+import Snowflake from '../helpers/snowflake.ts';
 import { prisma } from '../prisma.ts';
-import type { Embed } from '../types/embed.ts';
-import { AuditLogService } from './services/auditLogService.ts';
+import type { Account, AccountSettings } from '../types/account.ts';
 import { AuditLogActionType, type AuditLogOptions } from '../types/auditlog.ts';
+import { type Channel,ChannelType } from '../types/channel.ts';
+import type { Embed } from '../types/embed.ts';
+import type { Message } from '../types/message.ts';
+import { RelationshipType } from '../types/relationship.ts';
+import reactions from './reactions.ts';
+import { AuditLogService } from './services/auditLogService.ts';
+import { GuildService } from './services/guildService.ts';
+import { MessageService } from './services/messageService.ts';
 
 const upload = multer();
 const router = Router({ mergeParams: true });
@@ -39,7 +38,7 @@ router.use('/:messageid/reactions', instanceMiddleware('VERIFIED_EMAIL_REQUIRED'
 
 function handleJsonAndMultipart(req: Request, res: Response, next: NextFunction) {
   const contentType = req.headers['content-type'];
-  if (contentType && contentType.startsWith('multipart/form-data')) {
+  if (contentType?.startsWith('multipart/form-data')) {
     upload.any()(req, res, next);
   } else {
     json()(req, res, next);
@@ -83,7 +82,7 @@ router.get(
         }
       }
 
-      includeReactions = includeReactions === false ? (channel.type === ChannelType.DM || channel.type === ChannelType.GROUPDM) : includeReactions;
+      includeReactions = !includeReactions ? (channel.type === ChannelType.DM || channel.type === ChannelType.GROUPDM) : includeReactions;
 
       let messages: Message[];
 
@@ -125,7 +124,7 @@ router.get(
 
 async function validateDMRules(account: Account, channel: Channel): Promise<boolean> {
   try {
-    const recipients = channel.recipients!!;
+    const recipients = channel.recipients!;
 
     if (channel.type == ChannelType.DM) {
       const recipientID = recipients[recipients[0].id == account.id ? 1 : 0].id;
@@ -208,7 +207,7 @@ function processEmbeds(embeds: Embed[]): Embed[] {
         if (embed.timestamp) embedObj.timestamp = embed.timestamp;
 
         if (embed.author) {
-          const icon = proxyUrl(embed.author.icon_url!!);
+          const icon = proxyUrl(embed.author.icon_url!);
 
           embedObj.author = {
             name: embed.author.name ?? null,
@@ -225,8 +224,8 @@ function processEmbeds(embeds: Embed[]): Embed[] {
           const raw_height = embed.thumbnail.height ?? 400;
 
           embedObj.thumbnail = {
-            url: thumb!!,
-            proxy_url: thumb!!,
+            url: thumb!,
+            proxy_url: thumb!,
             width: Math.min(Math.max(raw_width, 400), 800),
             height: Math.min(Math.max(raw_height, 400), 800),
           };
@@ -238,15 +237,15 @@ function processEmbeds(embeds: Embed[]): Embed[] {
           const raw_height = embed.image.height ?? 400;
 
           embedObj.image = {
-            url: img!!,
-            proxy_url: img!!,
+            url: img!,
+            proxy_url: img!,
             width: Math.min(Math.max(raw_width, 400), 800),
             height: Math.min(Math.max(raw_height, 400), 800),
           };
         }
 
         if (embed.footer) {
-          const footerIcon = proxyUrl(embed.footer.icon_url!!);
+          const footerIcon = proxyUrl(embed.footer.icon_url!);
 
           embedObj.footer = {
             text: embed.footer.text ?? null,
@@ -285,7 +284,7 @@ async function getVideoDimensions(filePath: string, folder: string): Promise<{wi
           resolve({ width: stream?.width || 500, height: stream?.height || 500 });
         });
       })
-      .on('error', () => resolve({ width: 500, height: 500 }))
+      .on('error', () => { resolve({ width: 500, height: 500 }); })
       .screenshots({ count: 1, timemarks: ['1'], filename: 'thumbnail.png', folder });
   });
 }
@@ -302,8 +301,8 @@ async function processAttachments(files: Express.Multer.File[], channelId: strin
   if (!files || files.length === 0) return [];
 
   const processingPromises = files.map(async (file) => {
-    if (file.size >= ctx.config!.limits['attachments'].max_size) {
-      throw { status: 400,  message: `Message attachments cannot be larger than ${ctx.config!.limits['attachments'].max_size} bytes.`, };
+    if (file.size >= ctx.config!.limits.attachments.max_size) {
+      throw { status: 400,  message: `Message attachments cannot be larger than ${ctx.config!.limits.attachments.max_size} bytes.`, };
     }
 
     const fileId = Snowflake.generate();
@@ -405,7 +404,7 @@ router.post(
         req.body.content = req.body.content.trim();
       }
 
-      const { min, max } = ctx.config!.limits['messages'];
+      const { min, max } = ctx.config!.limits.messages;
 
       if (content && (content.length < min || content.length > max)) {
         return res.status(400).json({ code: 400, message: `Must be between ${min} and ${max} characters.` });
@@ -424,7 +423,7 @@ router.post(
       for (const roleId of mentions_data.mention_roles) {
         const role = guild.roles?.find((r) => r.id === roleId);
 
-        if (role && role.mentionable) {
+        if (role?.mentionable) {
           filteredRoles.push(roleId);
         }
       }
@@ -455,7 +454,7 @@ router.post(
           tts = false;
         }
 
-        if (channel.rate_limit_per_user!! > 0 && !await permissions.hasChannelPermissionTo(channel.id, guild.id, account.id, 'MANAGE_CHANNELS') &&
+        if (channel.rate_limit_per_user! > 0 && !await permissions.hasChannelPermissionTo(channel.id, guild.id, account.id, 'MANAGE_CHANNELS') &&
           !await permissions.hasChannelPermissionTo(
             channel.id,
             guild.id,
@@ -464,7 +463,7 @@ router.post(
           )
         ) {
           const key = `${account.id}-${channel.id}`;
-          const ratelimit = channel.rate_limit_per_user!! * 1000;
+          const ratelimit = channel.rate_limit_per_user! * 1000;
           const currentTime = Date.now();
           const lastMessageTimestamp = ctx.slowmodeCache.get(key) || 0;
           const difference = currentTime - lastMessageTimestamp;
@@ -623,7 +622,7 @@ router.patch(
       }
 
       const caller = req.account;
-      let message: Message | null = req.message;
+      const message: Message | null = req.message;
       const channel = req.channel;
 
       if (!channel.recipients && !channel.guild_id) {
@@ -637,7 +636,7 @@ router.patch(
       const output = globalUtils.parseMentions(req.body.content);
 
       if (output.mention_everyone || output.mention_here) {
-        let canAtEveryone = await permissions.hasChannelPermissionTo(
+        const canAtEveryone = await permissions.hasChannelPermissionTo(
           channel.id,
           req.guild?.id || "",
           caller.id,
@@ -684,7 +683,7 @@ router.post("/bulk-delete", instanceMiddleware("VERIFIED_EMAIL_REQUIRED"), rateL
     }
 
     const count = message_ids.length.toString();
-    const canDeleteMessages = await permissions.hasChannelPermissionTo(channel.id, channel.guild_id!!, req.account.id, "MANAGE_MESSAGES");
+    const canDeleteMessages = await permissions.hasChannelPermissionTo(channel.id, channel.guild_id!, req.account.id, "MANAGE_MESSAGES");
 
     await AuditLogService.insertEntry(
       req.params.guildid as string,

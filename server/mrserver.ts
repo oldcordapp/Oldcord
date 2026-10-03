@@ -1,9 +1,10 @@
-import { WebSocket } from "ws";
+import { EventEmitter } from 'node:events';
+import { type RawData,WebSocket } from "ws";
+
+import ctx from './context.ts';
 import { mrHandlers, OPCODES } from './handlers/mr.ts';
 import { logText } from './helpers/logger.ts';
 import { type GatewayPayload, GatewayPayloadSchema } from './types/gateway.ts';
-import { EventEmitter } from 'node:events';
-import ctx from './context.ts';
 
 interface MediaServerNode {
   socket: WebSocket;
@@ -21,12 +22,8 @@ export interface MediaServer {
 }
 
 export class MediaRelayServer extends EventEmitter {
-  private debugLogs: boolean = false;
+  private debugLogs = false;
   public servers = new Map<string, MediaServerNode>();
-
-  constructor() {
-    super();
-  }
 
   public debug(message: string) {
     if (!this.debugLogs) {
@@ -66,7 +63,7 @@ export class MediaRelayServer extends EventEmitter {
       return this.getRandomMediaServer();
     }
 
-    let closestServer: any = null;
+    let closestServer = null;
     let minDistance = Infinity;
 
     function getDistanceFromLatLonInKm(lat1: number, lon1: number, lat2: number, lon2: number) {
@@ -106,7 +103,7 @@ export class MediaRelayServer extends EventEmitter {
     return closestServer;
   }
 
-  async handleClientConnect(socket: WebSocket) {
+  handleClientConnect(socket: WebSocket) {
     this.debug(`Connected to a media server`);
 
     socket.send(
@@ -120,7 +117,7 @@ export class MediaRelayServer extends EventEmitter {
 
     socket.hb = {
       timeout: setTimeout(
-        async () => {
+        () => {
           this.handleClientClose(socket, true);
         },
         45 * 1000 + 20 * 1000,
@@ -132,7 +129,7 @@ export class MediaRelayServer extends EventEmitter {
 
         if (socket.hb) {
           socket.hb.timeout = setTimeout(
-            async () => {
+            () => {
               this.handleClientClose(socket, true);
             },
             45 * 1000 + 20 * 1000,
@@ -149,15 +146,15 @@ export class MediaRelayServer extends EventEmitter {
       },
     };
 
-    socket.on('close', () => this.handleClientClose(socket));
-    socket.on('message', (data) => this.handleClientMessage(socket, data));
+    socket.on('close', () => {
+       this.handleClientClose(socket)
+    });
+    socket.on('message', (data: RawData) => {
+      void this.handleClientMessage(socket, data)
+    });
   }
 
-  public async handleClientClose(socket: WebSocket, timedOut = false) {
-    if (socket === null) {
-      return;
-    }
-
+  public handleClientClose(socket: WebSocket, timedOut = false) {
     if (timedOut) {
       this.debug(`!! A MEDIA SERVER HAS TIMED OUT - CHECK THE SERVER ASAP`);
     }
@@ -169,14 +166,16 @@ export class MediaRelayServer extends EventEmitter {
     }
   }
 
-  public async handleClientMessage(socket: WebSocket, data: any) {
+  public async handleClientMessage(socket: WebSocket, data: RawData) {
     try {
-      const raw_data = Buffer.from(data).toString('utf-8');
+      const raw_data = Buffer.from(data as never).toString('utf-8');
       const packet: GatewayPayload = GatewayPayloadSchema.parse(JSON.parse(raw_data));
 
       this.debug(`Incoming -> ${raw_data}`);
 
-      await mrHandlers[packet.op]?.(socket, packet);
+      const handler = mrHandlers[packet.op];
+
+      await handler(socket, packet as never);
     } catch (error) {
       logText(error, 'error');
 
@@ -208,7 +207,7 @@ export class MediaRelayServer extends EventEmitter {
   public start(debugLogs = false) {
     this.debugLogs = debugLogs;
 
-    const agents = ctx.config?.mr_server.agents || [];
+    const agents = ctx.config?.mr_server.agents ?? [];
 
     if (agents.length === 0) {
       this.debug('No media agents configured.');

@@ -1,18 +1,18 @@
+import type { Request, Response } from "express";
 import { Router } from 'express';
 
 import dispatcher from '../../helpers/dispatcher.ts';
 import errors from '../../helpers/errors.ts';
 import globalUtils from '../../helpers/globalutils.ts';
 import { logText } from '../../helpers/logger.ts';
-import { cacheForMiddleware, rateLimitMiddleware, friendsAndMutualGuildsMiddleware, userMiddleware } from '../../helpers/middlewares.ts';
-import me from './me/index.js';
-import type { Request, Response } from "express";
+import { cacheForMiddleware, friendsAndMutualGuildsMiddleware, rateLimitMiddleware, userMiddleware } from '../../helpers/middlewares.ts';
 import { prisma } from '../../prisma.ts';
-import type { User } from '../../types/user.ts';
-import { RelationshipType } from '../../types/relationship.ts';
-import { PUBLIC_USER_SELECT } from '../services/accountService.ts';
 import type { ConnectedAccount } from '../../types/account.ts';
 import { ChannelType } from '../../types/channel.ts';
+import { RelationshipType } from '../../types/relationship.ts';
+import type { User } from '../../types/user.ts';
+import { PUBLIC_USER_SELECT } from '../services/accountService.ts';
+import me from './me/index.js';
 
 const router = Router({
   mergeParams: true
@@ -21,7 +21,7 @@ const router = Router({
 router.use('/@me', me);
 
 router.get('/:userid', userMiddleware, friendsAndMutualGuildsMiddleware, cacheForMiddleware(60 * 5, "private", false), async (req: Request, res: Response) => {
-  return res.status(200).json(globalUtils.miniUserObject(req.user as User));
+  return res.status(200).json(globalUtils.miniUserObject(req.user));
 });
 
 //new dm system / group dm system
@@ -59,7 +59,7 @@ router.post(
 
       validRecipientIDs.push(account.id);
 
-      for (var recipient of recipients) {
+      for (const recipient of recipients) {
         if (validRecipientIDs.includes(recipient)) continue;
 
         const userObject = await prisma.user.findUnique({
@@ -180,7 +180,7 @@ router.get('/:userid/profile', userMiddleware, friendsAndMutualGuildsMiddleware,
 
     const mutualGuilds: any = [];
 
-    for (var sharedGuild of sharedGuilds) {
+    for (const sharedGuild of sharedGuilds) {
       const id = sharedGuild.id;
       const member = sharedGuild.members.find((y) => y.user_id == user.id);
 

@@ -1,16 +1,15 @@
-import { WebSocketServer } from 'ws';
+import { EventEmitter } from 'node:events';
+import type { IncomingMessage } from 'node:http';
 import type { WebSocket } from "ws";
-
+import { WebSocketServer } from 'ws';
 import zlib from 'zlib';
 
+import ctx from './context.ts';
 import { gatewayHandlers } from './handlers/gateway.js';
 import dispatcher from './helpers/dispatcher.js';
 import globalUtils from './helpers/globalutils.js';
 import { logText } from './helpers/logger.ts';
 import { GatewayOpcode, type GatewayPayload, GatewayPayloadSchema } from './types/gateway.ts';
-import { EventEmitter } from 'node:events';
-import type { IncomingMessage } from 'node:http';
-import ctx from './context.ts';
 
 let erlpack: typeof import('erlpack') | null = null;
 
@@ -31,7 +30,7 @@ const TIMEOUT_MAX = 65000;
 
 export class GatewayServer extends EventEmitter {
   public server: WebSocketServer | null = null;
-  private debugLogs: boolean = false;
+  private debugLogs = false;
 
   constructor() {
     super();
@@ -44,12 +43,12 @@ export class GatewayServer extends EventEmitter {
   }
 
   public async sendPayload(socket: WebSocket, payload: GatewayPayload) {
-    let data: string | Buffer = socket.wantsEtf && erlpack ? erlpack.pack(payload) : JSON.stringify(payload);
+    const data: string | Buffer = socket.wantsEtf && erlpack ? erlpack.pack(payload) : JSON.stringify(payload);
 
     if (socket.wantsZlib) {
       zlib.deflate(data, DeflationSettings, (err, buffer) => {
         if (err) {
-          return socket.close(4000, 'Invalid payload');
+          socket.close(4000, 'Invalid payload'); return;
         }
 
         let out = buffer;
@@ -112,7 +111,7 @@ export class GatewayServer extends EventEmitter {
     }
 
     if (!globalUtils.addClientCapabilities(cookieStore.release_date, socket)) {
-      return socket.close(4000, 'Invalid release_date');
+      socket.close(4000, 'Invalid release_date'); return;
     }
 
     const params = new URLSearchParams(req.url?.split('?')[1]);
@@ -158,7 +157,7 @@ export class GatewayServer extends EventEmitter {
     };
 
     const acknowledge = (d: number) => {
-      socket.session!.send({
+      socket.session.send({
         op: GatewayOpcode.HEARTBEAT_ACK,
         d: d
       });
@@ -241,7 +240,7 @@ export class GatewayServer extends EventEmitter {
     this.server.on("listening", () => {
       this.debug("Listening for connections");
     })
-    this.server.on('connection', (ws, req) => this.handleClientConnect(ws, req));
+    this.server.on('connection', (ws, req) => { this.handleClientConnect(ws, req); });
   }
 };
 

@@ -1,11 +1,11 @@
-import { logText } from "../../helpers/logger.ts";
 import errors from "../../helpers/errors.ts";
-import { prisma } from "../../prisma.ts";
-import { GuildService } from "./guildService.ts";
 import globalUtils, { generateMemorableInviteCode, generateString } from "../../helpers/globalutils.ts";
-import type { Invite } from "../../types/invite.ts";
+import { logText } from "../../helpers/logger.ts";
+import { prisma } from "../../prisma.ts";
 import type { Guild } from "../../types/guild.ts";
+import type { Invite } from "../../types/invite.ts";
 import { PUBLIC_USER_SELECT } from "./accountService.ts";
+import { GuildService } from "./guildService.ts";
 
 export const InviteService = {
     _formatInviteResponse(invite: any): Invite {
@@ -79,7 +79,7 @@ export const InviteService = {
         const canJoin = await GuildService.canJoin(user_id, invite.guild.id);
 
         if (!canJoin.canJoin) {
-            return { status: 403, error: canJoin.reason as string };
+            return { status: 403, error: canJoin.reason! };
         }
 
         if (invite.maxUses && invite.maxUses > 0 && invite.uses && invite.uses >= invite.maxUses) {

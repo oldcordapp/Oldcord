@@ -1,13 +1,13 @@
-import { logText } from "../../helpers/logger.ts";
-import globalUtils, { parseMentions } from "../../helpers/globalutils.ts";
-import { prisma } from "../../prisma.ts";
-import { AccountService } from "./accountService.ts";
-import { deconstruct, generate } from "../../helpers/snowflake.ts";
-import embedder from "../../helpers/embedder.ts";
-import type { Message } from "../../types/message.ts";
-import type { User } from "../../types/user.ts";
 import ctx from "../../context.ts";
+import embedder from "../../helpers/embedder.ts";
+import globalUtils, { parseMentions } from "../../helpers/globalutils.ts";
+import { logText } from "../../helpers/logger.ts";
+import { deconstruct, generate } from "../../helpers/snowflake.ts";
+import { prisma } from "../../prisma.ts";
+import type { Message } from "../../types/message.ts";
 import type { Reaction } from "../../types/reaction.ts";
+import type { User } from "../../types/user.ts";
+import { AccountService } from "./accountService.ts";
 
 export const MessageService = {
     formatMessage: (row: any, author: any, mentions: any, mention_roles: any, reactions: any, isWebhook: boolean): Message => {
@@ -43,7 +43,7 @@ export const MessageService = {
             ...(isWebhook && { webhook_id: row.author_id.split('_')[1] }),
         };
     },
-    async _formatMessageBatch(messages: any[], requesterId?: string, includeReactions: boolean = true): Promise<Message[]> {
+    async _formatMessageBatch(messages: any[], requesterId?: string, includeReactions = true): Promise<Message[]> {
         if (!messages.length) return [];
 
         const allMentionIds = new Set<string>();
@@ -274,9 +274,9 @@ export const MessageService = {
     async getRecentMentions(
         userId: string,
         beforeId?: string,
-        limit: number = 25,
-        includeRoles: boolean = false,
-        includeEveryone: boolean = false,
+        limit = 25,
+        includeRoles = false,
+        includeEveryone = false,
         guildId?: string
     ) {
         try {
@@ -443,10 +443,10 @@ export const MessageService = {
         guildId: string | null,
         channelId: string,
         authorId: string,
-        content: string = '',
+        content = '',
         nonce: string | null = null,
         attachments: any[] = [],
-        tts: boolean = false,
+        tts = false,
         mentionsData: any = { mention_everyone: false, mentions: [], mention_roles: [] },
         webhookEmbeds: any[] | null = null
     ) {
@@ -578,7 +578,7 @@ export const MessageService = {
             return false;
         }
     },
-    async getMessagesAround(channelId: string, messageId: string, limit: number = 50): Promise<Message[]> {
+    async getMessagesAround(channelId: string, messageId: string, limit = 50): Promise<Message[]> {
         try {
             const halfLimit = Math.floor(limit / 2);
             const [before, after] = await Promise.all([
@@ -609,11 +609,11 @@ export const MessageService = {
     },
     async getChannelMessages(
         channelId: string,
-        limit: number = 50,
+        limit = 50,
         beforeId?: string,
         afterId?: string,
         requesterId?: string,
-        includeReactions: boolean = true
+        includeReactions = true
     ): Promise<Message[]> {
         try {
             const whereClause: any = { channel_id: channelId };
@@ -647,8 +647,8 @@ export const MessageService = {
         userId: string,
         channelId: string,
         messageId: string,
-        mentionCount: number = 0,
-        lastPinTimestamp: string = '0',
+        mentionCount = 0,
+        lastPinTimestamp = '0',
     ): Promise<boolean> {
         try {
             const date = new Date().toISOString();

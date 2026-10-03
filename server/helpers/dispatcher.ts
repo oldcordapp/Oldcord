@@ -1,16 +1,16 @@
 import ctx from '../context.ts';
 import { prisma } from '../prisma.ts';
+import type { Channel, PermissionOverwrite } from '../types/channel.ts';
+import type { Session } from '../types/session.ts';
 import { handleMembersSync } from './lazyRequest.js';
 import { logText } from './logger.ts';
 import permissions from './permissions.ts';
-import type { Channel, PermissionOverwrite } from '../types/channel.ts';
-import type { Session } from '../types/session.ts';
 
 const dispatcher = {
   dispatchEventTo: async (user_id: string, type: string, payload: any): Promise<boolean> => {
     const sessions = ctx.userSessions.get(user_id);
 
-    if (!sessions || !sessions.length) return false;
+    if (!sessions?.length) return false;
 
     for (let z = 0; z < sessions.length; z++) {
       const session = sessions[z];
@@ -27,7 +27,7 @@ const dispatcher = {
   dispatchLogoutTo: (user_id: string): boolean => {
     const sessions = ctx.userSessions.get(user_id);
 
-    if (!sessions || !sessions.length) return false;
+    if (!sessions?.length) return false;
 
     for (let z = 0; z < sessions.length; z++) {
       sessions[z].socket.close(4004, 'Authentication failed');
@@ -46,7 +46,7 @@ const dispatcher = {
   dispatchGuildMemberUpdateToAllTheirGuilds: (user_id: string, new_user: any): boolean => {
     const sessions = ctx.userSessions.get(user_id);
 
-    if (!sessions || !sessions.length) return false;
+    if (!sessions?.length) return false;
 
     for (let z = 0; z < sessions.length; z++) {
       sessions[z].user = new_user;
@@ -81,7 +81,7 @@ const dispatcher = {
             guild.id,
             member.user_id,
             permission_check,
-            uSession.socket.client_build!!,
+            uSession.socket.client_build!,
           );
           if (!guildPermCheck) continue;
           
@@ -150,7 +150,7 @@ const dispatcher = {
           logText(`Error executing dynamic payload: ${err}`, 'error');
           return;
         }
-      } else if (type === 'PRESENCE_UPDATE' && payload && payload.user) {
+      } else if (type === 'PRESENCE_UPDATE' && payload?.user) {
         finalPayload = { ...payload };
 
         const member = guild.members.find((m) => m.user_id === finalPayload.user.id);
@@ -236,18 +236,18 @@ const dispatcher = {
       if (!uSessions || uSessions.length === 0) continue;
 
       for (const session of uSessions) {
-        let finalPayload = typeof payload === 'function' ? await payload(session) : { ...payload };
+        const finalPayload = typeof payload === 'function' ? await payload(session) : { ...payload };
 
         if (type === 'PRESENCE_UPDATE' && session.socket) {
           const isLegacyClient =
-          (session.socket && session.socket.client_build_date!!.getFullYear() === 2015) ||
+          (session.socket && session.socket.client_build_date!.getFullYear() === 2015) ||
           (session.socket &&
-            session.socket.client_build_date!!.getFullYear() === 2016 &&
-            session.socket.client_build_date!!.getMonth() < 8) ||
+            session.socket.client_build_date!.getFullYear() === 2016 &&
+            session.socket.client_build_date!.getMonth() < 8) ||
           (session.socket &&
-            session.socket.client_build_date!!.getFullYear() === 2016 &&
-            session.socket.client_build_date!!.getMonth() === 8 &&
-            session.socket.client_build_date!!.getDate() < 26);
+            session.socket.client_build_date!.getFullYear() === 2016 &&
+            session.socket.client_build_date!.getMonth() === 8 &&
+            session.socket.client_build_date!.getDate() < 26);
 
             if (isLegacyClient) {
               const current_status = payload.status.toLowerCase();
@@ -283,7 +283,7 @@ const dispatcher = {
       select: { recipients: { select: { id: true } } }
     });
 
-    if (!channel || !channel.recipients) return false;
+    if (!channel?.recipients) return false;
 
     for (const recipient of channel.recipients) {
       const uSessions = ctx.userSessions.get(recipient.id);

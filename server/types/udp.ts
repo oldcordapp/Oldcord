@@ -1,9 +1,9 @@
-export enum UdpPacketTypeByLength {
-    MIN_LENGTH = 4,
-    IP_DISCOVERY = 70,
-    PING = 8,
-    VOICE_DATA_THRESHOLD = 12
-}
+export const UdpPacketTypeByLength = {
+  MIN_LENGTH: 4,
+  IP_DISCOVERY: 70,
+  PING: 8,
+  VOICE_DATA_THRESHOLD: 12,
+} as const;
 
 export enum UdpPacketType {
   Ping = 'ping',

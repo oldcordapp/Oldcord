@@ -1,9 +1,10 @@
-import { Router } from 'express';
 import type { Request, Response } from 'express';
-import { logText } from '../helpers/logger.ts';
-import { response_500 } from '../helpers/errors.ts';
-import { cacheForMiddleware } from '../helpers/middlewares.ts';
+import { Router } from 'express';
+
 import ctx from '../context.ts';
+import { response_500 } from '../helpers/errors.ts';
+import { logText } from '../helpers/logger.ts';
+import { cacheForMiddleware } from '../helpers/middlewares.ts';
 
 const router = Router({ mergeParams: true });
 
@@ -35,22 +36,22 @@ router.get('/trending', cacheForMiddleware(60 * 5, "private", true), async (_req
     }
 
     const catRes = await fetch(
-      `https://api.klipy.com/v2/categories?key=${ctx.config?.klipy_api_key}&type=featured`,
+      `https://api.klipy.com/v2/categories?key=${ctx.config.klipy_api_key}&type=featured`,
     );
     const catData = await catRes.json() as { tags: KlipyCategory[] };
 
     const trendRes = await fetch(
-      `https://api.klipy.com/v2/featured?key=${ctx.config?.klipy_api_key}&limit=10&media_filter=tinygif`,
+      `https://api.klipy.com/v2/featured?key=${ctx.config.klipy_api_key}&limit=10&media_filter=tinygif`,
     );
     const trendData = await trendRes.json() as { results: KlipyResult[] };
 
-    const categories = (catData.tags || []).map((tag: KlipyCategory) => ({
+    const categories = catData.tags.map((tag: KlipyCategory) => ({
       name: tag.searchterm,
       src: tag.image,
       label: tag.searchterm,
     }));
 
-    const gifs = (trendData.results || []).map((gif) => ({
+    const gifs = trendData.results.map((gif) => ({
       type: 'gif',
       id: gif.id,
       src: `/proxy/${encodeURIComponent(gif.media_formats.tinygif.url)}`,
@@ -76,11 +77,11 @@ router.get('/trending-gifs', cacheForMiddleware(60 * 5, "private", true), async 
     }
 
     const response = await fetch(
-      `https://api.klipy.com/v2/featured?key=${ctx.config?.klipy_api_key}&limit=50&media_filter=tinymp4,gif`,
+      `https://api.klipy.com/v2/featured?key=${ctx.config.klipy_api_key}&limit=50&media_filter=tinymp4,gif`,
     );
     const data = await response.json() as { results: KlipyResult[] };
 
-    const gifs = (data.results || []).map((gif) => {
+    const gifs = data.results.map((gif) => {
       const video = gif.media_formats.tinymp4;
 
       return {
@@ -109,22 +110,22 @@ router.get('/search', cacheForMiddleware(60 * 5, "private", true), async (req: R
 
     const query = req.query.q as string;
     const limit = parseInt(req.query.limit as string) || 50;
-    const media_format = (req.query.media_format as string) ?? "gif";
-    const mediaFilter = media_format.includes('mp4') ? 'tinymp4,gif' : 'tinygif,gif';
+    const mediaFormatParam = typeof req.query.media_format === 'string' ? req.query.media_format : 'gif';
+    const isMp4Req = mediaFormatParam.includes('mp4');
+    const mediaFilter = isMp4Req ? 'tinymp4,gif' : 'tinygif,gif';
 
     const params = new URLSearchParams({
       q: query,
-      key: ctx.config!.klipy_api_key,
+      key: ctx.config.klipy_api_key,
       limit: limit.toString(),
       media_filter: mediaFilter,
       contentfilter: 'medium',
     });
 
-    const response = await fetch(`https://api.klipy.com/v2/search?${params}`);
+    const response = await fetch(`https://api.klipy.com/v2/search?${params.toString()}`);
     const data = await response.json() as { results: KlipyResult[] };
 
-    const gifs = (data.results || []).map((gif) => {
-      const isMp4Req = media_format?.includes('mp4');
+    const gifs = data.results.map((gif) => {
       const media = isMp4Req ? gif.media_formats.tinymp4 : gif.media_formats.tinygif;
 
       return {

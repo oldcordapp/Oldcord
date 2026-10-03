@@ -1,26 +1,27 @@
+import type { Request, Response } from "express";
 import { Router } from 'express';
 
 import globalUtils, { generateString } from '../../../helpers/globalutils.ts';
 import { logText } from '../../../helpers/logger.ts';
 import { applicationMiddleware, cacheForMiddleware, rateLimitMiddleware, userMiddleware } from '../../../helpers/middlewares.ts';
-import type { Request, Response } from "express";
 
 const router = Router();
+import { compareSync } from 'bcrypt';
+import { existsSync, mkdirSync, writeFileSync } from 'fs';
+import { totp } from 'speakeasy';
+
+import { AccountService } from '../../../api/services/accountService.ts';
+import { MessageService } from '../../../api/services/messageService.ts'
+import ctx from '../../../context.ts';
 import dispatcher from '../../../helpers/dispatcher.ts';
 import errors from '../../../helpers/errors.ts';
+import md5 from '../../../helpers/md5.ts';
+import { prisma } from '../../../prisma.ts';
+import type { Account } from '../../../types/account.ts';
 import relationships from '../relationships.js';
 import billing from './billing.ts';
 import connections from './connections.ts';
 import guilds from './guilds.ts';
-import { prisma } from '../../../prisma.ts';
-import md5 from '../../../helpers/md5.ts';
-import { existsSync, mkdirSync, writeFileSync } from 'fs';
-import { totp } from 'speakeasy';
-import { compareSync } from 'bcrypt';
-import { MessageService } from '../../../api/services/messageService.ts'
-import { AccountService } from '../../../api/services/accountService.ts';
-import type { Account } from '../../../types/account.ts';
-import ctx from '../../../context.ts';
 
 router.use('/relationships', relationships);
 router.use('/connections', connections);
@@ -73,11 +74,11 @@ router.patch(
       if (account.bot) {
         const limits = ctx.config?.limits;
 
-        if (!limits || !limits['username']) {
+        if (!limits?.username) {
           throw 'Failed to get configured limits for updateMe bot route'
         }
 
-        const usernameLimit = limits['username'];
+        const usernameLimit = limits.username;
 
         if (req.body.username) {
           account.username = req.body.username;
@@ -112,10 +113,10 @@ router.patch(
 
           if (account.avatar != null) {
             if (account.avatar.includes('data:image')) {
-              var extension = account.avatar.split('/')[1].split(';')[0];
-              var imgData = account.avatar.replace(`data:image/${extension};base64,`, '');
-              var file_name = generateString(30);
-              var hash = md5(file_name);
+              let extension = account.avatar.split('/')[1].split(';')[0];
+              const imgData = account.avatar.replace(`data:image/${extension};base64,`, '');
+              const file_name = generateString(30);
+              const hash = md5(file_name);
 
               if (extension == 'jpeg') {
                 extension = 'jpg';
@@ -350,7 +351,7 @@ router.patch(
       }
 
       if (update.password) {
-        const correctPassword = compareSync(update.password, account.password as string);
+        const correctPassword = compareSync(update.password, account.password!);
 
         if (!correctPassword) {
           return res.status(400).json({
@@ -394,19 +395,19 @@ router.patch(
         }
       }
 
-      let new_account = await AccountService.getById(account.id);
+      const new_account = await AccountService.getById(account.id);
 
       if (!new_account) {
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
       }
 
-      account = new_account as Account;
+      account = new_account;
 
-      account['settings'] = undefined;
-      account['password'] = undefined;
-      account['disabled_until'] = undefined;
-      account['disabled_reason'] = undefined;
-      account['created_at'] = undefined;
+      account.settings = undefined;
+      account.password = undefined;
+      account.disabled_until = undefined;
+      account.disabled_reason = undefined;
+      account.created_at = undefined;
 
       if (originalAcc.email != account.email) {
         account.verified = false;
@@ -485,7 +486,7 @@ router.patch('/settings', async (req: Request, res: Response) => {
         id: account.id
       },
       data: {
-        settings: new_settings as any
+        settings: new_settings
       }
     });
 
@@ -775,19 +776,19 @@ router.post(
         }
       });
 
-      account['settings'] = undefined;
-      account['token'] = undefined;
-      account['password'] = undefined;
-      account['disabled_until'] = undefined;
-      account['disabled_reason'] = undefined;
-      account['created_at'] = undefined;
+      account.settings = undefined;
+      account.token = undefined;
+      account.password = undefined;
+      account.disabled_until = undefined;
+      account.disabled_reason = undefined;
+      account.created_at = undefined;
 
       account.mfa_enabled = true;
 
       await dispatcher.dispatchEventTo(account.id, 'USER_UPDATE', account);
 
       return res.status(200).json({
-        token: req.headers['authorization'],
+        token: req.headers.authorization,
         backup_codes: [
           {
             code: 'not-working-rn',
@@ -858,12 +859,12 @@ router.post(
         }
       });
 
-      account['settings'] = undefined;
-      account['token'] = undefined;
-      account['password'] = undefined;
-      account['disabled_until'] = undefined;
-      account['disabled_reason'] = undefined;
-      account['created_at'] = undefined;
+      account.settings = undefined;
+      account.token = undefined;
+      account.password = undefined;
+      account.disabled_until = undefined;
+      account.disabled_reason = undefined;
+      account.created_at = undefined;
 
       account.mfa_enabled = false;
 

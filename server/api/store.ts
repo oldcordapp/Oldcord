@@ -1,5 +1,5 @@
-import { Router } from 'express';
 import type { Request, Response } from "express";
+import { Router } from 'express';
 
 const router = Router();
 import { generate } from '../helpers/snowflake.js';
@@ -51,7 +51,7 @@ router.get('/directory/:id', (req: Request, res: Response) => {
   });
 });
 
-router.get('/published-listings/skus/:skuId', async (req: Request, res: Response) => {
+router.get('/published-listings/skus/:skuId', (req: Request, res: Response) => {
   const id = req.params.skuId;
 
   return res.status(200).json({

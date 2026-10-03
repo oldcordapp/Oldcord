@@ -1,7 +1,8 @@
+import type { WebSocket } from "ws";
+
 import type { Guild } from "./guild.ts";
 import type { Game, Presence } from "./presence.ts";
 import type { User } from "./user.ts";
-import type { WebSocket } from "ws";
 
 export interface Session {
     id: string;

@@ -1,11 +1,13 @@
 import { Router } from 'express';
+
 import { logText } from '../helpers/logger.ts';
 const router = Router({ mergeParams: true });
+import type { Request, Response } from "express";
+
 import { response_500 } from '../helpers/errors.ts';
 import { rateLimitMiddleware } from '../helpers/middlewares.ts';
-import type { Request, Response } from "express";
-import { prisma } from '../prisma.ts';
 import { generate } from '../helpers/snowflake.ts';
+import { prisma } from '../prisma.ts';
 
 router.post(
   '/',

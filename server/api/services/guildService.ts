@@ -1,21 +1,22 @@
-import globalUtils, { parseMentions } from "../../helpers/globalutils.ts";
+import type WebSocket from 'ws';
+
 import dispatcher from "../../helpers/dispatcher.ts";
-import { prisma } from "../../prisma.ts";
 import errors from "../../helpers/errors.ts";
-import { GuildFeature, type Guild, type GuildSubscription, type GuildWidget } from "../../types/guild.js";
+import globalUtils, { parseMentions } from "../../helpers/globalutils.ts";
+import lazyRequest from "../../helpers/lazyRequest.ts";
 import { logText } from "../../helpers/logger.ts";
-import { MessageService } from "./messageService.ts";
-import { UploadService } from "./uploadService.ts";
 import { deconstruct, generate } from "../../helpers/snowflake.ts";
-import { AccountService, PUBLIC_USER_SELECT } from "./accountService.ts";
+import { prisma } from "../../prisma.ts";
+import { ChannelType } from "../../types/channel.ts";
+import { type Guild, GuildFeature, type GuildSubscription, type GuildWidget } from "../../types/guild.js";
 import type { Invite } from "../../types/invite.ts";
 import { MessageType } from "../../types/message.ts";
 import type { Role } from "../../types/role.ts";
-import { ChannelType } from "../../types/channel.ts";
-import { ChannelService } from "./channelService.ts";
-import type WebSocket from 'ws';
 import type { Session } from "../../types/session.ts";
-import lazyRequest from "../../helpers/lazyRequest.ts";
+import { AccountService, PUBLIC_USER_SELECT } from "./accountService.ts";
+import { ChannelService } from "./channelService.ts";
+import { MessageService } from "./messageService.ts";
+import { UploadService } from "./uploadService.ts";
 
 export const GuildService = {
     _formatResponse(guild: any): Guild {
@@ -421,9 +422,9 @@ export const GuildService = {
 
             return {
                 id: subscription.subscription_id,
-                guild_id: subscription.guild_id!!,
-                user_id: subscription.user_id!!,
-                ended: subscription.ended!!
+                guild_id: subscription.guild_id!,
+                user_id: subscription.user_id!,
+                ended: subscription.ended!
             }
         } catch (error) {
             logText(error, 'error');
@@ -700,11 +701,11 @@ export const GuildService = {
         containsContent?: string,
         channel_id?: string,
         mentions_user_id?: string,
-        includeNsfw: boolean = true,
+        includeNsfw = true,
         before_id?: string,
         after_id?: string,
-        limit: number = 50,
-        offset: number = 0,
+        limit = 50,
+        offset = 0,
         has: string[] = []
     ) {
         try {
@@ -991,8 +992,8 @@ export const GuildService = {
             }
 
             return {
-                channel_id: rows[0].channel_id!!,
-                enabled: rows[0].enabled!!,
+                channel_id: rows[0].channel_id!,
+                enabled: rows[0].enabled!,
             };
         } catch (error) {
             logText(error, 'error');
@@ -1014,8 +1015,8 @@ export const GuildService = {
             });
 
             return {
-                enabled: updatedWidget.enabled!!,
-                channel_id: updatedWidget.channel_id!!
+                enabled: updatedWidget.enabled!,
+                channel_id: updatedWidget.channel_id!
             };
         } catch (error) {
             logText(error, 'error');
@@ -1053,7 +1054,7 @@ export const GuildService = {
 
             await dispatcher.dispatchEventInGuild(updatedGuild.id, 'GUILD_UPDATE', updatedGuild);
 
-            return { success: true, vanity_url: updatedGuild.vanity_url!! };
+            return { success: true, vanity_url: updatedGuild.vanity_url! };
         } catch (error) {
             logText(error, 'error');
             return { success: false, error: 'INTERNAL_ERROR' };

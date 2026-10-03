@@ -1,4 +1,4 @@
-import { Router, type Request, type Response } from 'express';
+import { type Request, type Response,Router } from 'express';
 
 import { logText } from '../helpers/logger.ts';
 import { generate } from '../helpers/snowflake.ts';
@@ -6,7 +6,7 @@ const router = Router({ mergeParams: true });
 import { response_500 } from '../helpers/errors.ts';
 import { cacheForMiddleware } from '../helpers/middlewares.ts';
 
-router.get('/gift-codes/:code', cacheForMiddleware(60 * 10, "private", true), async (req: Request, res: Response) => {
+router.get('/gift-codes/:code', cacheForMiddleware(60 * 10, "private", true), (req: Request, res: Response) => {
   try {
     const id = '1279311572212178955';
 

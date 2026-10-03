@@ -1,13 +1,13 @@
 import globalUtils from "../../helpers/globalutils.ts";
 import { logText } from "../../helpers/logger.ts";
-import { prisma } from "../../prisma.ts";
-import { AccountService } from "./accountService.ts";
-import { UploadService } from "./uploadService.ts";
 import { generate } from "../../helpers/snowflake.ts";
-import type { User } from "../../types/user.ts";
-import { ChannelType, type Channel, type PermissionOverwrite } from "../../types/channel.ts";
-import { InviteService } from "./inviteService.ts";
+import { prisma } from "../../prisma.ts";
+import { type Channel, ChannelType, type PermissionOverwrite } from "../../types/channel.ts";
 import type { Invite } from "../../types/invite.ts";
+import type { User } from "../../types/user.ts";
+import { AccountService } from "./accountService.ts";
+import { InviteService } from "./inviteService.ts";
+import { UploadService } from "./uploadService.ts";
 
 export const ChannelService = {
     async _formatChannelObject(channel: any): Promise<Channel> {
@@ -41,7 +41,7 @@ export const ChannelService = {
                     const rawAccounts = await AccountService.getByIds(recipientIds);
 
                     privChannel.icon = groupInfo.icon;
-                    privChannel.name = groupInfo.name!!;
+                    privChannel.name = groupInfo.name!;
                     privChannel.owner_id = groupInfo.owner_id;
                     privChannel.recipients = rawAccounts.map(u => globalUtils.miniUserObject(u));
                 }
@@ -149,7 +149,7 @@ export const ChannelService = {
             if (type === ChannelType.GROUPDM) {
                 let iconHash = channelData.icon;
 
-                if (channelData.icon && channelData.icon.includes('data:image/')) {
+                if (channelData.icon?.includes('data:image/')) {
                     iconHash = UploadService.saveImage('group_icons', channelId, channelData.icon);
                 }
 
@@ -212,7 +212,7 @@ export const ChannelService = {
                 select: { permission_overwrites: true }
             });
 
-            if (!channel || !channel.permission_overwrites) {
+            if (!channel?.permission_overwrites) {
                 return [];
             }
 
@@ -375,7 +375,7 @@ export const ChannelService = {
                 select: { private_channels: true }
             });
 
-            if (!user || !user.private_channels) {
+            if (!user?.private_channels) {
                 return [];
             }
 

@@ -1,7 +1,8 @@
 import { readFileSync } from 'fs';
+
+import ctx from '../context.ts';
 import { replaceAll } from './globalutils.ts';
 import { logText } from './logger.ts';
-import ctx from '../context.ts';
 
 export interface EmailConfig {
   fromAddress: string;
@@ -18,10 +19,10 @@ class Emailer {
   private config: EmailConfig;
   private ratelimiter_modifier: number;
 
-  private ratelimited: boolean = false;
+  private ratelimited = false;
   private ratelimitedWhen: number | null = null;
-  private sentRLNotice: boolean = false;
-  private outNumberPerTF: number = 0;
+  private sentRLNotice = false;
+  private outNumberPerTF = 0;
 
   constructor(
     config: EmailConfig
@@ -86,7 +87,7 @@ class Emailer {
       this.outNumberPerTF++;
       return true;
     } catch (error) {
-      logText(error as string, 'error');
+      logText(error, 'error');
       return false;
     }
   }
@@ -130,7 +131,7 @@ class Emailer {
 
       return await this.trySendEmail(to, 'Verify Email', htmlContent);
     } catch (error) {
-      logText(error as string, 'error');
+      logText(error, 'error');
       return false;
     }
   }
@@ -152,7 +153,7 @@ class Emailer {
         htmlContent
       );
     } catch (error) {
-      logText(error as string, 'error');
+      logText(error, 'error');
       return false;
     }
   }

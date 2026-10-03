@@ -1,12 +1,12 @@
+import type { Request, Response } from "express";
 import { Router } from 'express';
 
 import dispatcher from '../../../helpers/dispatcher.ts';
 import errors from '../../../helpers/errors.ts';
 import globalUtils from '../../../helpers/globalutils.ts';
 import { logText } from '../../../helpers/logger.ts';
-import type { Request, Response } from "express";
-import { prisma } from '../../../prisma.ts';
 import { cacheForMiddleware } from '../../../helpers/middlewares.ts';
+import { prisma } from '../../../prisma.ts';
 
 const router = Router();
 

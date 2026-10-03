@@ -1,12 +1,13 @@
-import type { Account, AccountMfaStatus, AccountSettings, ConnectedAccount, GuildSettings } from "../../types/account.ts";
+import { totp } from 'speakeasy';
+
+import globalUtils from "../../helpers/globalutils.ts";
 import { logText } from "../../helpers/logger.ts";
 import { prisma } from "../../prisma.ts";
-import { totp } from 'speakeasy';
-import type { User } from "../../types/user.ts";
-import type { Relationship } from "../../types/relationship.ts";
+import type { Account, AccountMfaStatus, AccountSettings, ConnectedAccount, GuildSettings } from "../../types/account.ts";
 import type { Bot } from "../../types/bot.ts";
+import type { Relationship } from "../../types/relationship.ts";
 import type { StaffDetails } from "../../types/staff.ts";
-import globalUtils from "../../helpers/globalutils.ts";
+import type { User } from "../../types/user.ts";
 
 
 export const PUBLIC_USER_SELECT = {
@@ -49,9 +50,9 @@ export const AccountService = {
             flags: user.flags ?? undefined,
             public_flags: user.flags === undefined ? undefined : globalUtils.toPublicFlags(user.flags),
             created_at: user.created_at ?? "",
-            settings: user.settings as unknown as AccountSettings,
-            guild_settings: user.guild_settings as unknown as GuildSettings[],
-            staff: user.staff ? (user.staff as unknown as StaffDetails) : undefined
+            settings: user.settings,
+            guild_settings: user.guild_settings,
+            staff: user.staff ? (user.staff) : undefined
         };
     },
 
@@ -72,7 +73,7 @@ export const AccountService = {
                 discriminator: otherUser.discriminator,
                 avatar: otherUser.avatar,
                 bot: otherUser.bot ?? false,
-            } as User
+            }
         };
     },
 
@@ -209,11 +210,11 @@ export const AccountService = {
                 return {};
             }
 
-            return rows.reduce((acc, row) => {
+            return rows.reduce<Record<string, string | null>>((acc, row) => {
                 acc[row.user_id] = row.note;
 
                 return acc;
-            }, {} as Record<string, string | null>);
+            }, {});
         } catch (error) {
             logText(error, 'error');
 
@@ -383,7 +384,7 @@ export const AccountService = {
 
     async getByTag(tag: string): Promise<Account | Bot | null> {
         try {
-            if (!tag || !tag.includes('#')) return null;
+            if (!tag?.includes('#')) return null;
 
             const [username, discriminator] = tag.split('#');
 

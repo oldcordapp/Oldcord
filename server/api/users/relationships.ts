@@ -1,14 +1,14 @@
-import { Router, type Request, type Response } from 'express';
+import { type Request, type Response,Router } from 'express';
 
 import dispatcher from '../../helpers/dispatcher.ts';
 import errors from '../../helpers/errors.ts';
 import globalUtils from '../../helpers/globalutils.ts';
 import { logText } from '../../helpers/logger.ts';
+import { cacheForMiddleware, userMiddleware } from '../../helpers/middlewares.ts';
+import type { Account } from '../../types/account.ts';
+import { RelationshipType } from '../../types/relationship.ts';
 import { AccountService } from '../services/accountService.ts';
 import { RelationshipService } from '../services/relationshipService.ts';
-import { RelationshipType } from '../../types/relationship.ts';
-import type { Account } from '../../types/account.ts';
-import { cacheForMiddleware, userMiddleware } from '../../helpers/middlewares.ts';
 
 const router = Router();
 
@@ -158,7 +158,7 @@ router.post('/', async (req: Request, res: Response) => {
     } else if (username && discriminator) {
       const tag = `${username}#${discriminator.toString().padStart(4, '0')}`;
 
-      targetUser = await AccountService.getByTag(tag) as Account;
+      targetUser = await AccountService.getByTag(tag);
     } else {
       return res.status(400).json({
         code: 400,

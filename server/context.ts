@@ -12,7 +12,7 @@ interface AppContext {
     userSessions: Map<string, Session[]>;
     slowmodeCache: Map<string, number>;
     guild_voice_states: Map<string, VoiceState[]>;
-    gatewayIntentMap: Map<string, Number>;
+    gatewayIntentMap: Map<string, number>;
     udpServer: UdpServer | null;
     using_media_relay: boolean;
     emailer: Emailer | null;

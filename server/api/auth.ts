@@ -1,15 +1,16 @@
 import { Router } from 'express';
 const router = Router();
+import type { Request, Response } from "express";
+import { totp } from 'speakeasy';
+
+import ctx from '../context.ts';
 import errors from '../helpers/errors.js';
 import globalUtils from '../helpers/globalutils.js';
 import { logText } from '../helpers/logger.ts';
 import { instanceMiddleware, rateLimitMiddleware } from '../helpers/middlewares.js';
 import { verify } from '../helpers/recaptcha.js';
-import { totp } from 'speakeasy';
 import { prisma } from '../prisma.ts';
 import { AuthService } from './services/authService.ts';
-import type { Request, Response } from "express";
-import ctx from '../context.ts';
 
 router.post("/register/single-click", instanceMiddleware("NO_REGISTRATION"), rateLimitMiddleware("registration"), async (_req: Request, res: Response) => {
   try {
@@ -40,14 +41,14 @@ router.post(
     try {
       const limits = ctx.config?.limits;
 
-      if (!limits || !limits['email'] || !limits['password'] || !limits['username']) {
+      if (!limits?.email || !limits.password || !limits.username) {
         throw 'Failed to get configured limits for register route';
       }
 
       const emailAddr = req.body.email.split('@')[0];
-      const emailLimit = limits['email'];
-      const passwordLimit = limits['password'];
-      const usernameLimit = limits['username'];
+      const emailLimit = limits.email;
+      const passwordLimit = limits.password;
+      const usernameLimit = limits.username;
 
       const release_date = req.client_build;
 
@@ -199,7 +200,7 @@ router.post(
         });
       }
 
-      const result = await AuthService.login(req.body, req.headers['referer']);
+      const result = await AuthService.login(req.body, req.headers.referer);
 
       return res.status(200).json(result);
     } catch (error: any) {
@@ -264,7 +265,7 @@ router.post(
         include: { user: true }
       });
 
-      if (!ticketData || !ticketData.user) {
+      if (!ticketData?.user) {
         return res.status(400).json(errors.response_400.INVALID_TWOFA_TICKET);
       }
 
@@ -367,7 +368,7 @@ router.post(
   ),
   async (req: Request, res: Response) => {
     try {
-      const auth_token = req.headers['authorization'];
+      const auth_token = req.headers.authorization;
 
       if (!auth_token) {
         return res.status(401).json(errors.response_401.UNAUTHORIZED);
@@ -426,7 +427,7 @@ router.post(
       }
 
       return res.status(200).json({
-        token: req.headers['authorization'],
+        token: req.headers.authorization,
       });
     } catch (error) {
       logText(error, 'error');
@@ -443,7 +444,7 @@ router.post(
   ),
   async (req: Request, res: Response) => {
     try {
-      const auth_token = req.headers['authorization'];
+      const auth_token = req.headers.authorization;
 
       if (!auth_token) {
         return res.status(401).json(errors.response_401.UNAUTHORIZED);
@@ -488,7 +489,7 @@ router.post(
         emailToken,
         {
           username: account.username!,
-          discriminator: account.discriminator!!
+          discriminator: account.discriminator!
         },
       );
 

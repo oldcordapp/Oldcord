@@ -3,8 +3,8 @@ const { getInfo } = ytdl_core;
 import { load } from 'cheerio';
 import { Jimp } from 'jimp';
 
-import { logText } from './logger.ts';
 import ctx from '../context.ts';
+import { logText } from './logger.ts';
 
 const hexToDecimal = (hex: string) => {
   if (hex.startsWith('#')) {

@@ -1,9 +1,9 @@
-import { generate } from "../../helpers/snowflake.ts";
-import { logText } from "../../helpers/logger.ts";
-import { prisma } from "../../prisma.ts";
 import { generateString } from "../../helpers/globalutils.ts";
-import { UploadService } from "./uploadService.ts";
+import { logText } from "../../helpers/logger.ts";
+import { generate } from "../../helpers/snowflake.ts";
+import { prisma } from "../../prisma.ts";
 import type { Webhook } from "../../types/webhook.ts";
+import { UploadService } from "./uploadService.ts";
 
 export const WebhookService = {
      _formatInternalWebhook(webhook: any): Webhook | null {
@@ -53,7 +53,7 @@ export const WebhookService = {
             const token = generateString(60);
             let avatarHash: string | null = null;
 
-            if (avatarData && avatarData.includes('data:image/')) {
+            if (avatarData?.includes('data:image/')) {
                 avatarHash = UploadService.saveImage('avatars', webhookId, avatarData);
             }
 
@@ -84,7 +84,7 @@ export const WebhookService = {
         try {
             let finalAvatarValue = avatarData;
 
-            if (avatarData && avatarData.includes('data:image/')) {
+            if (avatarData?.includes('data:image/')) {
                 finalAvatarValue = UploadService.saveImage('avatars', webhookId, avatarData);
             }
 

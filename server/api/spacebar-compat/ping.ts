@@ -1,5 +1,5 @@
-import { Router } from 'express';
 import type { Request, Response } from "express"
+import { Router } from 'express';
 
 import { config } from '../../helpers/globalutils.js';
 import type { SpacebarPingResponse } from '../../types/spacebar.ts';

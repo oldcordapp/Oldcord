@@ -1,10 +1,11 @@
+import type { Request,Response } from "express";
 import { Router } from 'express';
+
+import dispatcher from '../helpers/dispatcher.ts';
 import errors from '../helpers/errors.ts';
 import { logText } from '../helpers/logger.ts';
 import { rateLimitMiddleware } from '../helpers/middlewares.ts';
-import type { Response, Request } from "express";
 import { prisma } from '../prisma.ts';
-import dispatcher from '../helpers/dispatcher.ts';
 
 const router = Router({ mergeParams: true });
 const HOUSE_FLAGS: Record<number, number> = {
@@ -36,7 +37,7 @@ router.post('/online', rateLimitMiddleware(
       });
     }
 
-    let flags = Number(req.account.flags || 0);
+    let flags = req.account.flags ?? 0;
 
     const ALL_HOUSES_MASK = HOUSE_FLAGS[1] | HOUSE_FLAGS[2] | HOUSE_FLAGS[3];
 
@@ -70,7 +71,7 @@ router.delete('/online', rateLimitMiddleware(
   "hypesquadHouseChange"
 ), async (req: Request, res: Response) => {
   try {
-    let flags = Number(req.account.flags || 0);
+    let flags = req.account.flags ?? 0;
 
     const ALL_HOUSES_MASK = HOUSE_FLAGS[1] | HOUSE_FLAGS[2] | HOUSE_FLAGS[3];
 
@@ -103,7 +104,7 @@ router.post('/the-true-one', rateLimitMiddleware(
    "hypesquadHouseChange"
   ), async (req: Request, res: Response) => {
   try {
-    const flags = Number(req.account.flags || 0);
+    const flags = req.account.flags ?? 0;
 
     await updateAccountFlags(req.account.id, flags);
 
@@ -132,7 +133,7 @@ router.delete('/the-true-one', rateLimitMiddleware(
    "hypesquadHouseChange"
   ), async (req: Request, res: Response) => {
   try {
-    let flags = Number(req.account.flags || 0) ^ THE_TRUE_ONE;
+    let flags = req.account.flags ?? 0 ^ THE_TRUE_ONE;
 
     flags &= ~THE_TRUE_ONE;
     

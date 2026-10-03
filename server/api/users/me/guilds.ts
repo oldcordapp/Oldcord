@@ -1,15 +1,15 @@
+import type { Request, Response } from "express";
 import { Router } from 'express';
 
+import ctx from '../../../context.ts';
 import dispatcher from '../../../helpers/dispatcher.ts';
 import errors from '../../../helpers/errors.ts';
 import globalUtils from '../../../helpers/globalutils.ts';
+import lazyRequest from '../../../helpers/lazyRequest.ts';
 import { logText } from '../../../helpers/logger.ts';
 import { guildMiddleware, rateLimitMiddleware } from '../../../helpers/middlewares.ts';
-import type { Request, Response } from "express";
-import { prisma } from '../../../prisma.ts';
 import { cacheForMiddleware } from '../../../helpers/middlewares.ts';
-import ctx from '../../../context.ts';
-import lazyRequest from '../../../helpers/lazyRequest.ts';
+import { prisma } from '../../../prisma.ts';
 
 const router = Router();
 
@@ -89,7 +89,7 @@ router.patch(
         select: { guild_settings: true }
       });
 
-      let allSettings = (userData?.guild_settings as any[]) || [];
+      const allSettings = (userData?.guild_settings as any[]) || [];
       let guildSettings = allSettings.find((x: any) => x.guild_id === guild.id);
 
       if (!guildSettings) {

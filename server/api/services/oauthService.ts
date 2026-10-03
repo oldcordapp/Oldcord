@@ -1,15 +1,16 @@
-import { prisma } from '../../prisma.ts';
-import globalUtils, { generateString, generateToken } from '../../helpers/globalutils.ts';
-import errors from '../../helpers/errors.ts';
 import { genSalt, hash } from 'bcrypt';
-import { generate } from '../../helpers/snowflake.ts';
-import { GuildService } from './guildService.ts';
+
+import errors from '../../helpers/errors.ts';
+import globalUtils, { generateString, generateToken } from '../../helpers/globalutils.ts';
 import { logText } from '../../helpers/logger.ts';
-import type { User } from '../../types/user.ts';
 import permissions from '../../helpers/permissions.ts';
+import { generate } from '../../helpers/snowflake.ts';
+import { prisma } from '../../prisma.ts';
+import { AuditLogActionType } from '../../types/auditlog.ts';
+import type { User } from '../../types/user.ts';
 import { PUBLIC_USER_SELECT } from './accountService.ts';
 import { AuditLogService } from './auditLogService.ts';
-import { AuditLogActionType } from '../../types/auditlog.ts';
+import { GuildService } from './guildService.ts';
 
 export const OAuthService = {
     async createApplication(ownerId: string, name: string) {
@@ -146,7 +147,7 @@ export const OAuthService = {
             include: { bot: true }
         });
 
-        if (!application || !application.bot) {
+        if (!application?.bot) {
             return {
                 status: 404,
                 error: errors.response_404.UNKNOWN_APPLICATION
@@ -184,7 +185,7 @@ export const OAuthService = {
             return { status: 403, error: errors.response_403.MISSING_PERMISSIONS };
         } //redundant checks but remove later
 
-        let result = await GuildService.addMember(application.bot.id, guild.id);
+        const result = await GuildService.addMember(application.bot.id, guild.id);
 
         if (result.status !== 200) {
             return {
@@ -216,7 +217,7 @@ export const OAuthService = {
                 }
             });
 
-            if (!app || !app.owner) {
+            if (!app?.owner) {
                 return null;
             }
 

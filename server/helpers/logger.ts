@@ -25,21 +25,21 @@ const logText = (text: any, type: string) => {
     }; //compatibility
   }
 
-  if (!ctx.config!.debug_logs['errors'] && type === 'error') {
+  if (!ctx.config!.debug_logs.errors && type === 'error') {
     return;
   }
 
-  if (!ctx.config!.debug_logs['dispatcher'] && type === 'dispatcher') {
+  if (!ctx.config!.debug_logs.dispatcher && type === 'dispatcher') {
     return;
   }
 
-  if (!ctx.config!.debug_logs['watchdog'] && type === 'watchdog') {
+  if (!ctx.config!.debug_logs.watchdog && type === 'watchdog') {
     return;
   }
 
   const restTags = ['oldcord', 'debug', 'emailer'];
 
-  if (!ctx.config!.debug_logs['rest'] && restTags.includes(type.toLowerCase())) {
+  if (!ctx.config!.debug_logs.rest && restTags.includes(type.toLowerCase())) {
     return;
   }
 

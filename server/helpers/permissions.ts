@@ -1,5 +1,5 @@
-import type { PermissionOverwrite } from '../types/channel.ts';
 import { prisma } from '../prisma.ts';
+import type { PermissionOverwrite } from '../types/channel.ts';
 import { logText } from './logger.ts';
 
 const permissions = {
@@ -108,7 +108,7 @@ const permissions = {
         }
       });
 
-      if (!data || !data.members[0] || !data.channels[0]) return false;
+      if (!data?.members[0] || !data.channels[0]) return false;
       if (data.owner_id === user_id) return true;
 
       const member = data.members[0];

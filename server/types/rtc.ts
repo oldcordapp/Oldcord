@@ -32,12 +32,12 @@ export type RTCSelectProtocol = RTCPacket<RTCOpcode.SELECT_PROTOCOL, {
   protocol: 'udp' | 'webrtc' | 'webrtc-p2p';
   data?: string; // aka the SDP
   sdp?: string;
-  codecs?: Array<{
+  codecs?: {
     name: string;
     type: 'audio' | 'video';
     priority: number;
     payload_type: number;
-  }>;
+  }[];
 }>;
 
 export type RTCSpeaking = RTCPacket<RTCOpcode.SPEAKING, {
