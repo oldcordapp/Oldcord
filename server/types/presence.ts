@@ -19,8 +19,7 @@ export interface Game {
     };
 }
 
-export interface Activity extends Game {}
-
+export type Activity = Game;
 export type StatusType = "online" | "dnd" | "idle" | "invisible" | "offline";
 
 export interface Presence {

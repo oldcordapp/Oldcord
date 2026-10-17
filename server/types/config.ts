@@ -35,7 +35,7 @@ export interface Config {
         };
     };
     default_client_build: string;
-    debug_logs: {
+    debug_logs?: {
         gateway : boolean;
         rtc : boolean;
         media : boolean;
@@ -54,7 +54,7 @@ export interface Config {
             terms: string;
             privacy: string;
             instanceRules: string;
-            extras: any; //??
+            extras: unknown; //??
         };
         flags: string[];
     };

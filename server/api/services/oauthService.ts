@@ -11,6 +11,7 @@ import type { User } from '../../types/user.ts';
 import { PUBLIC_USER_SELECT } from './accountService.ts';
 import { AuditLogService } from './auditLogService.ts';
 import { GuildService } from './guildService.ts';
+import type { Application } from '@/types/application.ts';
 
 export const OAuthService = {
     async createApplication(ownerId: string, name: string) {
@@ -116,7 +117,7 @@ export const OAuthService = {
             const isOwner = guild.owner_id === account_id;
             const isStaffOverride = isStaff && staffPrivilege >= 3;
             
-            return isOwner || isStaffOverride || permissions.hasGuildPermissionTo(guild.id, account_id, 'ADMINISTRATOR', null) || permissions.hasGuildPermissionTo(guild.id, account_id, 'MANAGE_GUILD', null);
+            return isOwner || isStaffOverride || permissions.hasGuildPermissionTo(guild.id, account_id, 'ADMINISTRATOR', null) || permissions.hasGuildPermissionTo(guild.id, account_id, 'MANAGE_GUILD');
         }).map(guild => ({
             id: guild.id,
             icon: guild.icon,
@@ -179,7 +180,7 @@ export const OAuthService = {
             return { status: 403, error: errors.response_403.MISSING_PERMISSIONS };
         }
 
-        const hasPermission = guild.owner_id === userId || permissions.hasGuildPermissionTo(guildId, userId, 'MANAGE_GUILD', null);
+        const hasPermission = guild.owner_id === userId || permissions.hasGuildPermissionTo(guildId, userId, 'MANAGE_GUILD');
 
         if (!hasPermission) {
             return { status: 403, error: errors.response_403.MISSING_PERMISSIONS };
@@ -207,7 +208,7 @@ export const OAuthService = {
         return { status: 200, error: null };
     },
 
-    async getApplicationById(applicationId: string) {
+    async getApplicationById(applicationId: string): Promise<Application | null> {
         try {
             const app = await prisma.application.findUnique({
                 where: { id: applicationId },

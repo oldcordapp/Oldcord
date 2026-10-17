@@ -2,7 +2,7 @@ import { prisma } from '../prisma.ts';
 import type { PermissionOverwrite } from '../types/channel.ts';
 import { logText } from './logger.ts';
 
-const permissions = {
+export const PermissionFlags = {
   CREATE_INSTANT_INVITE: 1 << 0,
   KICK_MEMBERS: 1 << 1,
   BAN_MEMBERS: 1 << 2,
@@ -31,18 +31,23 @@ const permissions = {
   DEAFEN_MEMBERS: 1 << 23,
   MOVE_MEMBERS: 1 << 24,
   USE_VAD: 1 << 25,
-  has(compare: string, key: string): boolean {
+} as const;
+
+export type PermissionKey = keyof typeof PermissionFlags;
+
+const permissions = {
+  has(compare: string, key: PermissionKey): boolean {
     try {
-      const bitmask = (this as any)[key];
+      const bitmask = PermissionFlags[key];
 
       if (!bitmask) return false;
 
       return (BigInt(compare) & BigInt(bitmask)) === BigInt(bitmask);
-    } catch (e) {
+    } catch {
       return false;
     }
   },
-  async hasGuildPermissionTo(guild_id: string, user_id: string, key: string, _for_build: string | null): Promise<boolean> {
+  async hasGuildPermissionTo(guild_id: string, user_id: string, key: PermissionKey): Promise<boolean> {
     try {
       const guild = await prisma.guild.findUnique({
         where: { id: guild_id },
@@ -79,7 +84,7 @@ const permissions = {
 
       if ((totalPermissions & ADMIN_BIT) === ADMIN_BIT) return true;
 
-      const bitmask = (this as any)[key];
+      const bitmask = PermissionFlags[key];
       if (!bitmask) return false;
 
       const permissionBit = BigInt(bitmask);
@@ -90,7 +95,7 @@ const permissions = {
       return false;
     }
   },
-  async hasChannelPermissionTo(channel_id: string, guild_id: string, user_id: string, key: string): Promise<boolean> {
+  async hasChannelPermissionTo(channel_id: string, guild_id: string, user_id: string, key: PermissionKey): Promise<boolean> {
     try {
       const data = await prisma.guild.findUnique({
         where: { id: guild_id },
@@ -162,7 +167,7 @@ const permissions = {
 
       if ((perms & ADMIN_BIT) === ADMIN_BIT) return true;
 
-      const bitmaskValue = (this as any)[key];
+      const bitmaskValue = PermissionFlags[key];
       if (!bitmaskValue) return false;
 
       const bitmask = BigInt(bitmaskValue);

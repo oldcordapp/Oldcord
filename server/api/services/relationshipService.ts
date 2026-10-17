@@ -31,10 +31,12 @@ export const RelationshipService = {
                 
                 let type = rel.type;
 
+                // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-comparison
                 if (isInitiator && type === RelationshipType.INCOMING_FR) {
                     type = RelationshipType.OUTGOING_FR;
                 }
 
+                // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-comparison
                 if (type === RelationshipType.BLOCKED && !isInitiator) {
                     continue;
                 }

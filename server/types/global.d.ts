@@ -5,10 +5,10 @@ interface JSONReviverContext {
   source: string;
 }
 
-type JSONReviver = (this: any, key: string, value: any, context: JSONReviverContext) => any;
+type JSONReviver = (this: unknown, key: string, value: unknown, context: JSONReviverContext) => unknown;
 
 interface JSON {
-  parse(text: string, reviver?: JSONReviver): any;
+  parse(text: string, reviver?: JSONReviver): unknown;
 }
 
 interface SyntaxError {

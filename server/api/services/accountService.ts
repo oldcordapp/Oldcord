@@ -3,10 +3,9 @@ import { totp } from 'speakeasy';
 import globalUtils from "../../helpers/globalutils.ts";
 import { logText } from "../../helpers/logger.ts";
 import { prisma } from "../../prisma.ts";
-import type { Account, AccountMfaStatus, AccountSettings, ConnectedAccount, GuildSettings } from "../../types/account.ts";
+import type { Account, AccountMfaStatus, ConnectedAccount, GuildSettings } from "../../types/account.ts";
 import type { Bot } from "../../types/bot.ts";
 import type { Relationship } from "../../types/relationship.ts";
-import type { StaffDetails } from "../../types/staff.ts";
 import type { User } from "../../types/user.ts";
 
 

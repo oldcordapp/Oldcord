@@ -1,6 +1,6 @@
 import * as z from 'zod';
 
-import type { Activity, Game } from './presence.ts';
+import type { Activity, Game, Presence } from './presence.ts';
 
 // TODO: Add in all payloads
 
@@ -51,16 +51,22 @@ const heartbeatInfoPayload = z.object({
   t: z.string().nullish(),
 });
 
-export const GatewayPayloadSchema = z
-  .discriminatedUnion('op', [
+export const FallbackGatewayPayloadSchema = z.object({
+  op: z.number(),
+  d: z.unknown().optional(),
+  s: z.number().nullable().optional(),
+  t: z.string().nullable().optional(),
+});
+
+export const GatewayPayloadSchema = z.union([
+  z.discriminatedUnion('op', [
     heartbeatPayload,
     identifyPayload,
     resumePayload,
     heartbeatInfoPayload,
-  ])
-  .catch((ctx) => {
-    return ctx.value as any;
-  });
+  ]),
+  FallbackGatewayPayloadSchema,
+]);
 
 export type GatewayPayload = z.infer<typeof GatewayPayloadSchema>;
 
@@ -80,6 +86,12 @@ export enum GatewayOpcode {
   GUILD_SUBSCRIPTIONS = 14,
 }
 
+export interface GatewayEvent {
+   type: string;
+   payload: unknown;
+   seq: number;
+}
+
 export type GatewayIdentifyPacket = GatewayPacket<{
   token: string;
   properties: {
@@ -90,7 +102,7 @@ export type GatewayIdentifyPacket = GatewayPacket<{
   compress?: boolean;
   large_threshold?: number;
   shard?: [number, number];
-  presence?: any;
+  presence?: Presence;
   intents?: number;
 }>;
 
@@ -135,7 +147,7 @@ export type GatewayResumePacket = GatewayPacket<{
   seq: number;
 }>;
 
-export interface GatewayPacket<T = any> {
+export interface GatewayPacket<T = unknown> {
   op: GatewayOpcode;
   d: T;
   s?: number | null;

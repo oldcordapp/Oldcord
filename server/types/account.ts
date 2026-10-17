@@ -61,12 +61,28 @@ export interface AccountMfaStatus {
      mfa_secret: string | null;
 };
 
+export interface ConnectedAccountIntegration {
+  id: string;
+  type: string;
+  name: string;
+  account: {
+    id: string;
+    name: string;
+  };
+  enabled: boolean;
+  syncing?: boolean;
+  role_id?: string | null;
+  num_subscribers?: number;
+  synced_at?: string;
+  revoked?: boolean;
+}
+
 export interface ConnectedAccount {
     id: string;
     type: string;
     name: string;
     revoked: boolean;
-    integrations?: any[]; //Make this into its own type
+    integrations?: ConnectedAccountIntegration[]; //Make this into its own type
     visibility: boolean;
     friendSync?: boolean;
 };
@@ -81,14 +97,14 @@ export interface Account {
     premium?: boolean;
     email?: string;
     password?: string; //Uh.. should probably not do this in the future for account updates.
-    verified?: boolean;
-    claimed?: boolean;
-    mfa_enabled?: boolean;
+    verified: boolean;
+    claimed: boolean;
+    mfa_enabled: boolean;
     flags?: number;
     public_flags?: number;
-    created_at?: string;
-    settings?: AccountSettings;
-    guild_settings?: GuildSettings[];
+    created_at: string;
+    settings: AccountSettings;
+    guild_settings: GuildSettings[];
     disabled_until?: string;
     disabled_reason?: string;
     staff?: StaffDetails;

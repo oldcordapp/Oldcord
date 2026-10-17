@@ -54,7 +54,7 @@ class Emailer {
         logText(
           `Hit configured e-mail ratelimit - Will be able to send e-mails again in ~${Math.round(
             this.timeframe_ms * this.ratelimiter_modifier
-          )}ms.`,
+          ).toString()}ms.`,
           'EMAILER'
         );
         this.sentRLNotice = true;
@@ -64,7 +64,7 @@ class Emailer {
 
   async trySendEmail(to: string, subject: string, content: string): Promise<boolean> {
     try {
-      if (this.ratelimited || !this.config?.enabled) return false;
+      if (this.ratelimited || !this.config.enabled) return false;
 
       const mailOptions = {
         sender: { email: this.config.fromAddress },
@@ -100,10 +100,10 @@ class Emailer {
 
     const replacements: Record<string, string> = {
       '[username]': account.username,
-      '[discriminator]': String(account.discriminator),
-      '[instance]': ctx.config!.instance.name,
-      '[protocol]': ctx.config!.secure ? 'https' : 'http',
-      '[assets_cdn_url]': ctx.config?.assets_cdn_url || 'cdn.oldcordapp.com',
+      '[discriminator]': account.discriminator,
+      '[instance]': ctx.config?.instance.name ?? 'Oldcord',
+      '[protocol]': ctx.config?.secure ? 'https' : 'http',
+      '[assets_cdn_url]': ctx.config?.assets_cdn_url ?? 'cdn.oldcordapp.com',
       '[domain]': ctx.full_url,
       '[ffnum]': '2',
       '[email_token]': emailToken,
@@ -149,7 +149,7 @@ class Emailer {
 
       return await this.trySendEmail(
         to,
-        `Password Reset Request for ${ctx.config!.instance.name}`,
+        `Password Reset Request for ${ctx.config?.instance.name ?? "Oldcord Instance"}`,
         htmlContent
       );
     } catch (error) {

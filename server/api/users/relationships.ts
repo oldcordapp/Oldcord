@@ -59,7 +59,7 @@ router.delete('/:userid', userMiddleware, async (req: Request, res: Response) =>
       id: relationship.id,
     });
 
-    if (relationship.type != 2) {
+    if (relationship.type != RelationshipType.BLOCKED) {
       //the only case where a user other than the requester receives an event
       await dispatcher.dispatchEventTo(relationship.id, 'RELATIONSHIP_REMOVE', {
         id: account.id,

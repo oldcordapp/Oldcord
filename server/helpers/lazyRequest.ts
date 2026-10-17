@@ -9,7 +9,7 @@ import type { Channel } from '../types/channel.ts';
 import type { Member } from '../types/member.ts';
 import type { StatusType } from '../types/presence.ts';
 import type { Role } from '../types/role.ts';
-import type { Session } from '../types/session.ts';
+import type { MemberListItem, Session } from '../types/session.ts';
 import dispatcher from './dispatcher.ts';
 import globalUtils from './globalutils.ts';
 import permissions from './permissions.ts';
@@ -34,7 +34,7 @@ const lazyRequest = {
       }
     });
 
-    if (!guild_members?.length) {
+    if (!guild_members.length) {
       return [];
     }
 
@@ -53,8 +53,8 @@ const lazyRequest = {
     return [...members].sort((a, b) => {
       const pA = globalUtils.getUserPresence(a);
       const pB = globalUtils.getUserPresence(b);
-      const statusA = pA?.status && pA.status !== 'offline' ? 1 : 0;
-      const statusB = pB?.status && pB.status !== 'offline' ? 1 : 0;
+      const statusA = pA.status !== 'offline' ? 1 : 0;
+      const statusB = pB.status !== 'offline' ? 1 : 0;
 
       if (statusA !== statusB) return statusB - statusA;
       return a.user.username.localeCompare(b.user.username);
@@ -221,8 +221,8 @@ const lazyRequest = {
     const sortedMembers = [...visibleMembers].sort((a, b) => {
       const pA = globalUtils.getUserPresence(a);
       const pB = globalUtils.getUserPresence(b);
-      const statusA = pA?.status && pA.status !== 'offline' ? 1 : 0;
-      const statusB = pB?.status && pB.status !== 'offline' ? 1 : 0;
+      const statusA = pA.status !== 'offline' ? 1 : 0;
+      const statusB = pB.status !== 'offline' ? 1 : 0;
       if (statusA !== statusB) return statusB - statusA;
 
       const nameA = a.user?.username ?? "";
@@ -383,11 +383,7 @@ const lazyRequest = {
       .filter((g: any) => g.id === 'online' || everyoneRole.guild.roles?.some((r) => r.role_id === g.id && r.hoist))
       .reduce((acc: any, g: any) => acc + g.count, 0);
 
-    if (!session.memberListCache) {
-      session.memberListCache = {};
-    } //kick causes that error
-
-    session.memberListCache[channel.id] = items;
+    session.memberListCache[channel.id] = items as MemberListItem[];
 
     session.dispatch('GUILD_MEMBER_LIST_UPDATE', {
       guild_id: everyoneRole.guild_id,

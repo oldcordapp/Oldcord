@@ -15,7 +15,7 @@ export function convertTimestampToCustomFormat(timestamp: string): string {
   const minutes = String(dateObject.getUTCMinutes()).padStart(2, '0');
   const seconds = String(dateObject.getUTCSeconds()).padStart(2, '0');
 
-  return `${year}${month}${day}${hours}${minutes}${seconds}`;
+  return `${year.toString()}${month}${day}${hours}${minutes}${seconds}`;
 }
 
 export async function getTimestamps(url: string): Promise<WaybackTimestampsResponse | null> {
@@ -27,7 +27,7 @@ export async function getTimestamps(url: string): Promise<WaybackTimestampsRespo
       },
     });
 
-    if (!response || !response.ok || !response.body) {
+    if (!response.ok || !response.body) {
       return null;
     }
 
@@ -50,8 +50,9 @@ export async function getTimestamps(url: string): Promise<WaybackTimestampsRespo
       first_ts: convertTimestampToCustomFormat(first_ts),
       last_ts: convertTimestampToCustomFormat(last_ts),
     };
-  } catch (error) {
-    logText(error, 'error');
+  } catch (error: unknown) {
+    const errMessage = error instanceof Error ? error.message : String(error);
+    logText(errMessage, 'error');
 
     return null;
   }

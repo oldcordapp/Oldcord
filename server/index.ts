@@ -1,23 +1,25 @@
 import Snowflake from './helpers/snowflake.js';
 
+type JsonReviver = (this: unknown, key: string, value: unknown, context?: { source: string }) => unknown;
+
 // this is needed because of discord kotlin sending in id as Number and not string, and it messes precision
 const originalJsonParse = JSON.parse;
 
-JSON.parse = (text: string, reviver?: any): any => {
+(JSON.parse as unknown) = (text: string, reviver?: JsonReviver) => {
   if (typeof text !== 'string') return text;
 
   try {
-    return originalJsonParse(text, function (key: string, value: any, context?: any) {
-      let result = value;
+    return originalJsonParse(text, function (this: unknown, key: string, value: unknown, context?: { source: string }) {
+      let result: unknown = value;
 
       if (typeof value === 'number' && context?.source) {
         const rawValue = context.source;
 
-        if (
+       if (
           !Number.isSafeInteger(value) &&
           !rawValue.includes('.') &&
           !rawValue.toLowerCase().includes('e') &&
-          typeof Snowflake !== 'undefined' && Snowflake.isValid(rawValue)
+          Snowflake.isValid(rawValue)
         ) {
           result = rawValue;
         }
@@ -35,10 +37,10 @@ JSON.parse = (text: string, reviver?: any): any => {
 };
 
 import cookieParser from 'cookie-parser';
-import type { NextFunction, Request, Response } from 'express';
+import type { Request, Response } from 'express';
 import express from "express"
 import fs, { existsSync, readFileSync } from 'fs';
-import { createServer, IncomingMessage, Server, ServerResponse } from 'http';
+import { createServer, Server } from 'http';
 import https from 'https';
 import { Jimp } from 'jimp';
 import path from 'path';
@@ -56,12 +58,14 @@ import {
 } from './helpers/middlewares.js';
 const config = globalUtils.config;
 const app = express();
+
 import { Readable } from 'stream';
 
 import { DatabaseService } from './api/services/databaseService.ts';
 import ctx from './context.ts';
 import emailer from './helpers/emailer.js';
 import mrServer from './mrserver.ts';
+import type { Config } from './types/config.ts';
 import type { Session } from './types/session.ts';
 import udpServer from './udpserver.ts';
 
@@ -76,13 +80,15 @@ if (!existsSync(configPath)) {
   process.exit(1);
 }
 
-ctx.config = JSON.parse(readFileSync(configPath, 'utf8'));
+const configRead = readFileSync(configPath, "utf8");
 
-globalUtils.config = ctx.config!;
+ctx.config ??= JSON.parse(configRead) as Config;
+
+globalUtils.config = ctx.config;
 
 app.set('trust proxy', 1);
 
-(async () => {
+void (async () => {
   await DatabaseService.setup();
 })();
 
@@ -90,7 +96,7 @@ ctx.gateway = gateway;
 ctx.slowmodeCache = new Map();
 ctx.gatewayIntentMap = new Map();
 ctx.udpServer = udpServer;
-ctx.using_media_relay = globalUtils.config?.mr_server.enabled;
+ctx.using_media_relay = globalUtils.config.mr_server.enabled;
 
 if (globalUtils.config.email_config.enabled) {
   ctx.emailer = new emailer(
@@ -102,7 +108,7 @@ ctx.sessions = new Map<string, Session>();
 ctx.userSessions = new Map<string, Session[]>();
 ctx.guild_voice_states = new Map(); //guild_id -> voiceState[]
 
-const portAppend = globalUtils.nonStandardPort ? ':' + config.port : '';
+const portAppend = globalUtils.nonStandardPort ? ':' + config.port.toString() : '';
 const base_url = config.base_url + portAppend;
 
 ctx.full_url = base_url;
@@ -147,23 +153,21 @@ if (config.port == config.ws_port) {
   }
 
   gatewayServer.listen(config.ws_port, () => {
-    logText(`Gateway ready on port ${config.ws_port}`, 'GATEWAY');
+    logText(`Gateway ready on port ${config.ws_port.toString()}`, 'GATEWAY');
   });
 }
 
-gateway.ready(gatewayServer, config.debug_logs.gateway ?? true);
+gateway.ready(gatewayServer, config.debug_logs?.gateway ?? true);
 
-(async () => {
-  ctx.udpServer!.start(config.udp_server_port, config.debug_logs.udp ?? true);
+void ctx.udpServer.start(config.udp_server_port, config.debug_logs?.udp ?? true);
 
-  if (ctx.using_media_relay) {
-    ctx.mrServer = mrServer;
-    ctx.mrServer.start(config.debug_logs.mr ?? true);
-  }
-})();
+if (ctx.using_media_relay) {
+  ctx.mrServer = mrServer;
+  ctx.mrServer.start(config.debug_logs?.mr ?? true);
+}
 
 httpServer.listen(config.port, () => {
-  logText(`HTTP ready on port ${config.port}`, 'OLDCORD');
+  logText(`HTTP ready on port ${config.port.toString()}`, 'OLDCORD');
 });
 
 httpServer.on('request', app);
@@ -173,7 +177,7 @@ app.use(express.text({ limit: '10mb' }));
 app.use(express.urlencoded({ limit: '10mb', extended: true }));
 app.use(cookieParser());
 
-app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
+app.use((err: Error, _req: Request, res: Response) => {
   if (err instanceof SyntaxError && err.status === 400 && 'body' in err) {
     logText(`Body Parsing Error: ${err.message}`, 'error');
 
@@ -183,7 +187,7 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
     });
   } //find the error for this
 
-  logText(`Unhandled Error: ${err.stack}`, 'error');
+  logText(`Unhandled Error: ${err.stack?.toString() ?? ""}`, 'error');
 
   return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
 });
@@ -207,7 +211,7 @@ app.get('/proxy/:url', async (req: Request, res: Response) => {
 
   try {
     requestUrl = decodeURIComponent(req.params.url as string);
-  } catch (e) {
+  } catch {
     res.status(400).send('Invalid URL encoding.');
     return;
   }
@@ -229,7 +233,7 @@ app.get('/proxy/:url', async (req: Request, res: Response) => {
       return;
     }
 
-    const contentType = (response.headers.get('content-type')?.toLowerCase() || 'image/jpeg') as 
+    const contentType = (response.headers.get('content-type')?.toLowerCase() ?? 'image/jpeg') as 
     | "image/png" 
     | "image/jpeg" 
     | "image/gif" 
@@ -254,8 +258,10 @@ app.get('/proxy/:url', async (req: Request, res: Response) => {
 
       try {
         image = await Jimp.read(imageBuffer);
-      } catch (err) {
-        logText(`Failed to read image with Jimp for resizing: ${requestUrl}: ${err}`, 'error');
+      } catch (err: unknown) {
+        const errorMessage = err instanceof Error ? err.message : String(err);
+        
+        logText(`Failed to read image with Jimp for resizing: ${requestUrl}: ${errorMessage}`, 'error');
 
         res.status(400).send('Only images are supported via this route. Try harder.');
         return;
@@ -277,7 +283,12 @@ app.get('/proxy/:url', async (req: Request, res: Response) => {
         res.setHeader('Content-Length', contentLength);
       }
 
-      Readable.fromWeb(response.body!).pipe(res);
+      if (!response.body) {
+        res.status(500).send('Empty response body from target URL.');
+        return;
+      }
+
+      Readable.fromWeb(response.body).pipe(res);
     }
   } catch (error) {
     logText(error, 'error');
@@ -308,7 +319,10 @@ app.get('/attachments/:guildid/:channelid/:filename', async (req: Request, res: 
   //to-do make html, text, etc files render as plain text
 
   try {
-    const { format, width, height } = req.query;
+    const query = req.query as Record<string, string | undefined>;
+    const format = query.format;
+    const width = query.width;
+    const height = query.height;
 
     if (format === 'jpeg' && safeBabyModeExtensionsVideo.includes(ext)) {
       const fixed_path = baseFilePath.replace(fileName, 'thumbnail.png');
@@ -359,8 +373,8 @@ app.get('/attachments/:guildid/:channelid/:filename', async (req: Request, res: 
     const imageBuffer = fs.readFileSync(baseFilePath);
     const image = await Jimp.read(imageBuffer);
 
-    let w = parseInt(width as string);
-    let h = parseInt(height as string);
+    let w = parseInt(width);
+    let h = parseInt(height);
 
     if (isNaN(w) || w > 2560 || w < 0) {
       w = 800;
@@ -380,7 +394,7 @@ app.get('/attachments/:guildid/:channelid/:filename', async (req: Request, res: 
 
     res.status(200).type(mime).sendFile(resizedFilePath);
     return;
-  } catch (err) {
+  } catch {
     if (!safeBabyModeExtensionsImage.includes(ext) && !safeBabyModeExtensionsVideo.includes(ext)) {
       res.setHeader('Content-Type', 'application/octet-stream');
       res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
@@ -392,7 +406,7 @@ app.get('/attachments/:guildid/:channelid/:filename', async (req: Request, res: 
 });
 
 //No one can upload to these other than the instance owner so no real risk here until we allow them to
-app.get('/icons/:serverid/:file', async (req: Request, res: Response) => {
+app.get('/icons/:serverid/:file', (req: Request, res: Response) => {
   try {
     const directoryPath = path.join(process.cwd(), 'www_dynamic', 'icons', req.params.serverid as string);
 
@@ -420,7 +434,7 @@ app.get('/icons/:serverid/:file', async (req: Request, res: Response) => {
   }
 });
 
-app.get('/app-assets/:applicationid/store/:file', async (req: Request, res: Response) => {
+app.get('/app-assets/:applicationid/store/:file', (req: Request, res: Response) => {
   try {
     const directoryPath = path.join(process.cwd(), 'www_dynamic', 'app_assets');
 
@@ -450,7 +464,7 @@ app.get('/app-assets/:applicationid/store/:file', async (req: Request, res: Resp
   }
 });
 
-app.get('/game-assets/:applicationid/:file', async (req: Request, res: Response) => {
+app.get('/game-assets/:applicationid/:file', (req: Request, res: Response) => {
   try {
     const directoryPath = path.join(process.cwd(), 'www_dynamic', 'game_assets');
 
@@ -480,7 +494,7 @@ app.get('/game-assets/:applicationid/:file', async (req: Request, res: Response)
   }
 });
 
-app.get('/store-directory-assets/applications/:applicationId/:file', async (req: Request, res: Response) => {
+app.get('/store-directory-assets/applications/:applicationId/:file', (req: Request, res: Response) => {
   try {
     const directoryPath = path.join(process.cwd(), 'www_dynamic', 'app_assets');
 
@@ -510,7 +524,7 @@ app.get('/store-directory-assets/applications/:applicationId/:file', async (req:
   }
 });
 
-app.get('/channel-icons/:channelid/:file', async (req: Request, res: Response) => {
+app.get('/channel-icons/:channelid/:file', (req: Request, res: Response) => {
   try {
     const directoryPath = path.join(
       process.cwd(),
@@ -543,7 +557,7 @@ app.get('/channel-icons/:channelid/:file', async (req: Request, res: Response) =
   }
 });
 
-app.get('/app-icons/:applicationid/:file', async (req: Request, res: Response) => {
+app.get('/app-icons/:applicationid/:file', (req: Request, res: Response) => {
   try {
     const directoryPath = path.join(
       process.cwd(),
@@ -576,7 +590,7 @@ app.get('/app-icons/:applicationid/:file', async (req: Request, res: Response) =
   }
 });
 
-app.get('/splashes/:serverid/:file', async (req: Request, res: Response) => {
+app.get('/splashes/:serverid/:file', (req: Request, res: Response) => {
   try {
     const directoryPath = path.join(process.cwd(), 'www_dynamic', 'splashes', req.params.serverid as string);
 
@@ -604,7 +618,7 @@ app.get('/splashes/:serverid/:file', async (req: Request, res: Response) => {
   }
 });
 
-app.get('/banners/:serverid/:file', async (req: Request, res: Response) => {
+app.get('/banners/:serverid/:file', (req: Request, res: Response) => {
   try {
     const directoryPath = path.join(process.cwd(), 'www_dynamic', 'banners', req.params.serverid as string);
 
@@ -632,7 +646,7 @@ app.get('/banners/:serverid/:file', async (req: Request, res: Response) => {
   }
 });
 
-app.get('/avatars/:userid/:file', async (req: Request, res: Response) => {
+app.get('/avatars/:userid/:file', (req: Request, res: Response) => {
   try {
     let userid = req.params.userid;
 
@@ -666,7 +680,7 @@ app.get('/avatars/:userid/:file', async (req: Request, res: Response) => {
   }
 });
 
-app.get('/emojis/:file', async (req: Request, res: Response) => {
+app.get('/emojis/:file', (req: Request, res: Response) => {
   try {
     const directoryPath = path.join(process.cwd(), 'www_dynamic', 'emojis');
 
@@ -700,15 +714,15 @@ app.use('/assets', express.static(path.join(process.cwd(), 'www_dynamic', 'asset
 
 app.use('/assets/:asset', assetsMiddleware);
 
-if (ctx.config!.serveDesktopClient) {
-  const desktop = require('./api/desktop');
+if (ctx.config.serveDesktopClient) {
+  const desktop = await import('./api/desktop.js');
 
-  app.use(desktop);
+  app.use(desktop.default);
 }
 
 app.use(clientMiddleware);
 
-app.get('/api/users/:userid/avatars/:file', async (req: Request, res: Response) => {
+app.get('/api/users/:userid/avatars/:file', (req: Request, res: Response) => {
   try {
     const filePath = path.join(
       process.cwd(),
@@ -735,7 +749,7 @@ app.use('/api', apiVersionMiddleware, router);
 app.get(
   '/.well-known/spacebar', (req: Request, res: Response) => {
     return res.json({
-      api: `${req.protocol}://${req.get('host')}/api`,
+      api: `${req.protocol}://${req.get('host') ?? 'localhost'}/api`,
     });
   },
 );
@@ -784,7 +798,7 @@ app.get('/channels/:guildid/:channelid', (_req: Request, res: Response) => {
 });
 
 app.get('/instance', (req: Request, res: Response) => {
-    const portAppend = globalUtils.nonStandardPort ? ':' + config.port : '';
+    const portAppend = globalUtils.nonStandardPort ? ':' + config.port.toString() : '';
     const base_url = config.base_url + portAppend;
 
     res.json({
@@ -792,10 +806,10 @@ app.get('/instance', (req: Request, res: Response) => {
       custom_invite_url:
         config.custom_invite_url == '' ? base_url + '/invite' : config.custom_invite_url,
       gateway: globalUtils.generateGatewayURL(req),
-      captcha_options: config.captcha_config
+      captcha_options: config.captcha_config.enabled
         ? { ...config.captcha_config, secret_key: undefined }
         : {},
-      assets_cdn_url: config.assets_cdn_url ?? 'https://cdn.oldcordapp.com',
+      assets_cdn_url: config.assets_cdn_url || 'https://cdn.oldcordapp.com',
     });
   },
 );

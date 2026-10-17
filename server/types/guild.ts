@@ -1,3 +1,4 @@
+import type { AuditLogChange } from "./auditlog.ts";
 import type { Channel } from "./channel.ts";
 import type { Emoji } from "./emoji.ts";
 import type { Member } from "./member.ts";
@@ -33,33 +34,69 @@ export interface GuildWidget {
   enabled: boolean;
 };
 
+export interface StageInstance {
+  id: string;
+  guild_id: string;
+} //Not bothering to fully type v9 shit.
+
+export interface GuildScheduledEvent {
+  id: string;
+  guild_id: string;
+}
+
+export enum GuildVerificationLevel {
+  /** Unrestricted */
+  None = 0,
+  /** Must have a verified email on the account */
+  Low = 1,
+  /** Must be registered on Discord for longer than 5 minutes */
+  Medium = 2,
+  /** Must be a member of the server for longer than 10 minutes */
+  High = 3,
+  /** Must have a verified phone number */
+  VeryHigh = 4,
+}
+
+export interface GuildProperties {
+  name: string;
+  icon: string | null;
+  owner_id: string;
+  banner: string | null;
+  splash: string | null;
+  preferred_locale: string;
+  afk_channel_id: string | null;
+  afk_timeout: number;
+  system_channel_id: string | null;
+  verification_level: GuildVerificationLevel;
+}
+
 export interface Guild {
   id: string;
-  name?: string;
-  icon?: string | null;
+  name: string;
+  icon: string | null;
   splash?: string | null;
   banner?: string | null;
-  owner_id?: string;
-  region?: string;
-  afk_channel_id?: string | null;
-  afk_timeout?: number;
+  owner_id: string;
+  region: string;
+  afk_channel_id: string | null;
+  afk_timeout: number;
   embed_enabled?: boolean;
   embed_channel_id?: string | null;
-  verification_level?: number;
+  verification_level: GuildVerificationLevel;
   default_message_notifications?: number;
   explicit_content_filter?: number;
-  roles?: Role[];
-  audit_logs?: any[];
+  roles: Role[];
+  audit_logs?: AuditLogChange[];
   emojis?: Emoji[];
-  members?: Member[];
-  exclusions?: any[];
-  channels?: Channel[];
+  members: Member[];
+  exclusions?: string[];
+  channels: Channel[];
   vanity_url_code?: string | null;
   webhooks?: Webhook[];
-  guild_scheduled_events?: any[];
-  stage_instances?: any[];
+  guild_scheduled_events?: GuildScheduledEvent[];
+  stage_instances?: StageInstance[];
   presences?: Presence[];
-  properties?: any;
+  properties?: GuildProperties;
   large?: boolean;
   member_count?: number;
   features?: GuildFeature[] | string[]; //Ehh.. I guess it doesn't really matter but please use the Enum so you know what the fuck you're giving

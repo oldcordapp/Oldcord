@@ -1,4 +1,7 @@
-import { constants, deflateSync } from 'zlib';
+import type { InputJsonValue } from '@prisma/client/runtime/client';
+import * as erlpack from 'erlpack';
+import type { WebSocket } from "ws";
+import { constants, deflateSync, type InputType } from 'zlib';
 
 import { AccountService } from '../api/services/accountService.ts';
 import { ChannelService } from '../api/services/channelService.ts';
@@ -8,11 +11,14 @@ import { RelationshipService } from '../api/services/relationshipService.ts';
 import ctx from '../context.ts';
 import { prisma } from '../prisma.ts';
 import type { Account } from '../types/account.ts';
+import type { Application } from '../types/application.ts';
 import { type Channel,ChannelType } from '../types/channel.ts';
-import type { Guild } from '../types/guild.ts';
+import type { GatewayEvent } from '../types/gateway.ts';
+import { type Guild,GuildVerificationLevel } from '../types/guild.ts';
 import type { Member } from '../types/member.ts';
-import type { Game, Presence, StatusType } from '../types/presence.ts';
-import type { Session } from '../types/session.ts';
+import type { Activity, Game, Presence, StatusType } from '../types/presence.ts';
+import type { ReadState } from '../types/readState.ts';
+import type { MemberListItem, Session, UserSubscriptions } from '../types/session.ts';
 import type { User } from '../types/user.ts';
 import type { Webhook } from '../types/webhook.ts';
 import dispatcher from './dispatcher.ts';
@@ -22,14 +28,13 @@ import lazyRequest from './lazyRequest.ts';
 import { logText } from './logger.ts';
 import permissions from './permissions.ts';
 
-let erlpack: any = null;
+let erlpackModule: typeof erlpack | null = null;
 
 try {
-  const erlpackModule = await import('erlpack');
-  erlpack = erlpackModule.default || erlpackModule;
-} catch (e) {
+  erlpackModule = await import('erlpack');
+} catch {
   console.info('erlpack is not installed, desktop clients will not be able to connect.');
-  erlpack = null;
+  erlpackModule = null;
 }
 
 //Adapted from Hummus' handling of sessions & whatnot
@@ -39,7 +44,7 @@ const SESSION_TIMEOUT = 10 * 1000; //10 seconds brooo
 
 class session implements Session {
   public id: string;
-  public socket: any;
+  public socket: WebSocket;
   public user: Account;
   public ready: boolean;
   public presence: Presence;
@@ -48,28 +53,28 @@ class session implements Session {
   public ratelimited: boolean;
   public unavailable_guilds: Guild[];
   public presences: Presence[];
-  public read_states: any[];
+  public read_states: ReadState[];
   public guildCache: Guild[];
   public apiVersion: number;
-  public application: any;
-  public timeout: any;
+  public application: Application | null;
+  public timeout: NodeJS.Timeout | null = null;
 
   public lastMessage: number;
   public seq: number;
-  public eventsBuffer: any[];
+  public eventsBuffer: GatewayEvent[];
   public token: string;
   public time: number;
   public last_idle: number;
   public channel_id: string;
   public guild_id: string;
-  public subscriptions: any;
-  public memberListCache: any;
+  public subscriptions: UserSubscriptions;
+  public memberListCache: Record<string, MemberListItem[]>;
   public capabilities: Date | null;
 
   constructor(
     id: string,
-    socket: any,
-    user: any,
+    socket: WebSocket,
+    user: Account,
     token: string,
     ready: boolean,
     presence: Presence,
@@ -82,7 +87,7 @@ class session implements Session {
     this.id = id;
     this.socket = socket;
     this.token = token;
-    this.user = user && (({ password, token, ...rest }) => rest)(user);
+    this.user = user;
     this.seq = 0;
     this.time = Date.now();
     this.ready = ready;
@@ -105,16 +110,14 @@ class session implements Session {
     this.capabilities = capabilities; // Build date (specific build capabilities). We can use it to give builds/capability flag specific JSON object props.
     this.application = null;
   }
-  onClose(_code: number) {
+  onClose() {
     this.dead = true;
-    this.socket = null;
-    this.timeout = setTimeout(this.terminate.bind(this), SESSION_TIMEOUT);
+    this.timeout = setTimeout(() =>
+      this.terminate.bind(this)
+    , SESSION_TIMEOUT);
   }
 
-  isSameGame(g1: any, g2: any): boolean {
-    if (!g1 && !g2) return true;
-    if (!g1 || !g2) return false;
-
+  isSameGame(g1: Activity, g2: Activity): boolean {
     return (
       g1.name === g2.name &&
       g1.type === g2.type &&
@@ -133,7 +136,7 @@ class session implements Session {
 
     try {
       const isStatusSame = this.presence.status.toLowerCase() === status.toLowerCase();
-      const isGameSame = this.isSameGame(this.presence.game, game);
+      const isGameSame = this.presence.game && game && this.isSameGame(this.presence.game, game);
 
       if (isStatusSame && isGameSame && !bypass_check) {
         return;
@@ -144,14 +147,15 @@ class session implements Session {
       if (!valid_status.includes(status.toLowerCase())) return;
 
       if (status.toLowerCase() != 'offline' && save_presence) {
-        this.user.settings!.status = status.toLowerCase();
+        if (this.user.settings.status)
+          this.user.settings.status = status.toLowerCase();
 
         await prisma.user.update({
           where: {
             id: this.user.id
           },
           data: {
-            settings: this.user.settings as any
+            settings: this.user.settings as unknown as InputJsonValue
           }
         });
 
@@ -171,7 +175,7 @@ class session implements Session {
       logText(error, 'error');
     }
   }
-  async dispatch(type: string, payload: any) {
+  async dispatch(type: string, payload: unknown) {
     if (this.type !== 'gateway' || !this.ready || this.dead) {
       return;
     }
@@ -182,8 +186,6 @@ class session implements Session {
     }
 
     const userBitfield = ctx.gatewayIntentMap.get(this.user.id);
-    
-    let requiredBit;
 
     const DEFAULT_BOT_INTENTS = ctx.config?.default_bot_intents ?? {
       value: 46847,
@@ -198,29 +200,32 @@ class session implements Session {
     }
 
     const activeBitfield =
-      userBitfield !== undefined
-        ? userBitfield
-        : this.user.bot
-          ? DEFAULT_BOT_INTENTS.value
-          : DEFAULT_USER_INTENTS.value; //This should cover everything we care about if a user & no intents
+      userBitfield ??
+      (this.user.bot
+        ? DEFAULT_BOT_INTENTS.value
+        : DEFAULT_USER_INTENTS.value); //This should cover everything we care about if a user & no intents
 
-    if (Intents.ComplexEvents[type]) {
-      requiredBit = Intents.ComplexEvents[type](payload);
+    const handler = Intents.ComplexEvents[type];
+    
+    let requiredBit;
+
+    if (type in Intents.ComplexEvents) {
+      requiredBit = handler(payload);
     } else {
       requiredBit = Intents.EventToBit[type];
     }
 
-    if (requiredBit !== undefined) {
-      if ((Number(activeBitfield) & requiredBit) === 0) {
+    if (requiredBit) {
+      if (((activeBitfield) & requiredBit) === 0) {
         return;
       }
     } //gateway intents of course
 
-    const hasContentIntent = (Number(activeBitfield) & (IntentBit.MESSAGE_CONTENT)) !== 0;
+    const hasContentIntent = (activeBitfield & (IntentBit.MESSAGE_CONTENT)) !== 0;
 
     if (!hasContentIntent && (type === 'MESSAGE_CREATE' || type === 'MESSAGE_UPDATE')) {
       payload = {
-        ...payload,
+        ...(payload as Record<string, unknown>),
         content: '',
         embeds: [],
         attachments: [],
@@ -253,10 +258,10 @@ class session implements Session {
       });
     }
   }
-  async dispatchPresenceUpdate(presenceOverride: any = null) {
+  async dispatchPresenceUpdate(presenceOverride: string | null = null) {
     if (this.type !== 'gateway') return;
 
-    const broadcastStatus = (presenceOverride || (this.presence.status === 'invisible' ? 'offline' : this.presence.status)) as StatusType;
+    const broadcastStatus = (presenceOverride ?? (this.presence.status === 'invisible' ? 'offline' : this.presence.status)) as StatusType;
 
     const guilds = await prisma.guild.findMany({
       where: {
@@ -282,8 +287,8 @@ class session implements Session {
 
       const guildSpecificPresence = {
         status: broadcastStatus,
-        game: this.presence.game || null,
-        activities: this.presence.activities || [],
+        game: this.presence.game ?? null,
+        activities: this.presence.activities,
         guild_id: guild.id,
         user: { 
           id: this.user.id,
@@ -361,27 +366,28 @@ class session implements Session {
         await this.updatePresence('offline', null);
       } else {
         const lastSession = uSessions[uSessions.length - 1];
-        lastSession.presence
 
         await this.updatePresence(lastSession.presence.status, lastSession.presence.game);
       }
     }
   }
-  send(payload: any) {
+  send(payload: unknown) {
     if (this.dead) return;
     if (this.ratelimited) return;
 
-    if (this.socket.wantsEtf && this.type === 'gateway' && erlpack !== null) {
-      payload = erlpack.pack(payload);
+    let data = payload;
+
+    if (this.socket.wantsEtf && this.type === 'gateway' && erlpackModule !== null) {
+      data = erlpackModule.pack(data);
     }
 
     if (this.socket.wantsZlib && this.type === 'gateway') {
       //Closely resembles Discord's zlib implementation from https://gist.github.com/devsnek/4e094812a4798d8f10428d04ee02cab7
-      payload = this.socket.wantsEtf ? payload : JSON.stringify(payload);
+      const serialized = this.socket.wantsEtf 
+        ? (data as Buffer | ArrayBufferView) 
+        : JSON.stringify(data);
 
-      let buffer;
-
-      buffer = deflateSync(payload, {
+      let buffer = deflateSync(serialized as InputType, {
         chunkSize: 65535,
         flush: constants.Z_SYNC_FLUSH,
         finishFlush: constants.Z_SYNC_FLUSH,
@@ -390,10 +396,16 @@ class session implements Session {
 
       if (!this.socket.zlibHeader) {
         buffer = buffer.subarray(2, buffer.length);
-      } else this.socket.zlibHeader = false;
+      } else {
+        this.socket.zlibHeader = false;
+      }
 
       this.socket.send(buffer);
-    } else this.socket.send(this.socket.wantsEtf ? payload : JSON.stringify(payload));
+    } else {
+      const finalPayload = this.socket.wantsEtf ? data : JSON.stringify(data);
+      
+      this.socket.send(finalPayload as string | ArrayBufferView);
+    }
 
     this.lastMessage = Date.now();
   }
@@ -403,15 +415,13 @@ class session implements Session {
     if (this.type === 'gateway') {
       let uSessions = ctx.userSessions.get(this.user.id);
 
-      if (!uSessions) {
-        uSessions = [];
-      }
+      uSessions ??= [];
 
       uSessions.push(this);
       ctx.userSessions.set(this.user.id, uSessions);
     }
   }
-  async readyUp(body: any) {
+  readyUp(body: unknown) {
     if (this.type === 'gateway') {
       this.send({
         op: 0,
@@ -423,7 +433,7 @@ class session implements Session {
 
     this.ready = true;
   }
-  async resume(seq: number, socket: WebSocket) {
+  resume(seq: number, socket: WebSocket) {
     if (this.timeout) {
       clearTimeout(this.timeout);
       this.timeout = null;
@@ -436,14 +446,14 @@ class session implements Session {
       const items = this.eventsBuffer.filter((s) => s.seq > seq);
 
       for (const k of items) {
-        this.dispatch(k.type, k.payload);
+        void this.dispatch(k.type, k.payload);
       }
 
-      this.dispatch('RESUMED', {
+      void this.dispatch('RESUMED', {
         _trace: [JSON.stringify(['oldcord-v4', { micros: 0, calls: ['oldcord-v4'] }])],
       });
 
-      this.updatePresence('online', null, false);
+      void this.updatePresence('online', null, false);
     }
   }
   async prepareReady() {
@@ -453,11 +463,11 @@ class session implements Session {
 
     const readyGuilds: Guild[] = [];
     const merged_members: Member[][] = []; 
-    const allUsers = new Map<string, any>();
+    const allUsers = new Map<string, User>();
 
     try {
-      const month = this.socket.client_build_date.getMonth();
-      const year = this.socket.client_build_date.getFullYear();
+      const month = this.socket.client_build_date?.getMonth() ?? 10;
+      const year = this.socket.client_build_date?.getFullYear() ?? 2017;
       
       const guilds_rows = await prisma.guild.findMany({
         where: {
@@ -485,15 +495,16 @@ class session implements Session {
           continue;
         }
 
-         if (guild.webhooks && Array.isArray(guild.webhooks)) {
-            guild.webhooks = guild.webhooks.map((webhook: Webhook) => {
-              const { token, ...sanitizedWebhook } = webhook;
+        if (guild.webhooks && Array.isArray(guild.webhooks)) {
+          guild.webhooks = guild.webhooks.map((webhook: Webhook) => {
+            const sanitizedWebhook = { ...webhook };
+            delete sanitizedWebhook.token;
 
-              return sanitizedWebhook;
-            });
-          }
+            return sanitizedWebhook;
+          });
+        }
 
-          const formattedMembers = guild_row.members?.map((m) => {
+          const formattedMembers = guild_row.members.map((m) => {
             const miniUser = globalUtils.miniUserObject(m.user as User);
 
             allUsers.set(miniUser.id, miniUser);
@@ -501,7 +512,7 @@ class session implements Session {
             return {
               user: miniUser,
               roles: Array.isArray(m.roles) ? m.roles : [],
-              nick: m.nick || null,
+              nick: m.nick ?? null,
               joined_at: m.joined_at,
               deaf: m.deaf || false,
               mute: m.mute || false
@@ -510,14 +521,14 @@ class session implements Session {
 
           merged_members.push(formattedMembers);
 
-          if (guild.region != 'everything' && !globalUtils.canUseServer(year, guild.region!)) {
+          if (guild.region != 'everything' && !globalUtils.canUseServer(year, guild.region)) {
             const msgid = `12792182114301050${Math.round(Math.random() * 100).toString()}`;
 
             guild.channels = [
               {
-                type: this.socket.channel_types_are_ints ? 0 : 'text',
+                type: this.socket.channel_types_are_ints ? ChannelType.TEXT : 'text',
                 name: 'readme',
-                topic: `This server only supports ${globalUtils.serverRegionToYear(guild.region!)} builds! Please change your client and try again.`,
+                topic: `This server only supports ${globalUtils.serverRegionToYear(guild.region)} builds! Please change your client and try again.`,
                 last_message_id: msgid,
                 id: msgid,
                 parent_id: null,
@@ -540,19 +551,19 @@ class session implements Session {
               },
             ];
 
-            guild.name = `${globalUtils.serverRegionToYear(guild.region!)} ONLY! CHANGE BUILD`;
+            guild.name = `${globalUtils.serverRegionToYear(guild.region)} ONLY! CHANGE BUILD`;
             guild.owner_id = '643945264868098049';
 
             guild.properties = {
               name: guild.name,
               icon: guild.icon,
               owner_id: guild.owner_id,
-              banner: guild.banner,
-              splash: guild.splash,
+              banner: guild.banner ?? null,
+              splash: guild.splash ?? null,
               preferred_locale: "en-US",
-              afk_channel_id: guild.afk_channel_id,
+              afk_channel_id: guild.afk_channel_id ?? null,
               afk_timeout: guild.afk_timeout,
-              system_channel_id: guild.system_channel_id,
+              system_channel_id: guild.system_channel_id ?? null,
               verification_level: guild.verification_level
             }
 
@@ -567,8 +578,10 @@ class session implements Session {
 
           if (guild_presences.length == 0)
             continue;
+
           if (guild_presences.length >= 100) {
-            guild_presences = [guild_presences.find((x) => x.user.id === this.user.id)];
+            const myPresence = guild_presences.find((x) => x.user.id === this.user.id);
+            guild_presences = myPresence ? [myPresence] : [];
           }
 
           for (const presence of guild_presences) {
@@ -576,16 +589,16 @@ class session implements Session {
 
             this.presences.push({
               game: null,
-              user: globalUtils.miniUserObject(presence.user),
+              user: globalUtils.miniUserObject(presence.user as unknown as User),
               activities: [],
               status: presence.status,
             });
           }
 
-          for (const channel of guild.channels!) {
+          for (const channel of guild.channels) {
             if ((year === 2017 && month < 9) || year < 2017) {
               if (channel.type === ChannelType.CATEGORY) {
-                guild.channels = guild.channels?.filter((x) => x.id !== channel.id);
+                guild.channels = guild.channels.filter((x) => x.id !== channel.id);
               }
             }
 
@@ -594,7 +607,7 @@ class session implements Session {
             }
 
             if (!this.socket.channel_types_are_ints) {
-              channel.type = channel.type == 2 ? 'voice' : 'text';
+              channel.type = channel.type == ChannelType.VOICE ? 'voice' : 'text';
             }
 
             const can_see = await permissions.hasChannelPermissionTo(
@@ -605,7 +618,7 @@ class session implements Session {
             );
 
             if (!can_see) {
-              guild.channels = guild.channels?.filter((x) => x.id !== channel.id);
+              guild.channels = guild.channels.filter((x) => x.id !== channel.id);
 
               continue;
             }
@@ -619,17 +632,17 @@ class session implements Session {
               },
             });
 
-            const getLatestAcknowledgement = ack ? {
+            const getLatestAcknowledgement: ReadState | null = ack ? {
               id: ack.channel_id,
-              mention_count: ack.mention_count || 0,
+              mention_count: ack.mention_count ?? 0,
               last_message_id: ack.message_id,
-              last_pin_timestamp: ack.last_pin_timestamp || '0',
+              last_pin_timestamp: ack.last_pin_timestamp ?? '0',
             } : null;
 
             this.read_states.push(
-              getLatestAcknowledgement || {
+              getLatestAcknowledgement ?? {
                 id: channel.id,
-                last_message_id: channel.last_message_id,
+                last_message_id: channel.last_message_id ?? null,
                 last_pin_timestamp: '0',
                 mention_count: 0,
               },
@@ -640,12 +653,12 @@ class session implements Session {
             name: guild.name,
             icon: guild.icon,
             owner_id: guild.owner_id,
-            banner: guild.banner,
-            splash: guild.splash,
+            banner: guild.banner ?? null,
+            splash: guild.splash ?? null,
             preferred_locale: "en-US",
             afk_channel_id: guild.afk_channel_id,
             afk_timeout: guild.afk_timeout,
-            system_channel_id: guild.system_channel_id,
+            system_channel_id: guild.system_channel_id ?? null,
             verification_level: guild.verification_level
           }
 
@@ -674,7 +687,7 @@ class session implements Session {
         ],
       };
 
-      let chans: string[] = [];
+      let chans: Channel[] | string[] = [];
 
       if (this.user.bot) {
         const botDms = await prisma.dmChannel.findMany({
@@ -695,17 +708,25 @@ class session implements Session {
 
         if (result?.private_channels) {
           const rawChannels = result.private_channels;
-          chans = typeof rawChannels === 'string'
-            ? JSON.parse(rawChannels)
-            : (rawChannels as any[]);
+          chans = (
+            typeof rawChannels === 'string'
+              ? JSON.parse(rawChannels)
+              : rawChannels
+          ) as Channel[];
         }
       }
 
-      const filteredDMs: any = [];
+      const filteredDMs: Channel[] = [];
       const users = new Set();
 
-      for (const chan_id of chans) {
-        let chan = await ChannelService.getChannelById(chan_id);
+      for (const entry of chans) {
+        let chan: Channel | null = null;
+
+        if (typeof entry === 'string') {
+        chan = await ChannelService.getChannelById(entry);
+      } else {
+        chan = entry;
+      }
 
         if (!chan) continue;
 
@@ -733,13 +754,13 @@ class session implements Session {
       this.readyUp({
         v: this.apiVersion,
         guilds: readyGuilds,
-        presences: this.presences ?? [],
+        presences: this.presences,
         private_channels: filteredDMs,
-        relationships: relationships ?? [],
+        relationships: relationships,
         read_state:
           this.apiVersion >= 9
-            ? { entries: this.read_states ?? [], partial: false, version: 1 }
-            : (this.read_states ?? []),
+            ? { entries: this.read_states, partial: false, version: 1 }
+            : (this.read_states),
         tutorial: tutorial,
         user: {
           id: this.user.id,
@@ -747,12 +768,12 @@ class session implements Session {
           avatar: this.user.avatar,
           email: this.user.email,
           discriminator: this.user.discriminator,
-          verified: this.user.verified || true,
+          verified: this.user.verified,
           bot: this.user.bot || false,
-          flags: this.user.flags || 0,
-          premium: this.user.premium || true,
-          claimed: this.user.claimed || true,
-          mfa_enabled: this.user.mfa_enabled || false,
+          flags: this.user.flags ?? 0,
+          premium: this.user.premium ?? true,
+          claimed: this.user.claimed,
+          mfa_enabled: this.user.mfa_enabled,
           // v9 responses
           premium_type: 2,
           nsfw_allowed: true,
@@ -766,12 +787,12 @@ class session implements Session {
         notes: notes,
         analytics_token: globalUtils.generateString(20),
         experiments: month == 3 && year == 2018 ? ['2018-4_april-fools'] : [], //for 2018 clients
-        connected_accounts: connectedAccounts ?? [],
+        connected_accounts: connectedAccounts,
         guild_experiments: [],
         user_guild_settings:
           this.apiVersion >= 9
-            ? { entries: guildSettings ?? [], partial: false, version: 1 }
-            : (guildSettings ?? []),
+            ? { entries: guildSettings, partial: false, version: 1 }
+            : (guildSettings),
         heartbeat_interval: 45 * 1000,
         // v9 responses
         resume_gateway_url: globalUtils.generateGatewayURL(null), // we should have a better way for this

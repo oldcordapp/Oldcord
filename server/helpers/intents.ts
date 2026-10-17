@@ -1,21 +1,21 @@
-export enum IntentBit {
-  GUILDS = 1 << 0,
-  GUILD_MEMBERS = 1 << 1,
-  GUILD_MODERATION = 1 << 2,
-  GUILD_EXPRESSIONS = 1 << 3,
-  GUILD_INTEGRATIONS = 1 << 4,
-  GUILD_WEBHOOKS = 1 << 5,
-  GUILD_INVITES = 1 << 6,
-  GUILD_VOICE_STATES = 1 << 7,
-  GUILD_PRESENCES = 1 << 8,
-  GUILD_MESSAGES = 1 << 9,
-  GUILD_MESSAGE_REACTIONS = 1 << 10,
-  GUILD_MESSAGE_TYPING = 1 << 11,
-  DIRECT_MESSAGES = 1 << 12,
-  DIRECT_MESSAGE_REACTIONS = 1 << 13,
-  DIRECT_MESSAGE_TYPING = 1 << 14,
-  MESSAGE_CONTENT = 1 << 15,
-}
+export const IntentBit = {
+  GUILDS: 1 << 0,
+  GUILD_MEMBERS: 1 << 1,
+  GUILD_MODERATION: 1 << 2,
+  GUILD_EXPRESSIONS: 1 << 3,
+  GUILD_INTEGRATIONS: 1 << 4,
+  GUILD_WEBHOOKS: 1 << 5,
+  GUILD_INVITES: 1 << 6,
+  GUILD_VOICE_STATES: 1 << 7,
+  GUILD_PRESENCES: 1 << 8,
+  GUILD_MESSAGES: 1 << 9,
+  GUILD_MESSAGE_REACTIONS: 1 << 10,
+  GUILD_MESSAGE_TYPING: 1 << 11,
+  DIRECT_MESSAGES: 1 << 12,
+  DIRECT_MESSAGE_REACTIONS: 1 << 13,
+  DIRECT_MESSAGE_TYPING: 1 << 14,
+  MESSAGE_CONTENT: 1 << 15,
+} as const;
 
 interface IntentData {
   name: string;
@@ -122,16 +122,34 @@ const Intents = {
   } as Record<number, IntentData>,
   EventToBit: {} as Record<string, number>,
   ComplexEvents: {
-    MESSAGE_CREATE: (p) => (p.guild_id ? 1 << 9 : 1 << 12),
-    MESSAGE_UPDATE: (p) => (p.guild_id ? 1 << 9 : 1 << 12),
-    MESSAGE_DELETE: (p) => (p.guild_id ? 1 << 9 : 1 << 12),
-    TYPING_START: (p) => (p.guild_id ? 1 << 11 : 1 << 14),
-    MESSAGE_REACTION_ADD: (p) => (p.guild_id ? 1 << 10 : 1 << 13),
-    MESSAGE_REACTION_REMOVE: (p) => (p.guild_id ? 1 << 10 : 1 << 13),
-    MESSAGE_REACTION_REMOVE_ALL: (p) => (p.guild_id ? 1 << 10 : 1 << 13),
-    MESSAGE_REACTION_REMOVE_EMOJI: (p) => (p.guild_id ? 1 << 10 : 1 << 13),
-    CHANNEL_PINS_UPDATE: (p) => (p.guild_id ? 1 << 0 : 1 << 12),
-  } as Record<string, (payload: any) => number>,
+    MESSAGE_CREATE: (p: {
+      guild_id?: string
+    }) => (p.guild_id ? 1 << 9 : 1 << 12),
+    MESSAGE_UPDATE: (p: {
+      guild_id?: string
+    }) => (p.guild_id ? 1 << 9 : 1 << 12),
+    MESSAGE_DELETE: (p: {
+      guild_id?: string
+    }) => (p.guild_id ? 1 << 9 : 1 << 12),
+    TYPING_START: (p: {
+      guild_id?: string
+    }) => (p.guild_id ? 1 << 11 : 1 << 14),
+    MESSAGE_REACTION_ADD: (p: {
+      guild_id?: string
+    }) => (p.guild_id ? 1 << 10 : 1 << 13),
+    MESSAGE_REACTION_REMOVE: (p: {
+      guild_id?: string
+    }) => (p.guild_id ? 1 << 10 : 1 << 13),
+    MESSAGE_REACTION_REMOVE_ALL: (p: {
+      guild_id?: string
+    }) => (p.guild_id ? 1 << 10 : 1 << 13),
+    MESSAGE_REACTION_REMOVE_EMOJI: (p: {
+      guild_id?: string
+    }) => (p.guild_id ? 1 << 10 : 1 << 13),
+    CHANNEL_PINS_UPDATE: (p: {
+      guild_id?: string
+    }) => (p.guild_id ? 1 << 0 : 1 << 12),
+  } as Record<string, (payload: unknown) => number>,
 };
 
 for (const [bit, value] of Object.entries(Intents.Data)) {

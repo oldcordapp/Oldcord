@@ -1,3 +1,5 @@
+import type { RateLimitInfo } from 'express-rate-limit';
+
 import type { Account } from '../account.ts';
 import type { Application } from '../application.ts';
 import type { Channel } from '../channel.ts';
@@ -13,6 +15,7 @@ import type { Webhook } from '../webhook.ts';
 declare global {
   namespace Express {
     interface Request {
+      rateLimit?: RateLimitInfo;
       client_build: string;
       client_build_date: Date;
       plural_recipients?: boolean;

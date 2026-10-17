@@ -1,4 +1,5 @@
 import type { Attachment } from "./attachment.ts";
+import type { Embed } from "./embed.ts";
 import type { Reaction } from "./reaction.ts";
 import type { User } from "./user.ts";
 
@@ -27,10 +28,10 @@ export interface Message {
   edited_timestamp: string | null;
   tts: boolean;
   mention_everyone: boolean;
-  mentions: any[];
+  mentions: User[];
   mention_roles: string[];
   attachments: Attachment[];
-  embeds: any[];
+  embeds: Embed[];
   reactions?: Reaction[];
   nonce?: string | number;
   pinned: boolean;

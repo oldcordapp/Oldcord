@@ -1,24 +1,67 @@
 import ytdl_core from '@distube/ytdl-core';
 const { getInfo } = ytdl_core;
-import { load } from 'cheerio';
+import { type CheerioAPI,load } from 'cheerio';
 import { Jimp } from 'jimp';
 
 import ctx from '../context.ts';
 import { logText } from './logger.ts';
 
-const hexToDecimal = (hex: string) => {
-  if (hex.startsWith('#')) {
-    hex = hex.slice(1);
+const hexToDecimal = (hex: string): number => {
+  let cleanHex = hex;
+  if (cleanHex.startsWith('#')) {
+    cleanHex = cleanHex.slice(1);
   }
 
-  return parseInt(hex, 16);
+  return parseInt(cleanHex, 16);
 };
 
+export interface MediaDimensions {
+  url: string;
+  width: number;
+  height: number;
+  proxy_url?: string;
+}
+
+export interface EmbedObject {
+  type?: 'rich' | 'video' | 'gifv';
+  inlineMedia?: boolean;
+  url?: string;
+  proxy_url?: string;
+  title?: string;
+  description?: string | null;
+  color?: number;
+  image?: MediaDimensions | null;
+  video?: MediaDimensions | null;
+  thumbnail?: MediaDimensions | null;
+  author?: {
+    url: string;
+    name: string;
+  };
+  provider?: {
+    url: string;
+    name: string;
+  };
+}
+
+export interface CachedEmbed {
+  url: string;
+  embed: EmbedObject;
+}
+
+export interface Attachment {
+  name: string;
+  url: string;
+  thumbnail_url?: string;
+  width?: number;
+  height?: number;
+}
+
 const embedder = {
-  embed_cache: [] as any,
-  getEmbedInfo: async (url: string): Promise<any> => {
+  embed_cache: [] as CachedEmbed[],
+
+  getEmbedInfo: async (url: string): Promise<EmbedObject | null> => {
     try {
-      const content: any = await fetch(url, {
+      const content = await fetch(url, {
         headers: {
           'User-Agent': 'Bot: Mozilla/5.0 (compatible; Oldcordbot/2.0; +https://oldcordapp.com)',
         },
@@ -47,26 +90,28 @@ const embedder = {
           description: '',
           image: {
             url: url,
-            width: image_data.bitmap.width ?? 400,
-            height: image_data.bitmap.height ?? 400,
+            width: image_data.bitmap.width,
+            height: image_data.bitmap.height,
           },
         };
       }
 
       const text: string = await content.text();
-      const $: any = load(text);
+      const $: CheerioAPI = load(text);
       const videoUrl =
-        $('meta[property="og:video"]').attr('content') ||
+        $('meta[property="og:video"]').attr('content') ??
         $('meta[property="twitter:player:stream"]').attr('content');
       const videoWidth =
         parseInt(
-          $('meta[property="og:video:width"]').attr('content') ||
-            $('meta[property="twitter:player:width"]').attr('content'),
+          $('meta[property="og:video:width"]').attr('content') ??
+            $('meta[property="twitter:player:width"]').attr('content') ??
+            '',
         ) || 480;
       const videoHeight =
         parseInt(
-          $('meta[property="og:video:height"]').attr('content') ||
-            $('meta[property="twitter:player:height"]').attr('content'),
+          $('meta[property="og:video:height"]').attr('content') ??
+            $('meta[property="twitter:player:height"]').attr('content') ??
+            '',
         ) || 270;
       const description = $('meta[name="description"]').attr('content');
       const themeColor = $('meta[name="theme-color"]').attr('content');
@@ -78,16 +123,16 @@ const embedder = {
         ogImage = twitterImage;
       }
 
-      const should_embed = !!(description || themeColor || ogTitle || ogImage);
+      const should_embed = !!(description ?? themeColor ?? ogTitle ?? ogImage);
 
       if (!should_embed) {
         return null;
       }
 
       const color = themeColor ? hexToDecimal(themeColor) : 7506394;
-      const title = ogTitle || $('title').text() || '';
+      const title = ogTitle ?? $('title').text();
 
-      const embedObj: any = {
+      const embedObj: EmbedObject = {
         color: color,
         title: title,
         description: description,
@@ -108,8 +153,10 @@ const embedder = {
           try {
             image_data = await Jimp.read(image_buffer);
           } catch (err) {
+            const errorMessage = err instanceof Error ? err.message : String(err);
+
             logText(
-              `Jimp failed to read image to calculate dimensions for getEmbedInfo: ${ogImage}: ${err}`,
+              `Jimp failed to read image to calculate dimensions for getEmbedInfo: ${ogImage}: ${errorMessage}`,
               'error',
             );
 
@@ -125,8 +172,8 @@ const embedder = {
 
         embedObj.image = {
           url: full_img,
-          width: image_data.bitmap.width ?? 400,
-          height: image_data.bitmap.height ?? 400,
+          width: image_data.bitmap.width,
+          height: image_data.bitmap.height,
         };
       }
 
@@ -138,16 +185,22 @@ const embedder = {
         };
       }
 
-      return should_embed ? embedObj : null;
+      return embedObj;
     } catch (error) {
       logText(error, 'error');
 
       return null;
     }
   },
-  embedAttachedVideo: (url: string, thumbnail_url: string, width: number, height: number): any => {
-    const videoFilename = url.split('/').pop();
-    const thumbFilename = thumbnail_url.split('/').pop();
+
+  embedAttachedVideo: (
+    url: string,
+    thumbnail_url: string,
+    width: number,
+    height: number,
+  ): EmbedObject => {
+    const videoFilename = url.split('/').pop() ?? 'video.mp4';
+    const thumbFilename = thumbnail_url.split('/').pop() ?? 'thumb.png';
     const attachmentVideoUrl = `attachment://${videoFilename}`;
     const attachmentThumbUrl = `attachment://${thumbFilename}`;
 
@@ -170,7 +223,8 @@ const embedder = {
       },
     };
   },
-  embedYouTube: async (url: string): Promise<any> => {
+
+  embedYouTube: async (url: string): Promise<EmbedObject> => {
     try {
       const info = await getInfo(url);
       const videoDetails = info.videoDetails;
@@ -197,7 +251,7 @@ const embedder = {
         type: 'video',
         inlineMedia: true,
         url: url,
-        description: videoDetails.description,
+        description: videoDetails.description ?? null,
         title: videoDetails.title,
         thumbnail: {
           proxy_url: `/proxy/${encodeURIComponent(thumbnailUrl)}`,
@@ -217,13 +271,18 @@ const embedder = {
     } catch (error) {
       logText(error, 'error');
 
-      return {}; //Return {} if ytdl core thinks you're a bot so it doesn't break messaging.
+      return {};
     }
   },
-  generateMsgEmbeds: async (content: any, attachments: any, force: boolean): Promise<any> => {
-    const ret: any = [];
 
-    if (attachments && Array.isArray(attachments)) {
+  generateMsgEmbeds: async (
+    content: string,
+    attachments: Attachment[],
+    force: boolean,
+  ): Promise<EmbedObject[]> => {
+    const ret: EmbedObject[] = [];
+
+    if (Array.isArray(attachments)) {
       for (const attachment of attachments) {
         const isVideo = attachment.name.endsWith('.mp4') || attachment.name.endsWith('.webm');
 
@@ -232,26 +291,26 @@ const embedder = {
             embedder.embedAttachedVideo(
               attachment.url,
               attachment.thumbnail_url,
-              attachment.width,
-              attachment.height,
+              attachment.width ?? 400,
+              attachment.height ?? 400,
             ),
           );
         }
       }
     }
 
-    if (!ctx.config!.instance.flags.includes("EMBED_URLS")) {
+    if (!ctx.config?.instance.flags.includes('EMBED_URLS')) {
       return ret;
     }
 
     const urls = content.match(/https?:\/\/[^\s]+/g);
 
-    if (urls == null || urls.length > 5 || urls.length == 0) {
+    if (urls == null || urls.length > 5 || urls.length === 0) {
       return ret;
     }
 
-    for (var url of urls) {
-      const checkCache: any = embedder.embed_cache.find((x: any) => x.url == url);
+    for (let currentUrl of urls) {
+      const checkCache = embedder.embed_cache.find((x) => x.url === currentUrl);
 
       if (checkCache && !force) {
         ret.push(checkCache.embed);
@@ -259,29 +318,29 @@ const embedder = {
         continue;
       }
 
-      let embed: any = {};
+      let embed: EmbedObject = {};
 
-      if (url.includes('youtube.com/watch?v=') || url.includes('youtu.be/')) {
-        embed = await embedder.embedYouTube(url);
+      if (currentUrl.includes('youtube.com/watch?v=') || currentUrl.includes('youtu.be/')) {
+        embed = await embedder.embedYouTube(currentUrl);
       }
 
       if (
-        (ctx.config!.custom_invite_url != '' && url.includes(ctx.config!.custom_invite_url)) ||
-        url.includes('/invite/') ||
-        url.includes('/gifts/')
+        (ctx.config.custom_invite_url !== '' && currentUrl.includes(ctx.config.custom_invite_url)) ||
+        currentUrl.includes('/invite/') ||
+        currentUrl.includes('/gifts/')
       ) {
         continue;
       }
 
       if (!embed.title) {
-        const urlObj = new URL(url);
+        const urlObj = new URL(currentUrl);
 
         urlObj.search = '';
         urlObj.hash = '';
 
-        url = urlObj.toString(); //im lazy ok
+        currentUrl = urlObj.toString();
 
-        const result = await embedder.getEmbedInfo(url);
+        const result = await embedder.getEmbedInfo(currentUrl);
 
         if (result == null) {
           continue;
@@ -289,13 +348,13 @@ const embedder = {
 
         embed = {
           type: 'rich',
-          url: url,
+          url: currentUrl,
           color: result.color,
           description: result.description,
           title: result.title,
         };
 
-        if (url.startsWith('https://tenor.com')) {
+        if (currentUrl.startsWith('https://tenor.com')) {
           embed.type = 'gifv';
           embed.provider = {
             name: 'Tenor',
@@ -322,19 +381,19 @@ const embedder = {
 
           delete embed.title;
           delete embed.description;
-        } else if (url.endsWith('.gif')) {
+        } else if (currentUrl.endsWith('.gif')) {
           embed = {
             type: 'gifv',
-            url: url,
+            url: currentUrl,
             thumbnail: {
-              proxy_url: `/proxy/${encodeURIComponent(url)}`,
-              url: url,
+              proxy_url: `/proxy/${encodeURIComponent(currentUrl)}`,
+              url: currentUrl,
               width: result.image?.width ?? 400,
               height: result.image?.height ?? 400,
             },
             video: {
-              url: url,
-              proxy_url: `/proxy/${encodeURIComponent(url)}`,
+              url: currentUrl,
+              proxy_url: `/proxy/${encodeURIComponent(currentUrl)}`,
               width: result.image?.width ?? 400,
               height: result.image?.height ?? 400,
             },
@@ -354,12 +413,12 @@ const embedder = {
                 }
               : null;
         }
-      } //This could probably be done better
+      }
 
       ret.push(embed);
 
       embedder.embed_cache.push({
-        url: url,
+        url: currentUrl,
         embed: embed,
       });
     }

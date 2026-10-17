@@ -21,6 +21,8 @@ import dispatcher from './dispatcher.js';
 import { logText } from './logger.ts';
 import md5 from './md5.ts';
 import { generate } from './snowflake.js';
+import type { Member } from '@/types/member.ts';
+import type { Session } from '@/types/session.ts';
 
 const SuperPropsSchema = z.object({
   os: z.string().min(1),
@@ -295,7 +297,7 @@ const globalUtils = {
     return result;
   },
   generateRTCServerURL: (): string => {
-    return _config.signaling_server_url ?? '';
+    return _config.signaling_server_url;
   },
   generateString: (length: number): string => {
     let result = '';
@@ -309,15 +311,15 @@ const globalUtils = {
 
     return result;
   },
-  getUserPresence: (member: any): Presence => {
-    const userId = member.user?.id || member.user_id;
+  getUserPresence: (member: Member): Presence => {
+    const userId = member.user.id;
     const uSessions = ctx.userSessions.get(userId);
     const activeSessions = uSessions
-      ? Array.from(uSessions).filter((s: any) => !s.dead && s.presence)
+      ? Array.from(uSessions).filter((s: Session) => !s.dead && s.presence)
       : [];
 
     if (activeSessions.length > 0) {
-      const statuses = activeSessions.map((s: any) => s.presence.status);
+      const statuses = activeSessions.map((s: Session) => s.presence.status);
 
       let finalStatus: "online" | "dnd" | "idle" | "invisible" | "offline" = 'offline';
 
@@ -329,14 +331,14 @@ const globalUtils = {
         finalStatus = 'idle';
       }
 
-      const primarySession: any =
-        activeSessions.find((s: any) => s.presence.activities?.length > 0) || activeSessions[0];
+      const primarySession =
+        activeSessions.find((s: Session) => s.presence.activities.length > 0) ?? activeSessions[0];
 
       return {
         status: finalStatus,
-        game: primarySession.presence.game || null,
-        activities: primarySession.presence.activities || [],
-        user: globalUtils.miniUserObject(member.user || primarySession.user),
+        game: primarySession.presence.game ?? null,
+        activities: primarySession.presence.activities,
+        user: globalUtils.miniUserObject(member.user),
       };
     }
 
@@ -347,8 +349,8 @@ const globalUtils = {
       user: globalUtils.miniUserObject(member.user),
     };
   },
-  getGuildPresences: async (guild_id: string): Promise<any[]> => {
-    const presences: any = [];
+  getGuildPresences: async (guild_id: string): Promise<Presence[]> => {
+    const presences: Presence[] = [];
 
     const guildMembers = await prisma.member.findMany({
       where: {
@@ -359,7 +361,7 @@ const globalUtils = {
       }
     }); //??
 
-    for (var member of guildMembers) {
+    for (const member of guildMembers) {
       const presence = globalUtils.getUserPresence(member);
 
       presences.push(presence);
@@ -367,7 +369,7 @@ const globalUtils = {
 
     return guildMembers.map((guildMember) => {
       return {
-        ...globalUtils.getUserPresence(member),
+        ...globalUtils.getUserPresence(guildMember),
         roles: guildMember.roles as unknown as string[]
       }
     });
@@ -509,15 +511,15 @@ const globalUtils = {
     //oh also this: https://user-images.githubusercontent.com/34555296/120932740-4ca47480-c6f7-11eb-9270-6fb3fbbd856c.png
 
     const key = `${_config.token_secret}--${password_hash}`;
-    const timeStampBuffer: any = Buffer.allocUnsafe(4);
+    const timeStampBuffer = Buffer.allocUnsafe(4);
 
     timeStampBuffer.writeUInt32BE(Math.floor(Date.now() / 1000) - 1293840);
 
-    const encodedTimeStamp = encode(timeStampBuffer);
+    const encodedTimeStamp = encode(timeStampBuffer.toString("utf-8"));
     const encodedUserId = encode(user_id);
     const partOne = `${encodedUserId}.${encodedTimeStamp}`;
-    const encryptedAuth: any = createHmac('sha3-224', key).update(partOne).digest();
-    const encodedEncryptedAuth = encode(encryptedAuth);
+    const encryptedAuth = createHmac('sha3-224', key).update(partOne).digest();
+    const encodedEncryptedAuth = encode(encryptedAuth.toString("utf-8"));
     const partTwo = `${partOne}.${encodedEncryptedAuth}`;
 
     return partTwo;
@@ -535,7 +537,7 @@ const globalUtils = {
 
     return partTwo;
   },
-  replaceAll: (str: string, find: any, replace: any): any => {
+  replaceAll: (str: string, find: string | RegExp, replace: string): string => {
     if (typeof find === 'string') {
       find = find.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&'); // Escape special characters
       find = new RegExp(find, 'g');

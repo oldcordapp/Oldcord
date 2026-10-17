@@ -7,18 +7,38 @@ import lazyRequest from '../helpers/lazyRequest.ts';
 import { logText } from '../helpers/logger.ts';
 import session from '../helpers/session.js';
 import { prisma } from '../prisma.ts';
-import type { AccountSettings } from '../types/account.ts';
+import type { Account, AccountSettings } from '../types/account.ts';
 import { ChannelType } from '../types/channel.ts';
 import { type GatewayHeartbeatPacket, type GatewayIdentifyPacket, type GatewayLazyFetchPacket, type GatewayMemberChunksPacket, GatewayOpcode, type GatewayPresencePacket, type GatewayResumePacket, type GatewayVoiceStatePacket } from '../types/gateway.ts';
+import { type Guild,GuildVerificationLevel } from '../types/guild.ts';
 import type { Member } from '../types/member.ts';
-import type { Activity, Game, StatusType } from '../types/presence.ts';
+import type { Activity, Game, Presence, StatusType } from '../types/presence.ts';
 import type { User } from '../types/user.ts';
+
+interface GuildMembersChunkData {
+  guild_id: string | string[];
+  query?: string;
+  limit?: number;
+  presences?: boolean;
+}
+
+interface GuildMembersChunkPacket {
+  d: GuildMembersChunkData;
+}
+
+interface PresenceObject {
+  user: { id: string };
+  status: string;
+  activities: unknown[];
+  game: Game | null;
+}
 
 async function handleIdentify(socket: WebSocket, packet: GatewayIdentifyPacket) {
   const { token, intents, presence } = packet.d;
 
-  if (socket.session) {
-    socket.close(4005, 'You have already identified.'); return;
+  if (socket.session.user.id) {
+    socket.close(4005, 'You have already identified.'); 
+    return;
   }
 
   const user = await prisma.user.findUnique({
@@ -43,22 +63,22 @@ async function handleIdentify(socket: WebSocket, packet: GatewayIdentifyPacket) 
     socket.close(4004, 'Authentication failed'); return;
   }
 
-  ctx.gateway?.debug(`Client identified: ${user.username} (${user.id})`);
+  ctx.gateway?.debug(`Client identified: ${user.username ?? ""} (${user.id})`);
 
   if (intents != null) {
-    ctx.gatewayIntentMap.set(user.id, Number(intents));
+    ctx.gatewayIntentMap.set(user.id, intents);
   } else {
     ctx.gatewayIntentMap.delete(user.id);
   }
 
-  const savedStatus = user.bot ? 'online' : ((user.settings as AccountSettings).status || 'online');
+  const savedStatus = user.bot ? 'online' : ((user.settings as AccountSettings).status ?? 'online');
   const finalStatus = (presence?.status === savedStatus) ? presence.status : savedStatus;
 
   socket.user_id = user.id;
   socket.session = new session(
     globalUtils.generateString(16),
     socket,
-    user, //move to user_id here
+    user as User, //move to user_id here
     token,
     false,
     {
@@ -66,7 +86,7 @@ async function handleIdentify(socket: WebSocket, packet: GatewayIdentifyPacket) 
       status: finalStatus,
       activities: [],
       user: globalUtils.miniUserObject(user as User),
-    },
+    } as Presence,
     "gateway",
     undefined,
     undefined,
@@ -84,15 +104,15 @@ async function handleIdentify(socket: WebSocket, packet: GatewayIdentifyPacket) 
   });
 }
 
-async function handleHeartbeat(socket: WebSocket, packet: GatewayHeartbeatPacket) {
+function handleHeartbeat(socket: WebSocket, packet: GatewayHeartbeatPacket) {
   if (!socket.hb) return;
 
   socket.hb.reset();
-  socket.hb.acknowledge(packet.d);
+  socket.hb.acknowledge(packet.d ?? 0);
 }
 
 async function handlePresence(socket: WebSocket, packet: GatewayPresencePacket) {
-  if (!socket.session || !socket.user_id) {
+  if (!socket.session.id || !socket.user_id) {
     socket.close(4003, 'Not authenticated'); return;
   }
 
@@ -106,20 +126,20 @@ async function handlePresence(socket: WebSocket, packet: GatewayPresencePacket) 
   let gameField: Game | null = null;
 
   if (isLegacy && d.game_id) {
-      gameField = { name: "Legacy Game", type: 0, application_id: String(d.game_id), url: null }; //to-do figure out twitch streaming here
+      gameField = { name: "Legacy Game", type: 0, application_id: d.game_id, url: null }; //to-do figure out twitch streaming here
   } else if (d.game) {
       gameField = d.game;
-  } else if (d.activities && d.activities.length > 0) {
+  } else if (d.activities.length > 0) {
       gameField = d.activities[0];
   }
 
-  const activitiesField: Activity[] = d.activities || (gameField ? [gameField] : []);
+  const activitiesField: Activity[] = d.activities.length > 0 ? d.activities : (gameField ? [gameField] : []);
 
   if (!gameField && activitiesField.length > 0) {
     gameField = activitiesField[0];
   }
 
-  let setStatusTo = (!isLegacy && d.status) ? d.status.toLowerCase() : 'online';
+  let setStatusTo = (!isLegacy) ? d.status.toLowerCase() : 'online';
 
   const isIdleRequested = isLegacy ? (d.idle_since != null || d.afk) : (d.since != 0 || d.afk);
 
@@ -141,42 +161,52 @@ async function handlePresence(socket: WebSocket, packet: GatewayPresencePacket) 
   await socket.session.updatePresence(setStatusTo, gameField, true, false);
 }
 
-function checkVerification(guild: any, member: any, user: any): { canAction: boolean, error?: string } {
+function checkVerification(
+  guild: Omit<Pick<Guild, 'owner_id' | 'verification_level'>, 'verification_level'> & {
+    verification_level: number | null;
+  }, 
+  member: Pick<Member, 'roles' | 'joined_at'> & { joined_at: string | null }, 
+  user: Pick<Account, 'id'> & {
+    verified: boolean | null;
+    mfa_enabled: boolean | null;
+    created_at: string | null;
+  }
+): { canAction: boolean; error?: string } {
     const hasRoles = Array.isArray(member.roles) && member.roles.length > 0;
     const isOwner = guild.owner_id === user.id;
     const bypass = isOwner || hasRoles;
 
-    if (guild.verification_level === 0 || bypass) return { canAction: true };
+    const verificationLevel = guild.verification_level ?? GuildVerificationLevel.None;
+
+    if (verificationLevel === 0 || bypass) return { canAction: true };
 
     const now = Date.now();
-    const accountAge = now - Date.parse(user.created_at);
-    const memberAge = now - Date.parse(member.joined_at);
+    const accountAge = user.created_at ? now - Date.parse(user.created_at) : 0;
+    const memberAge = member.joined_at ? now - Date.parse(member.joined_at) : 0;
 
-    if (guild.verification_level >= 1 && !user.verified) 
+    // Use boolean checks with fallbacks for null values
+    if (verificationLevel >= 1 && !user.verified) 
         return { canAction: false, error: "You must verify your email." };
-    if (guild.verification_level >= 2 && accountAge < (5 * 60 * 1000)) 
+    if (verificationLevel >= 2 && accountAge < (5 * 60 * 1000)) 
         return { canAction: false, error: "Account too new." };
-    if (guild.verification_level >= 3 && memberAge < (10 * 60 * 1000)) 
+    if (verificationLevel >= 3 && memberAge < (10 * 60 * 1000)) 
         return { canAction: false, error: "Member age too low." };
-    if (guild.verification_level >= 4 && !user.mfa_enabled) 
+    if (verificationLevel >= 4 && !user.mfa_enabled) 
         return { canAction: false, error: "Phone verification required." };
-
-    //The error isn't used for now but wtv right its just for debugging purposes I guess
 
     return { canAction: true };
 }
-
 async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePacket) {
   const { guild_id, channel_id, self_mute, self_deaf } = packet.d;
   const { user_id, session } = socket;
 
-  if (!session) {
+  if (!session.id) {
     socket.close(4003, 'Not authenticated'); return;
   }
 
   if (guild_id === null && channel_id === null) {
     if (socket.current_guild_id && user_id) {
-      const voiceStates = ctx.guild_voice_states.get(socket.current_guild_id) || [];
+      const voiceStates = ctx.guild_voice_states.get(socket.current_guild_id) ?? [];
       const existingIndex = voiceStates.findIndex(v => v.user_id === user_id);
 
       const newState = {
@@ -222,9 +252,7 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
   session.guild_id = guild_id ?? "0";
   session.channel_id = channel_id ?? "0";
 
-  if (!socket.current_guild_id) {
-    socket.current_guild_id = guild_id;
-  }
+  socket.current_guild_id ??= guild_id;
 
   if (session.channel_id != "0" && socket.current_guild_id) {
     const channel = await prisma.channel.findUnique({
@@ -237,13 +265,14 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
         guild: {
           select: {
             verification_level: true,
+            owner_id: true,
             id: true
           }
         }
       }
     });
 
-    if (!channel || channel.type !== ChannelType.VOICE || channel.user_limit === undefined || !channel.guild) {
+    if (channel?.type !== ChannelType.VOICE || !channel.guild) {
       return;
     }
 
@@ -252,13 +281,15 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
         where: {
           guild_id_user_id: {
             guild_id: channel.guild.id,
-            user_id: socket.user_id!
+            user_id: socket.user_id
           }
         },
         select: {
           joined_at: true,
+          roles: true,
           user: {
             select: {
+              id: true,
               verified: true,
               mfa_enabled: true,
               created_at: true
@@ -271,10 +302,17 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
         return;
       }
 
-      const verif = checkVerification(channel.guild, memberData, memberData.user);
+      const verif = checkVerification(
+      channel.guild,
+      {
+        ...memberData,
+        roles: (memberData.roles as unknown as string[]),
+      },
+      memberData.user,
+    );
 
       if (!verif.canAction) {
-        socket.session.dispatch('VOICE_STATE_UPDATE', {
+        void socket.session.dispatch('VOICE_STATE_UPDATE', {
             guild_id: guild_id,
             channel_id: null,
             user_id: user_id,
@@ -305,7 +343,7 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
 
     if (voiceStates && !voiceStates.find((y) => y.user_id === socket.user_id)) {
       voiceStates.push({
-        user_id: user_id!,
+        user_id: user_id,
         session_id: socket.session.id,
         guild_id: guild_id,
         channel_id: channel_id,
@@ -330,7 +368,7 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
 
     const output = await fetch(`http://${url}/internal/sync`, {
       headers: {
-        'Authorization' : `Bearer ${process.env.RTC_SECRET_KEY}`
+        'Authorization' : `Bearer ${process.env.RTC_SECRET_KEY ?? "CHANGEME"}`
       },
       body: JSON.stringify({
         user_id: socket.session.user.id,
@@ -343,7 +381,7 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
     });
 
     if (output.ok) {
-      socket.session.dispatch('VOICE_SERVER_UPDATE', {
+      void socket.session.dispatch('VOICE_SERVER_UPDATE', {
         token: token,
         guild_id: guild_id,
         channel_id: channel_id,
@@ -355,7 +393,7 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
   }
 }
 
-async function getGuildMembersAndPresences(guild_id: string): Promise<{ members: Member[], presences: any[] }> {
+async function getGuildMembersAndPresences(guild_id: string): Promise<{ members: Member[], presences: Presence[] }> {
   try {
     const guild = await prisma.guild.findUnique({
       where: { id: guild_id },
@@ -377,16 +415,14 @@ async function getGuildMembersAndPresences(guild_id: string): Promise<{ members:
     });
 
     const members: Member[] = [];
-    const presences: any[] = [];
+    const presences: Presence[] = [];
 
     let offlineCount = 0;
 
     const validRoleIds = new Set(guild.roles.map(r => r.role_id));
 
     for (const row of memberRows) {
-      if (!row.user) continue;
-
-      const member_roles = ((row.roles as string[]) || []).filter(id => validRoleIds.has(id));
+      const member_roles = ((row.roles as string[])).filter(id => validRoleIds.has(id));
       const member = {
         user: globalUtils.miniUserObject(row.user as User),
         nick: row.nick,
@@ -397,7 +433,7 @@ async function getGuildMembersAndPresences(guild_id: string): Promise<{ members:
         id: row.user.id
       };
 
-      const sessions = ctx.userSessions?.get(row.user_id);
+      const sessions = ctx.userSessions.get(row.user_id);
 
       let presence;
 
@@ -415,11 +451,11 @@ async function getGuildMembersAndPresences(guild_id: string): Promise<{ members:
 
       if (isOnline) {
         members.push(member);
-        presences.push(presence);
+        presences.push(presence as Presence);
       } else if (offlineCount < 1000) {
         offlineCount++;
         members.push(member);
-        presences.push(presence);
+        presences.push(presence as Presence);
       }
     }
 
@@ -437,7 +473,7 @@ async function handleOp12GetGuildMembersAndPresences(socket: WebSocket, packet: 
   const { user_id, session } = socket;
   const requested_guild_ids = packet.d;
 
-  if (!session || !requested_guild_ids.length) return;
+  if (!session.id || !requested_guild_ids.length) return;
 
   const valid_guilds = await prisma.guild.findMany({
     where: {
@@ -458,11 +494,7 @@ async function handleOp12GetGuildMembersAndPresences(socket: WebSocket, packet: 
   for (const guild_id of authorized_ids) {
     const op12 = await getGuildMembersAndPresences(guild_id);
 
-    if (!op12) {
-      continue;
-    }
-
-    socket.session.dispatch('GUILD_SYNC', {
+    void socket.session.dispatch('GUILD_SYNC', {
       id: guild_id,
       presences: op12.presences,
       members: op12.members,
@@ -470,12 +502,11 @@ async function handleOp12GetGuildMembersAndPresences(socket: WebSocket, packet: 
   }
 }
 
-async function handleOp8GuildMemberChunks(socket: WebSocket, packet: any) {
-  if (!socket.session) return;
+async function handleOp8GuildMemberChunks(socket: WebSocket, packet: GuildMembersChunkPacket): Promise<void> {
+  if (!socket.session.id) return;
 
-  const { guild_id, query, limit, presences: includePresences } = packet.d;
-
-  const fixedGuild_id = Array.isArray(guild_id) ? guild_id[0] : guild_id;
+  const { guild_id, query = '', limit, presences: includePresences } = packet.d;
+  const fixedGuild_id: string = Array.isArray(guild_id) ? guild_id[0] : guild_id;
   
   const isMember = await prisma.member.findFirst({
     where: { guild_id: fixedGuild_id, user_id: socket.session.user.id }
@@ -491,14 +522,14 @@ async function handleOp8GuildMemberChunks(socket: WebSocket, packet: any) {
         { nick: { startsWith: query, mode: 'insensitive' } }
       ]
     },
-    take: limit || 10,
+    take: limit ?? 10,
     include: {
       user: true
     }
   });
 
-  const members: any[] = [];
-  const presences: any[] = [];
+  const members: unknown[] = [];
+  const presences: PresenceObject[] = [];
 
   memberRows.forEach((row) => {
     const formattedMember = {
@@ -512,7 +543,7 @@ async function handleOp8GuildMemberChunks(socket: WebSocket, packet: any) {
         premium: true,
       },
       nick: row.nick,
-      roles: Array.isArray(row.roles) ? row.roles : [], 
+      roles: Array.isArray(row.roles) ? (row.roles as string[]) : [], 
       joined_at: row.joined_at,
       deaf: row.deaf || false,
       mute: row.mute || false,
@@ -523,20 +554,20 @@ async function handleOp8GuildMemberChunks(socket: WebSocket, packet: any) {
     if (includePresences) {
       const userSessions = ctx.userSessions.get(row.user.id);
       
-      let presence = {
+      let presence: PresenceObject = {
         user: { id: row.user.id },
         status: 'offline',
         activities: [],
         game: null
-      } as any;
+      };
 
       if (userSessions && userSessions.length > 0) {
         const lastSession = userSessions[userSessions.length - 1];
 
         presence = {
           user: { id: row.user.id },
-          status: lastSession.presence.status || 'online',
-          activities: lastSession.presence.activities || [],
+          status: lastSession.presence.status,
+          activities: lastSession.presence.activities,
           game: lastSession.presence.game
         };
       }
@@ -544,7 +575,7 @@ async function handleOp8GuildMemberChunks(socket: WebSocket, packet: any) {
     }
   });
 
-  socket.session.dispatch('GUILD_MEMBERS_CHUNK', {
+  void socket.session.dispatch('GUILD_MEMBERS_CHUNK', {
     guild_id: fixedGuild_id,
     members: members,
     chunk_index: 0,
@@ -568,7 +599,7 @@ async function handleResume(socket: WebSocket, packet: GatewayResumePacket) {
     socket.close(4000, 'Invalid payload'); return;
   }
 
-  if (socket.session || socket.resumed) {
+  if (socket.session.id || socket.resumed) {
     socket.close(4005, 'Cannot resume at this time'); return;
   }
 
@@ -583,7 +614,11 @@ async function handleResume(socket: WebSocket, packet: GatewayResumePacket) {
     }));
     
     setTimeout(() => {
-      try { socket.close(4000, 'Session invalidated'); } catch {}
+      try { 
+        socket.close(4000, 'Session invalidated'); 
+      } catch {
+        //Shut up eslint
+      }
     }, 500);
 
     return;
@@ -629,7 +664,8 @@ async function handleResume(socket: WebSocket, packet: GatewayResumePacket) {
       data: { last_seen_at: new Date().toISOString() }
     });
 
-    await socket.session.resume(session2.seq, socket); return;
+    socket.session.resume(session2.seq, socket); 
+    return;
   } else {
     socket.send(JSON.stringify({
       op: GatewayOpcode.INVALID_SESSION,
@@ -637,13 +673,17 @@ async function handleResume(socket: WebSocket, packet: GatewayResumePacket) {
     }));
     
     setTimeout(() => {
-      try { socket.close(4000, 'Session invalidated'); } catch {}
+      try { 
+        socket.close(4000, 'Session invalidated'); 
+      } catch {
+        //Shut up eslint
+      }
     }, 500);
     return;
   }
 }
 
-type GatewayHandler = (socket: WebSocket, packet: any) => Promise<void> | void;
+type GatewayHandler = (socket: WebSocket, packet: never) => Promise<void> | void;
 
 const gatewayHandlers: Record<number, GatewayHandler> = {
   [GatewayOpcode.IDENTIFY]: handleIdentify,

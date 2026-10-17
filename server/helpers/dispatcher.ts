@@ -1,3 +1,4 @@
+import type { User } from '@/types/user.ts';
 import ctx from '../context.ts';
 import { prisma } from '../prisma.ts';
 import type { Channel, PermissionOverwrite } from '../types/channel.ts';
@@ -7,19 +8,17 @@ import { logText } from './logger.ts';
 import permissions from './permissions.ts';
 
 const dispatcher = {
-  dispatchEventTo: async (user_id: string, type: string, payload: any): Promise<boolean> => {
+  dispatchEventTo: async (user_id: string, type: string, payload: unknown): Promise<boolean> => {
     const sessions = ctx.userSessions.get(user_id);
 
     if (!sessions?.length) return false;
 
-    for (let z = 0; z < sessions.length; z++) {
-      const session = sessions[z];
-
+    for(const session of sessions) {
       const finalPayload = typeof payload === 'function' 
         ? await payload(session) 
         : payload;
 
-      session.dispatch(type, finalPayload);
+        await session.dispatch(type, finalPayload);
     }
 
     return true;
@@ -29,34 +28,26 @@ const dispatcher = {
 
     if (!sessions?.length) return false;
 
-    for (let z = 0; z < sessions.length; z++) {
-      sessions[z].socket.close(4004, 'Authentication failed');
-      sessions[z].onClose(4004);
+    for(const session of sessions) {
+      session.socket.close(4004, 'Authentication failed');
+      session.onClose();
     }
 
     return true;
   },
-  dispatchEventToEveryoneWhatAreYouDoingWhyWouldYouDoThis: (type: string, payload: any) => {
-    ctx.userSessions.forEach((sessions: any[]) => {
-      for (const session of sessions) {
-        session.dispatch(type, payload);
-      }
-    });
-  },
-  dispatchGuildMemberUpdateToAllTheirGuilds: (user_id: string, new_user: any): boolean => {
+  dispatchGuildMemberUpdateToAllTheirGuilds: (user_id: string, new_user: User): boolean => {
     const sessions = ctx.userSessions.get(user_id);
 
     if (!sessions?.length) return false;
 
-    for (let z = 0; z < sessions.length; z++) {
-      sessions[z].user = new_user;
-
-      sessions[z].dispatchSelfUpdate();
+    for(const session of sessions) {
+      session.user = new_user;
+      void session.dispatchSelfUpdate();
     }
 
     return true;
   },
-  dispatchEventToAllPerms: async (guild_id: string, channel_id: string | null, permission_check: string, type: string, payload: any): Promise<boolean> => {
+  dispatchEventToAllPerms: async (guild_id: string, channel_id: string | null, permission_check: string, type: string, payload: unknown): Promise<boolean> => {
     const guild = await prisma.guild.findUnique({
       where: { id: guild_id },
       select: {
@@ -81,7 +72,6 @@ const dispatcher = {
             guild.id,
             member.user_id,
             permission_check,
-            uSession.socket.client_build!,
           );
           if (!guildPermCheck) continue;
           
@@ -96,7 +86,7 @@ const dispatcher = {
           }
         }
 
-        uSession.dispatch(type, payload);
+        await uSession.dispatch(type, payload);
       }
     }
 
@@ -106,7 +96,7 @@ const dispatcher = {
   dispatchEventInGuildToThoseSubscribedTo: async (
     guild_id: string,
     type: string,
-    payload: any,
+    payload: unknown,
     ignorePayload = false,
     typeOverride: any = null,
   ): Promise<boolean> => {
@@ -135,7 +125,7 @@ const dispatcher = {
       if (!isInGuild) return;
 
       let finalPayload = payload;
-      let finalType = typeOverride || type;
+      let finalType = typeOverride ?? type;
 
       if (typeof payload === 'function') {
         try {
@@ -269,7 +259,7 @@ const dispatcher = {
             }
         }
 
-        session.dispatch(type, finalPayload);
+        await session.dispatch(type, finalPayload);
       }
     }
 
@@ -277,7 +267,7 @@ const dispatcher = {
 
     return true;
   },
-  dispatchEventInPrivateChannel: async (channel_id: string, type: string, payload: any): Promise<boolean> => {
+  dispatchEventInPrivateChannel: async (channel_id: string, type: string, payload: unknown): Promise<boolean> => {
     const channel = await prisma.channel.findUnique({
       where: { id: channel_id },
       select: { recipients: { select: { id: true } } }
@@ -287,10 +277,11 @@ const dispatcher = {
 
     for (const recipient of channel.recipients) {
       const uSessions = ctx.userSessions.get(recipient.id);
+
       if (!uSessions || uSessions.length === 0) continue;
 
       for (const session of uSessions) {
-        session.dispatch(type, payload);
+        await session.dispatch(type, payload);
       }
     }
 
@@ -298,7 +289,7 @@ const dispatcher = {
 
     return true;
   },
-  dispatchEventInChannel: async (guild_id: string, channel_id: string, type: string, payload: any): Promise<boolean> => {
+  dispatchEventInChannel: async (guild_id: string, channel_id: string, type: string, payload: unknown): Promise<boolean> => {
     const guild = await prisma.guild.findUnique({
       where: { id: guild_id },
       select: {
@@ -325,7 +316,7 @@ const dispatcher = {
 
       for (const session of uSessions) {
         const finalPayload = typeof payload === 'function' ? await payload(session, guild) : payload;
-        session.dispatch(type, finalPayload);
+        await session.dispatch(type, finalPayload);
       }
     }
 
@@ -338,7 +329,6 @@ const dispatcher = {
 export const {
   dispatchEventTo,
   dispatchLogoutTo,
-  dispatchEventToEveryoneWhatAreYouDoingWhyWouldYouDoThis,
   dispatchGuildMemberUpdateToAllTheirGuilds,
   dispatchEventToAllPerms,
   dispatchEventInGuildToThoseSubscribedTo,

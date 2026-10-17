@@ -191,7 +191,7 @@ router.patch(
       const voiceState = voiceStates[existingIndex] ?? null;
 
       if (req.body.nick !== undefined && req.body.nick !== member.nick) {
-        const hasNickPerm = await permissions.hasGuildPermissionTo(guild.id, actorId, 'MANAGE_NICKNAMES', null);
+        const hasNickPerm = await permissions.hasGuildPermissionTo(guild.id, actorId, 'MANAGE_NICKNAMES');
         if (!hasNickPerm) return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
 
         auditChanges.push({
@@ -202,7 +202,7 @@ router.patch(
       }
 
       if (req.body.mute !== undefined && req.body.mute !== member.mute) {
-        const hasMutePerm = await permissions.hasGuildPermissionTo(guild.id, actorId, 'MUTE_MEMBERS', null);
+        const hasMutePerm = await permissions.hasGuildPermissionTo(guild.id, actorId, 'MUTE_MEMBERS');
         if (!hasMutePerm) return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
 
         auditChanges.push({
@@ -213,7 +213,7 @@ router.patch(
       }
 
       if (req.body.deaf !== undefined && req.body.deaf !== member.deaf) {
-        const hasDeafPerm = await permissions.hasGuildPermissionTo(guild.id, actorId, 'DEAFEN_MEMBERS', null);
+        const hasDeafPerm = await permissions.hasGuildPermissionTo(guild.id, actorId, 'DEAFEN_MEMBERS');
         if (!hasDeafPerm) return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
 
         auditChanges.push({
@@ -229,7 +229,7 @@ router.patch(
         }
 
         if (req.body.channel_id !== voiceState.channel_id) {
-          const hasMovePerm = await permissions.hasGuildPermissionTo(guild.id, actorId, 'MOVE_MEMBERS', null);
+          const hasMovePerm = await permissions.hasGuildPermissionTo(guild.id, actorId, 'MOVE_MEMBERS');
           if (!hasMovePerm) return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
 
           auditChanges.push({
@@ -271,7 +271,7 @@ router.patch(
       }
 
       if (req.body.roles !== undefined) {
-         const hasRolesPerm = await permissions.hasGuildPermissionTo(guild.id, actorId, 'MANAGE_ROLES', null);
+         const hasRolesPerm = await permissions.hasGuildPermissionTo(guild.id, actorId, 'MANAGE_ROLES');
           if (!hasRolesPerm) {
             return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
           }

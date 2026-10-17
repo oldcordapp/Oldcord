@@ -8,7 +8,7 @@ declare module 'ws' {
   interface WebSocket {
     identified?: boolean;
     resumed?: boolean;
-    user_id?: string;
+    user_id: string;
     session: Session;
     public_ip?: string;
     public_port?: number;
@@ -20,7 +20,7 @@ declare module 'ws' {
     hb?: {
       reset: () => void;
       timeout: NodeJS.Timeout;
-      acknowledge: (data: never) => void;
+      acknowledge: (data: number) => void;
     };
     client_build_date?: Date;
     client_build?: string;
@@ -37,7 +37,6 @@ declare module 'ws' {
     roomId?: string;
     ssrc?: number;
     apiVersion?: number;
-    client?: any;
     client_build_date?: Date;
   }
 }

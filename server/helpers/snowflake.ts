@@ -11,83 +11,78 @@ export interface DeconstructedSnowflake {
   increment: number;
   binary: string;
   date: Date;
-};
+}
 
-class Snowflake {
-  static processId = BigInt(process.pid % 31);
-  static workerId = BigInt((cluster.worker?.id || 0) % 31);
+const processId = BigInt(process.pid % 31);
+const workerId = BigInt((cluster.worker?.id ?? 0) % 31);
 
-  constructor() {
-    throw new Error(`The ${this.constructor.name} class may not be instantiated.`);
-  }
+export function generate(): string {
+  return snowflakeInstance
+    .generate({
+      processId,
+      workerId,
+    })
+    .toString();
+}
 
-  static generate(): string {
-    return snowflakeInstance
-      .generate({
-        processId: Snowflake.processId,
-        workerId: Snowflake.workerId,
-      })
-      .toString();
-  }
+export function generateCustom(timestamp: number | Date): string {
+  const ts = timestamp instanceof Date ? timestamp.getTime() : timestamp;
 
+  return snowflakeInstance
+    .generate({
+      timestamp: BigInt(ts),
+      workerId: 0n,
+      processId: 0n,
+      increment: 0n,
+    })
+    .toString();
+}
 
-  static generateCustom(timestamp: number | Date): string {
-    const ts = timestamp instanceof Date ? timestamp.getTime() : timestamp;
-    
-    return snowflakeInstance
-      .generate({
-        timestamp: BigInt(ts),
-        workerId: 0n,
-        processId: 0n,
-        increment: 0n,
-      })
-      .toString();
-  }
+export function deconstruct(snowflake: string): DeconstructedSnowflake {
+  const deconstructed = snowflakeInstance.deconstruct(snowflake);
+  const timestampNum = Number(deconstructed.timestamp);
 
-  static deconstruct(snowflake: string): DeconstructedSnowflake {
-    const deconstructed = snowflakeInstance.deconstruct(snowflake);
-    const timestampNum = Number(deconstructed.timestamp);
+  return {
+    timestamp: timestampNum,
+    workerID: Number(deconstructed.workerId),
+    processID: Number(deconstructed.processId),
+    increment: Number(deconstructed.increment),
+    binary: BigInt(snowflake).toString(2).padStart(64, '0'),
+    date: new Date(timestampNum),
+  };
+}
 
-    const res: DeconstructedSnowflake = {
-      timestamp: Number(deconstructed.timestamp),
-      workerID: Number(deconstructed.workerId),
-      processID: Number(deconstructed.processId),
-      increment: Number(deconstructed.increment),
-      binary: BigInt(snowflake).toString(2).padStart(64, '0'),
-      date: new Date(timestampNum)
-    };
+export function isValid(snowflake: string, maxAge: number | null = null): boolean {
+  if (!/^\d+$/.test(snowflake) || snowflake.length < 11) return false;
 
-    return res;
-  }
+  try {
+    const result = deconstruct(snowflake);
 
-  static isValid(snowflake: string, maxAge: number | null = null): boolean {
-    if (!/^\d+$/.test(snowflake)) return false;
-    if (snowflake.length < 11) return false;
-
-    try {
-      const deconstructed = Snowflake.deconstruct(snowflake);
-
-      if (deconstructed.timestamp > Date.now() || deconstructed.timestamp < Number(EPOCH)) {
-        return false;
-      }
-
-      if (maxAge != null && Date.now() - deconstructed.timestamp > maxAge) {
-        return false;
-      }
-
-      if (deconstructed.workerID < 0 || deconstructed.workerID > 31) return false;
-      if (deconstructed.processID < 0 || deconstructed.processID > 31) return false;
-      if (deconstructed.increment < 0 || deconstructed.increment > 4095) return false;
-
-      return true;
-    } catch (error) {
+    if (result.timestamp > Date.now() || result.timestamp < Number(EPOCH)) {
       return false;
     }
+
+    if (maxAge != null && Date.now() - result.timestamp > maxAge) {
+      return false;
+    }
+
+    if (result.workerID < 0 || result.workerID > 31) return false;
+    if (result.processID < 0 || result.processID > 31) return false;
+    if (result.increment < 0 || result.increment > 4095) return false;
+
+    return true;
+  } catch {
+    return false;
   }
 }
 
-export const generate = Snowflake.generate;
-export const deconstruct = Snowflake.deconstruct;
-export const isValid = Snowflake.isValid;
+const Snowflake = {
+  processId,
+  workerId,
+  generate,
+  generateCustom,
+  deconstruct,
+  isValid,
+};
 
 export default Snowflake;

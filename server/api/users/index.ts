@@ -20,7 +20,7 @@ const router = Router({
 
 router.use('/@me', me);
 
-router.get('/:userid', userMiddleware, friendsAndMutualGuildsMiddleware, cacheForMiddleware(60 * 5, "private", false), async (req: Request, res: Response) => {
+router.get('/:userid', userMiddleware, friendsAndMutualGuildsMiddleware, cacheForMiddleware(60 * 5, "private", false), (req: Request, res: Response) => {
   return res.status(200).json(globalUtils.miniUserObject(req.user));
 });
 
@@ -113,14 +113,14 @@ router.post(
       }
 
       if (type === ChannelType.GROUPDM) {
-        for (var validRecipientId of validRecipientIDs) {
+        for (const validRecipientId of validRecipientIDs) {
           if (validRecipientId === account.id) {
             continue;
           }
 
           const userObject = map[validRecipientId];
 
-          if (!globalUtils.areWeFriends(account.id, userObject.id)) {
+          if (!await globalUtils.areWeFriends(account.id, userObject.id)) {
             validRecipientIDs = validRecipientIDs.filter((x) => x !== validRecipientId);
             continue;
           }

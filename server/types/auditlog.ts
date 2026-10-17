@@ -46,9 +46,9 @@ export interface AuditLogEntry {
 }
 
 export interface AuditLogChange {
-  key: any;
-  new_value?: any;
-  old_value?: any;
+  key: string;
+  new_value?: unknown;
+  old_value?: unknown;
 }
 
 /* (key field related)

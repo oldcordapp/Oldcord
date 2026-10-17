@@ -8,7 +8,7 @@ class Bootloader {
   constructor() {
     this.loader = new ResourceLoader();
     window.__require = window.require;
-    window.__OVERLAY__ = window.overlay != null;
+    window.__OVERLAY__ = window.overlay !== null;
     window.assets_cdn_url = Config.assets_cdn_url;
     window.release_date = utils.getReleaseDate();
     this.release_date = window.release_date;
@@ -171,7 +171,9 @@ class Bootloader {
           utils.loadLog('Token detected! Refreshing...', 'warning');
           location.reload();
         }
-      } catch (e) {}
+      } catch {
+        //Just commenting to get rid of eslint
+      }
     }, 1000);
   }
 
@@ -218,7 +220,7 @@ class Bootloader {
 
     this.setupDOM(head, body, styles, scripts);
 
-    this.oldplunger && this.oldplunger.startPlugins('DOMContentLoaded');
+    this.oldplunger.startPlugins('DOMContentLoaded');
 
     this.setupResourceInterceptor();
 
@@ -230,7 +232,7 @@ class Bootloader {
 
     await this.executeScripts();
     await this.waitForMount();
-    this.originalBuild && this.startTokenMonitor();
+    this.startTokenMonitor();
     this.startHeadCleanup();
   }
 
@@ -362,11 +364,11 @@ class Bootloader {
         }
 
         html = await (
-          await fetch(`${assets_cdn_url}/assets/clients/developers_${dev_year}/app.html`)
+          await fetch(`${window.assets_cdn_url}/assets/clients/developers_${dev_year}/app.html`)
         ).text();
       } else
         html = await (
-          await fetch(`${assets_cdn_url}/assets/clients/${this.release_date}/app.html`)
+          await fetch(`${window.assets_cdn_url}/assets/clients/${this.release_date}/app.html`)
         ).text();
     } catch (e) {
       utils.loadLog('Fatal error occurred. Please check the console.', 'error');

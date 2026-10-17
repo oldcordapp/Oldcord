@@ -8,7 +8,7 @@ export interface RecaptchaSiteVerifyResponse {
 }
 
 export async function verify(answer: string): Promise<boolean> {
-  const secret = ctx.config?.captcha_config?.secret_key;
+  const secret = ctx.config?.captcha_config.secret_key;
 
   if (!secret || !answer) {
     return false;
@@ -32,8 +32,8 @@ export async function verify(answer: string): Promise<boolean> {
 
     const data = (await response.json()) as RecaptchaSiteVerifyResponse;
 
-    return !!data.success;
-  } catch (error) {
+    return data.success;
+  } catch {
     return false;
   }
 }

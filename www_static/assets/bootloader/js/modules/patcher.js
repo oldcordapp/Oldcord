@@ -14,10 +14,10 @@ const patcher = {
   css(css) {
     css = css
       .replaceAll(/d3dsisomax34re.cloudfront.net/g, location.host)
-      .replaceAll(/url\(\/assets\//g, `url(${assets_cdn_url}/assets/`);
+      .replaceAll(/url\(\/assets\//g, `url(${window.assets_cdn_url}/assets/`);
 
     // User select patch for 2015 if enabled
-    if (getEnabledPatches().includes('userSelect') && release_date.endsWith('_2015')) {
+    if (getEnabledPatches().includes('userSelect') && window.release_date.endsWith('_2015')) {
       css = css.replaceAll(
         /-webkit-user-select:none;-moz-user-select:none;-ms-user-select:none;user-select:none;/g,
         '',
@@ -33,10 +33,6 @@ const patcher = {
   },
 
   js(script, kind, config) {
-    function escapeRegExp(string) {
-      return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); // $& means the whole matched string
-    }
-
     script = script.replaceAll(`^a=ice|opus|VP8`, `^a=ice|a=extmap|a=fingerprint|opus|VP8`); //2017-2018 fix
     script = script.replaceAll(`^a=ice|opus|VP9`, `^a=ice|a=extmap|a=fingerprint|opus|VP9`); //2017-2018 fix
     script = script.replaceAll(`"sdparta_"+`, ``); //firefox webrtc doesnt like non numeric values as mid
@@ -123,13 +119,13 @@ const patcher = {
       if (window.DiscordNative) {
         // Polyfilling Desktop Native API on <April 2018  (Not entirely complete!)
         if (
-          release_date.endsWith('_2015') ||
-          release_date.endsWith('_2016') ||
-          release_date.endsWith('_2017') ||
-          (release_date.endsWith('_2018') &&
-            (release_date.startsWith('january') ||
-              release_date.startsWith('february') ||
-              release_date.startsWith('march')))
+          window.release_date.endsWith('_2015') ||
+          window.release_date.endsWith('_2016') ||
+          window.release_date.endsWith('_2017') ||
+          (window.release_date.endsWith('_2018') &&
+            (window.release_date.startsWith('january') ||
+              window.release_date.startsWith('february') ||
+              window.release_date.startsWith('march')))
         ) {
           script = script.replace(
             /\/\^win\/\.test\(this\.platform\)/,
@@ -172,8 +168,8 @@ const patcher = {
 
         // Polyfill botches for specific builds
         if (
-          release_date.endsWith('_2016') ||
-          (release_date.startsWith('january') && release_date.endsWith('_2017'))
+          window.release_date.endsWith('_2016') ||
+          (window.release_date.startsWith('january') && window.release_date.endsWith('_2017'))
         ) {
           script = script.replace(
             /\w\.setObservedGamesCallback/,
@@ -189,11 +185,11 @@ const patcher = {
           );
         }
         if (
-          (release_date.endsWith('_2017') && !release_date.startsWith('january')) ||
-          (release_date.endsWith('_2018') &&
-            (release_date.startsWith('january') ||
-              release_date.startsWith('february') ||
-              release_date.startsWith('march')))
+          (window.release_date.endsWith('_2017') && !window.release_date.startsWith('january')) ||
+          (window.release_date.endsWith('_2018') &&
+            (window.release_date.startsWith('january') ||
+              window.release_date.startsWith('february') ||
+              window.release_date.startsWith('march')))
         ) {
           script = script.replaceAll(
             /this\.getDiscordUtils\(\)/g,
@@ -214,7 +210,7 @@ const patcher = {
         }
 
         // Desktop Native API fix for 2018+ (Not entirely complete!)
-        if (release_date.endsWith('_2018')) {
+        if (window.release_date.endsWith('_2018')) {
           script = script.replace(/(\w)\.globals\.releaseChannel/, '$1.app.getReleaseChannel()');
           script = script.replace(/(\w)\.globals\.features/, '$1.features');
           script = script.replace(/(\w)\.globals\[(\w)\]/, '$1[$2]');
@@ -247,17 +243,17 @@ const patcher = {
 
       // TODO: Fix Discord text change in january-august 2018
       if (
-        !release_date.endsWith('2018') ||
-        (release_date.endsWith('2018') &&
+        !window.release_date.endsWith('2018') ||
+        (window.release_date.endsWith('2018') &&
           !(
-            release_date.startsWith('january') ||
-            release_date.startsWith('february') ||
-            release_date.startsWith('march') ||
-            release_date.startsWith('april') ||
-            release_date.startsWith('may') ||
-            release_date.startsWith('june') ||
-            release_date.startsWith('july') ||
-            release_date.startsWith('august')
+            window.release_date.startsWith('january') ||
+            window.release_date.startsWith('february') ||
+            window.release_date.startsWith('march') ||
+            window.release_date.startsWith('april') ||
+            window.release_date.startsWith('may') ||
+            window.release_date.startsWith('june') ||
+            window.release_date.startsWith('july') ||
+            window.release_date.startsWith('august')
           ))
       ) {
         function replaceDiscord(script) {
@@ -288,10 +284,10 @@ const patcher = {
       script = script.replaceAll(/discordapp.com/g, location.host);
       script = script.replaceAll(/([a-z]+\.)?discord.media/g, location.host);
 
-      script = script.replaceAll(/e\.exports=n\.p/g, `e.exports="${assets_cdn_url}/assets/"`);
+      script = script.replaceAll(/e\.exports=n\.p/g, `e.exports="${window.assets_cdn_url}/assets/"`);
 
       // Disable HTTPS in insecure mode (for local testing)
-      if (location.protocol != 'https')
+      if (location.protocol !== 'https')
         script = script.replaceAll('https://', location.protocol + '//');
 
       // Do NOT interact with sentry. Better to error than send telemetry.
@@ -300,17 +296,17 @@ const patcher = {
 
     
     // Make fields consistent
-    if (release_date.endsWith('_2015')) script = script.replaceAll('.presence.', '.presences.');
+    if (window.release_date.endsWith('_2015')) script = script.replaceAll('.presence.', '.presences.');
 
     // Use unified UserSearch worker script
-    window.userSearchWorker = function (url) {
-      const wwScript = `importScripts("${assets_cdn_url}/assets/UserSearch.worker.js");`;
+    window.userSearchWorker = function () {
+      const wwScript = `importScripts("${window.assets_cdn_url}/assets/UserSearch.worker.js");`;
       return URL.createObjectURL(new Blob([wwScript], { type: 'text/javascript' }));
     };
     script = script.replace(/n\.p\+"[a-z0-9]+\.worker\.js"/, `window.userSearchWorker()`);
 
     // Enable april fools @someone experiment
-    if (release_date == 'april_1_2018' || release_date == 'april_23_2018')
+    if (window.release_date === 'april_1_2018' || window.release_date === 'april_23_2018')
       script = script.replaceAll('null!=e&&e.bucket!==f.ExperimentBuckets.CONTROL', 'true');
 
     // Replace text
@@ -328,7 +324,7 @@ const patcher = {
     );
 
     // Custom flags patch
-    if (!release_date.endsWith('_2015')) {
+    if (!window.release_date.endsWith('_2015')) {
       script = script.replace(
         /("\.\/sydney\.png".*?e\.exports=)\w/,
         '$1(f)=>`${window.assets_cdn_url}/flags/${f.substring(2)}`',
@@ -336,10 +332,10 @@ const patcher = {
     }
 
     // Remove useless unknown-field error
-    if (kind == 'root')
+    if (kind === 'root')
       script = script.replace("if(!this.has(e))throw new Error('", "if(!this.has(e))return noop('");
 
-    if (release_date.endsWith('_2019')) {
+    if (window.release_date.endsWith('_2019')) {
       // Lazily fix 2019. We don't implement user affinities.
       script = script.replaceAll('f.default.getUserAffinitiesUserIds().has(t.id)', 'false');
       script = script.replaceAll(/\w\.userAffinties/g, '[]');
