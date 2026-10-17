@@ -7,7 +7,7 @@ import lazyRequest from '../helpers/lazyRequest.ts';
 import { logText } from '../helpers/logger.ts';
 import session from '../helpers/session.js';
 import { prisma } from '../prisma.ts';
-import type { Account, AccountSettings } from '../types/account.ts';
+import type { Account, AccountSettings, GuildSettings } from '../types/account.ts';
 import { ChannelType } from '../types/channel.ts';
 import { type GatewayHeartbeatPacket, type GatewayIdentifyPacket, type GatewayLazyFetchPacket, type GatewayMemberChunksPacket, GatewayOpcode, type GatewayPresencePacket, type GatewayResumePacket, type GatewayVoiceStatePacket } from '../types/gateway.ts';
 import { type Guild,GuildVerificationLevel } from '../types/guild.ts';
@@ -41,29 +41,52 @@ async function handleIdentify(socket: WebSocket, packet: GatewayIdentifyPacket) 
     return;
   }
 
-  const user = await prisma.user.findUnique({
+  const dbUser  = await prisma.user.findUnique({
     where: {
       token: token
     },
     select: {
-      disabled_until: true,
+      id: true,
+      email: true,
       username: true,
       discriminator: true,
       avatar: true,
       premium: true,
       flags: true,
-      id: true,
       bot: true,
       settings: true,
-      email: true
+      disabled_until: true,
+      verified: true,
+      claimed: true,
+      mfa_enabled: true,
+      created_at: true,
+      guild_settings: true,
     }
   })
 
-  if (!user || user.disabled_until) {
+  if (!dbUser || dbUser.disabled_until) {
     socket.close(4004, 'Authentication failed'); return;
   }
 
-  ctx.gateway?.debug(`Client identified: ${user.username ?? ""} (${user.id})`);
+  const user: Account = {
+    ...dbUser,
+    email: dbUser.email ?? "",
+    username: dbUser.username ?? 'Deleted User',
+    discriminator: dbUser.discriminator ?? '0000',
+    avatar: dbUser.avatar ?? null,
+    bot: !!dbUser.bot,
+    premium: !!dbUser.premium,
+    verified: !!dbUser.verified,
+    claimed: !!dbUser.claimed,
+    mfa_enabled: !!dbUser.mfa_enabled,
+    flags: dbUser.flags ?? 0,
+    settings: dbUser.settings as AccountSettings,
+    guild_settings: dbUser.guild_settings as unknown as GuildSettings[],
+    created_at: dbUser.created_at ?? new Date().toISOString(),
+    disabled_until: dbUser.disabled_until,
+  };
+
+  ctx.gateway?.debug(`Client identified: ${user.username} (${user.id})`);
 
   if (intents != null) {
     ctx.gatewayIntentMap.set(user.id, intents);
@@ -71,21 +94,21 @@ async function handleIdentify(socket: WebSocket, packet: GatewayIdentifyPacket) 
     ctx.gatewayIntentMap.delete(user.id);
   }
 
-  const savedStatus = user.bot ? 'online' : ((user.settings as AccountSettings).status ?? 'online');
+  const savedStatus = user.bot ? 'online' : ((user.settings).status ?? 'online');
   const finalStatus = (presence?.status === savedStatus) ? presence.status : savedStatus;
 
   socket.user_id = user.id;
   socket.session = new session(
     globalUtils.generateString(16),
     socket,
-    user as User, //move to user_id here
+    user, //move to user_id here
     token,
     false,
     {
       game: null,
       status: finalStatus,
       activities: [],
-      user: globalUtils.miniUserObject(user as User),
+      user: globalUtils.miniUserObject(user),
     } as Presence,
     "gateway",
     undefined,
@@ -435,7 +458,7 @@ async function getGuildMembersAndPresences(guild_id: string): Promise<{ members:
 
       const sessions = ctx.userSessions.get(row.user_id);
 
-      let presence;
+      let presence: Presence | null = null;
 
       if (sessions && sessions.length > 0) {
         presence = sessions[sessions.length - 1].presence;
@@ -451,11 +474,11 @@ async function getGuildMembersAndPresences(guild_id: string): Promise<{ members:
 
       if (isOnline) {
         members.push(member);
-        presences.push(presence as Presence);
+        presences.push(presence);
       } else if (offlineCount < 1000) {
         offlineCount++;
         members.push(member);
-        presences.push(presence as Presence);
+        presences.push(presence);
       }
     }
 
@@ -568,7 +591,7 @@ async function handleOp8GuildMemberChunks(socket: WebSocket, packet: GuildMember
           user: { id: row.user.id },
           status: lastSession.presence.status,
           activities: lastSession.presence.activities,
-          game: lastSession.presence.game
+          game: lastSession.presence.game ?? null
         };
       }
       presences.push(presence);

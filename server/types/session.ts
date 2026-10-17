@@ -1,25 +1,12 @@
 import type { WebSocket } from "ws";
 
+import type { MemberListItem } from "../helpers/lazyRequest.ts";
 import type { Account } from "./account.ts";
 import type { Application } from "./application.ts";
 import type { GatewayEvent } from "./gateway.ts";
 import type { Guild } from "./guild.ts";
-import type { Member } from "./member.ts";
-import type { Game, Presence, StatusType } from "./presence.ts";
+import type { Game, Presence, } from "./presence.ts";
 import type { ReadState } from "./readState.ts";
-
-export interface MemberListGroupItem {
-  group: {
-    id: string;
-    count: number;
-  };
-}
-
-export interface MemberListMemberItem {
-  member: Member & { presence?: StatusType | null };
-}
-
-export type MemberListItem = MemberListGroupItem | MemberListMemberItem;
 
 export interface ChannelSubscription {
   ranges: [number, number][];

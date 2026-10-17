@@ -105,7 +105,7 @@ export interface Account {
     created_at: string;
     settings: AccountSettings;
     guild_settings: GuildSettings[];
-    disabled_until?: string;
+    disabled_until?: string | null;
     disabled_reason?: string;
     staff?: StaffDetails;
     token?: string; //Currently this is kept for bots..
