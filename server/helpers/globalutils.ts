@@ -563,8 +563,9 @@ const globalUtils = {
         name: dbChannel.name,
         position: dbChannel.position,
         permission_overwrites: [],
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-assignment
+
         ...([ChannelType.TEXT, ChannelType.VOICE, ChannelType.CATEGORY, ChannelType.NEWS].includes(
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-assignment
           type,
         ) && { guild_id: guildId }),
         // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-assignment
