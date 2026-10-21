@@ -1,7 +1,7 @@
-import type { NextFunction,Request, Response } from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import { existsSync, mkdirSync, writeFileSync } from 'fs';
-import { ZodError,ZodType } from 'zod';
+import { ZodError, ZodType } from 'zod';
 
 import { AccountService } from '../api/services/accountService.ts';
 import { ChannelService } from '../api/services/channelService.ts';
@@ -12,7 +12,7 @@ import { OAuthService } from '../api/services/oauthService.ts';
 import { WebhookService } from '../api/services/webhookService.ts';
 import ctx from '../context.ts';
 import { prisma } from '../prisma.ts';
-import type { Account } from '../types/account.ts';
+import type { Account, AccountSettings } from '../types/account.ts';
 import { ChannelType } from '../types/channel.ts';
 import type { Config } from '../types/config.ts';
 import errors from './errors.ts';
@@ -50,6 +50,7 @@ function corsMiddleware(req: Request, res: Response, next: NextFunction) {
  * Validates request bodies for a specified Zod Schema. Useful for strictly typing our routes.
  */
 
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 function validateBody(schema: ZodType) {
   return (req: Request, res: Response, next: NextFunction): void => {
     try {
@@ -75,7 +76,7 @@ function validateBody(schema: ZodType) {
       next(error);
     }
   };
-};
+}
 
 /**
  * Returns a valid api version on the routes via an easy to use middleware.. just makes sure it's not being passed some incorrect value.
@@ -105,18 +106,24 @@ function apiVersionMiddleware(req: Request, _res: Response, next: NextFunction) 
 
 function clientMiddleware(req: Request, res: Response, next: NextFunction) {
   try {
-    if (spacebarApis.includes(req.path)) { next(); return; }
+    if (spacebarApis.includes(req.path)) {
+      next();
+      return;
+    }
 
     if (
       req.url.includes('/selector') ||
       req.url.includes('/launch') ||
       req.url.includes('/webhooks') ||
       req.url.includes('/instance')
-    )
-      { next(); return; }
+    ) {
+      next();
+      return;
+    }
 
     const reqHost = (req.headers.origin ?? req.headers.host ?? '').replace(/^(https?:\/\/)?/, '');
-    const isInstanceLocal = ctx.full_url.includes('localhost') || ctx.full_url.includes('127.0.0.1');
+    const isInstanceLocal =
+      ctx.full_url.includes('localhost') || ctx.full_url.includes('127.0.0.1');
     const isReqLocal = reqHost.includes('localhost') || reqHost.includes('127.0.0.1');
     const isBrowser = /Mozilla|Chrome|Safari|Firefox|Edge/i.test(req.headers['user-agent'] ?? '');
 
@@ -140,12 +147,7 @@ function clientMiddleware(req: Request, res: Response, next: NextFunction) {
       res.cookie('release_date', config.default_client_build || 'october_5_2017');
     }
 
-    if (
-      !cookies.release_date &&
-      isSameHost &&
-      isBrowser &&
-      !config.require_release_date_cookie
-    ) {
+    if (!cookies.release_date && isSameHost && isBrowser && !config.require_release_date_cookie) {
       res.cookie('release_date', config.default_client_build || 'october_5_2017', {
         maxAge: 100 * 365 * 24 * 60 * 60 * 1000,
       });
@@ -165,12 +167,15 @@ function clientMiddleware(req: Request, res: Response, next: NextFunction) {
     cookies = req.cookies;
 
     const releaseDateCookie = req.cookies.release_date as unknown;
-    const build: string = typeof releaseDateCookie === 'string' ? releaseDateCookie : (config.default_client_build || 'october_5_2017');
+    const build: string =
+      typeof releaseDateCookie === 'string'
+        ? releaseDateCookie
+        : config.default_client_build || 'october_5_2017';
 
     if (!globalUtils.addClientCapabilities(build, req)) {
       logText('failed to add release_date client capabilities', 'error');
 
-      req.client_build_date = new Date('October 5 2017'); 
+      req.client_build_date = new Date('October 5 2017');
       req.channel_types_are_ints = true;
     }
 
@@ -195,26 +200,35 @@ type RatelimitCategory = keyof Omit<Config['ratelimit_config'], 'enabled'>;
 function rateLimitMiddleware(timeframe: RatelimitCategory, ignore_trusted = true) {
   return function (req: Request, res: Response, next: NextFunction) {
     if (!ctx.config?.ratelimit_config) {
-      next(); return;
+      next();
+      return;
     }
 
     const ratelimitConfig = ctx.config.ratelimit_config;
     const entry = ratelimitConfig[timeframe];
 
     if (!ratelimitConfig.enabled || !entry.timeFrame) {
-      next(); return;
+      next();
+      return;
     }
 
     const rL = rateLimit({
       windowMs: entry.timeFrame,
       max: entry.maxPerTimeFrame,
       handler: (req: Request, res: Response) => {
-        if (ignore_trusted && req.account.id && ctx.config?.trusted_users.includes(req.account.id)) {
-          next(); return;
+        if (
+          ignore_trusted &&
+          req.account.id &&
+          ctx.config?.trusted_users.includes(req.account.id)
+        ) {
+          next();
+          return;
         }
 
         const resetTime = req.rateLimit?.resetTime?.getTime();
-        const retryAfter = resetTime ? Math.ceil(resetTime - Date.now()) : Math.ceil(entry.timeFrame);
+        const retryAfter = resetTime
+          ? Math.ceil(resetTime - Date.now())
+          : Math.ceil(entry.timeFrame);
 
         res.status(429).json({
           ...errors.response_429.RATE_LIMITED,
@@ -234,7 +248,7 @@ function rateLimitMiddleware(timeframe: RatelimitCategory, ignore_trusted = true
 
 async function assetsMiddleware(req: Request, res: Response) {
   try {
-    globalUtils.addClientCapabilities(req.cookies.release_date, req);
+    globalUtils.addClientCapabilities(req.cookies.release_date as string, req);
 
     if (cached404s[req.params.asset as string] == 1) {
       return res.status(404).send('File not found');
@@ -246,29 +260,35 @@ async function assetsMiddleware(req: Request, res: Response) {
       return res.status(404).send('File not found');
     }
 
-    const filePath = `./www_dynamic/assets/${req.params.asset}`;
+    const filePath = `./www_dynamic/assets/${req.params.asset as string}`;
 
     if (existsSync(filePath)) {
-      res.sendFile(filePath); return;
+      res.sendFile(filePath);
+      return;
     }
 
     let doWayback = true;
     let isOldBucket = false;
 
-    if (req.client_build_date && ((req.client_build_date.getFullYear() === 2018 && req.client_build_date.getMonth() >= 6) || req.client_build_date.getFullYear() >= 2019)) {
+    if (
+      (req.client_build_date.getFullYear() === 2018 && req.client_build_date.getMonth() >= 6) ||
+      req.client_build_date.getFullYear() >= 2019
+    ) {
       doWayback = false;
     } //check if older than june 2018 to request from cdn
 
-    async function handleRequest(doWayback: any) {
+    async function handleRequest(doWayback: boolean) {
       let timestamp;
-      let snapshot_url = `https://cdn.oldcordapp.com/assets/${req.params.asset}`; //try download from oldcord cdn first
+      let snapshot_url = `https://cdn.oldcordapp.com/assets/${req.params.asset as string}`; //try download from oldcord cdn first
 
       if (doWayback) {
-        let timestamps = await getTimestamps(`https://discordapp.com/assets/${req.params.asset}`);
+        let timestamps = await getTimestamps(
+          `https://discordapp.com/assets/${req.params.asset as string}`,
+        );
 
         if (timestamps == null) {
           timestamps = await getTimestamps(
-            `https://d3dsisomax34re.cloudfront.net/assets/${req.params.asset}`,
+            `https://d3dsisomax34re.cloudfront.net/assets/${req.params.asset as string}`,
           );
 
           if (timestamps == null) {
@@ -280,16 +300,16 @@ async function assetsMiddleware(req: Request, res: Response) {
           isOldBucket = true;
         }
 
-        timestamp = timestamps.first_ts;
+        timestamp = timestamps.first_ts ?? ''; // ??
 
         if (isOldBucket) {
-          snapshot_url = `https://web.archive.org/web/${timestamp}id_/https://d3dsisomax34re.cloudfront.net/assets/${req.params.asset}`;
+          snapshot_url = `https://web.archive.org/web/${timestamp}id_/https://d3dsisomax34re.cloudfront.net/assets/${req.params.asset as string}`;
         } else {
-          snapshot_url = `https://web.archive.org/web/${timestamp}id_/https://discordapp.com/assets/${req.params.asset}`;
+          snapshot_url = `https://web.archive.org/web/${timestamp}id_/https://discordapp.com/assets/${req.params.asset as string}`;
         }
       }
 
-      logText(`[LOG] Saving ${req.params.asset} from ${snapshot_url}...`, 'debug');
+      logText(`[LOG] Saving ${req.params.asset as string} from ${snapshot_url}...`, 'debug');
 
       const r = await fetch(snapshot_url);
 
@@ -314,14 +334,18 @@ async function assetsMiddleware(req: Request, res: Response) {
 
       writeFileSync(filePath, buffer);
 
-      logText(`[LOG] Saved ${req.params.asset} from ${snapshot_url} successfully.`, 'debug');
+      logText(
+        `[LOG] Saved ${req.params.asset as string} from ${snapshot_url} successfully.`,
+        'debug',
+      );
 
-      res.writeHead(r.status, { 'Content-Type': r.headers.get('content-type') });
+      res.writeHead(r.status, { 'Content-Type': r.headers.get('content-type')?.toString() });
 
       return res.end(buffer);
     }
 
     await handleRequest(doWayback);
+    return;
   } catch (error) {
     logText(error, 'error');
 
@@ -347,9 +371,10 @@ function staffAccessMiddleware(privilege_needed: number) {
         return res.status(401).json(errors.response_401.UNAUTHORIZED);
       }
 
-      if (!account.mfa_enabled && ctx.config?.instance.flags.includes("MFA_FOR_ADMIN")) {
+      if (!account.mfa_enabled && ctx.config?.instance.flags.includes('MFA_FOR_ADMIN')) {
         if (req.method === 'GET' && req.url.endsWith('/@me')) {
-          next(); return;
+          next();
+          return;
         } //Exclude from the admin info get request
 
         return res.status(401).json(errors.response_401.UNAUTHORIZED);
@@ -372,15 +397,18 @@ function staffAccessMiddleware(privilege_needed: number) {
 async function authMiddleware(req: Request, res: Response, next: NextFunction) {
   try {
     if (req.url.includes('/webhooks/') || (req.url.includes('/invite/') && req.method === 'GET')) {
-      next(); return;
+      next();
+      return;
     } //exclude webhooks and invites from this
 
     if (spacebarApis.includes(req.path)) {
-      next(); return;
+      next();
+      return;
     } // exclude spacebar related apis
 
-    if ((/webhooks\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_-]+/.exec(req.url)) && req.method === 'POST') {
-      next(); return;
+    if (/webhooks\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_-]+/.exec(req.url) && req.method === 'POST') {
+      next();
+      return;
     } //bypass sending to webhooks
 
     const token = req.headers.authorization;
@@ -391,7 +419,7 @@ async function authMiddleware(req: Request, res: Response, next: NextFunction) {
       return res.status(404).json(errors.response_404.NOT_FOUND); //discord's old api used to just return this if you tried it unauthenticated. so i guess, return that too?
     }
 
-    const account = await AccountService.getByToken(token) as Account;
+    const account = (await AccountService.getByToken(token)) as Account;
 
     if (!account.id) {
       return res.status(401).json(errors.response_401.UNAUTHORIZED);
@@ -457,7 +485,8 @@ function instanceMiddleware(flag_check: string) {
     if (check) {
       if (flag_check === 'VERIFIED_EMAIL_REQUIRED') {
         if (req.account.verified) {
-          next(); return;
+          next();
+          return;
         }
 
         return res.status(403).json(errors.response_403.ACCOUNT_VERIFICATION_REQUIRED); //figure this error out
@@ -491,16 +520,17 @@ async function guildMiddleware(req: Request, res: Response, next: NextFunction) 
     req.guild = guild;
 
     if (req.is_staff) {
-      next(); return;
+      next();
+      return;
     }
 
-    const member = guild.members?.find((y) => y.user.id == req.account.id);
+    const member = guild.members.find((y) => y.user.id == req.account.id);
 
     if (!member) {
       return res.status(404).json(errors.response_404.UNKNOWN_GUILD);
     }
   }
-  
+
   next();
   return;
 }
@@ -526,10 +556,6 @@ function memberMiddleware(req: Request, res: Response, next: NextFunction) {
   const { memberid } = req.params;
 
   if (memberid) {
-    if (!req.guild.members) {
-      return res.status(404).json(errors.response_404.UNKNOWN_GUILD);
-    }
-
     const member = req.guild.members.find((x) => x.user.id === memberid);
 
     if (!member) {
@@ -541,16 +567,12 @@ function memberMiddleware(req: Request, res: Response, next: NextFunction) {
 
   next();
   return;
-};
+}
 
 function roleMiddleware(req: Request, res: Response, next: NextFunction) {
   const { roleid } = req.params;
 
   if (roleid) {
-    if (!req.guild.roles) {
-      return res.status(404).json(errors.response_404.UNKNOWN_GUILD);
-    }
-
     const role = req.guild.roles.find((x) => x.id === roleid);
 
     if (!role) {
@@ -564,7 +586,7 @@ function roleMiddleware(req: Request, res: Response, next: NextFunction) {
   return;
 }
 /**
- * User middleware is used to check whether the userid in the params is valid and they are in a guild with them in order to make the request. 
+ * User middleware is used to check whether the userid in the params is valid and they are in a guild with them in order to make the request.
  */
 
 //What is a better fucking name for this?
@@ -579,20 +601,21 @@ async function friendsAndMutualGuildsMiddleware(req: Request, res: Response, nex
   const friends = await globalUtils.areWeFriends(account.id, userid as string);
 
   if (friends) {
-    next(); return;
+    next();
+    return;
   }
 
   const guilds = await prisma.guild.findMany({
     where: {
       members: {
         some: {
-          user_id: userid as string
-        }
-      }
+          user_id: userid as string,
+        },
+      },
     },
     include: {
-      members: true 
-    }
+      members: true,
+    },
   });
 
   if (guilds.length == 0) {
@@ -601,8 +624,7 @@ async function friendsAndMutualGuildsMiddleware(req: Request, res: Response, nex
 
   const share = guilds.some(
     (guild) =>
-      guild.members.length > 0 &&
-      guild.members.some((member) => member.user_id === account.id),
+      guild.members.length > 0 && guild.members.some((member) => member.user_id === account.id),
   );
 
   if (!share) {
@@ -625,7 +647,7 @@ async function userMiddleware(req: Request, res: Response, next: NextFunction) {
   }
 
   if (userid) {
-    const user = await AccountService.getById(userid as string) as Account;
+    const user = (await AccountService.getById(userid as string)) as Account;
 
     if (!user.id) {
       return res.status(404).json(errors.response_404.UNKNOWN_USER);
@@ -635,8 +657,7 @@ async function userMiddleware(req: Request, res: Response, next: NextFunction) {
     req.user_id = user.id;
     req.is_user_staff = !!(req.user.flags && (req.user.flags & (1 << 0)) !== 0);
 
-    if (req.user.id && req.is_user_staff && req.user.staff)
-      req.user_staff_details = req.user.staff;
+    if (req.user.id && req.is_user_staff && req.user.staff) req.user_staff_details = req.user.staff;
   }
 
   next();
@@ -662,7 +683,7 @@ async function inviteMiddleware(req: Request, res: Response, next: NextFunction)
 
       req.guild = guild;
     }
-    
+
     req.invite = invite;
   }
   next();
@@ -688,7 +709,7 @@ async function applicationMiddleware(req: Request, res: Response, next: NextFunc
 
 async function recipientMiddleware(req: Request, res: Response, next: NextFunction) {
   const { recipientid } = req.params;
-  
+
   if (recipientid) {
     const recipient = await AccountService.getById(recipientid as string);
 
@@ -713,7 +734,14 @@ async function messageMiddleware(req: Request, res: Response, next: NextFunction
       return res.status(404).json(errors.response_404.UNKNOWN_MESSAGE);
     }
 
-    req.message = MessageService.formatMessage(rawMessage, rawMessage.author, rawMessage.mentions, rawMessage.mention_roles, rawMessage.reactions, rawMessage.author.webhook ?? false);  
+    req.message = MessageService.formatMessage(
+      rawMessage,
+      rawMessage.author,
+      rawMessage.mentions,
+      rawMessage.mention_roles,
+      rawMessage.reactions,
+      rawMessage.author.webhook ?? false,
+    );
   }
 
   next();
@@ -744,20 +772,20 @@ async function channelMiddleware(req: Request, res: Response, next: NextFunction
     try {
       const rawChannel = await prisma.channel.findUnique({
         where: {
-          id: channelid as string
+          id: channelid as string,
         },
         include: {
           guild: {
             include: {
               members: {
                 include: {
-                  user: true
-                }
+                  user: true,
+                },
               },
-              roles: true
-            }
-          }
-        }
+              roles: true,
+            },
+          },
+        },
       });
 
       if (!rawChannel) {
@@ -765,7 +793,8 @@ async function channelMiddleware(req: Request, res: Response, next: NextFunction
       }
 
       if (rawChannel.id.includes('12792182114301050')) {
-        next(); return;
+        next();
+        return;
       }
 
       req.channel = await ChannelService._formatChannelObject(rawChannel);
@@ -773,10 +802,12 @@ async function channelMiddleware(req: Request, res: Response, next: NextFunction
       const typeInt = Number.parseInt(req.channel.type as string, 10);
 
       if (req.channel_types_are_ints) {
-        req.channel.type = typeInt;
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-assignment, @typescript-eslint/no-unnecessary-type-assertion
+        req.channel.type = typeInt as ChannelType;
       } else {
-        req.channel.type = typeInt === Number(ChannelType.VOICE) ? 'voice' : 'text';
-      }
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-comparison
+        req.channel.type = typeInt === ChannelType.VOICE ? 'voice' : 'text';
+      } //fuck you typescript
 
       if (rawChannel.guild) {
         req.guild = GuildService._formatResponse(rawChannel.guild);
@@ -794,7 +825,7 @@ async function channelMiddleware(req: Request, res: Response, next: NextFunction
           req.channel.id,
           req.guild.id,
           member.user.id,
-          'READ_MESSAGES'
+          'READ_MESSAGES',
         );
 
         if (!hasPermission && !req.is_staff) {
@@ -822,27 +853,29 @@ function guildPermissionsMiddleware(permission: string) {
     const sender = req.account;
 
     if (!req.params.guildid) {
-      next(); return;
+      next();
+      return;
     }
 
     const guild = req.guild;
 
-    if (guild == null) {
-      return res.status(404).json(errors.response_404.UNKNOWN_GUILD);
-    }
-
-    if (guild.owner_id == sender.id || (req.is_staff && req.staff_details && req.staff_details.privilege >= 3)) {
-      if (!sender.mfa_enabled && ctx.config?.instance.flags.includes("MFA_FOR_ADMIN") && req.is_staff) {
+    if (guild.owner_id == sender.id || (req.is_staff && req.staff_details.privilege >= 3)) {
+      if (
+        !sender.mfa_enabled &&
+        ctx.config?.instance.flags.includes('MFA_FOR_ADMIN') &&
+        req.is_staff
+      ) {
         return res.status(403).json(errors.response_403.MFA_REQUIRED);
       }
 
-      next(); return;
+      next();
+      return;
     }
 
     const check = await permissions.hasGuildPermissionTo(
       req.guild.id,
       sender.id,
-      permission,
+      permission as Parameters<typeof permissions.hasGuildPermissionTo>[2],
     );
 
     if (!check) {
@@ -850,6 +883,7 @@ function guildPermissionsMiddleware(permission: string) {
     }
 
     next();
+    return;
   };
 }
 
@@ -860,14 +894,17 @@ function guildPermissionsMiddleware(permission: string) {
  * @param immutable Whether the data is not going to be updated even while it's fresh. (Perfect for data pulled from Oldcord/Wayback machine).
  */
 
-function cacheForMiddleware(maxAge: number, mode = "private", immutable = false) {
+function cacheForMiddleware(maxAge: number, mode = 'private', immutable = false) {
   //Cache-Control: public, max-age=604800
   //Cache-Control: public, max-age=604800, immutable
 
-  return async function (_req: Request, res: Response, next: NextFunction) {
-    res.setHeader('Cache-Control', `${mode}, max-age=${maxAge}, ${immutable ? 'immutable' : ''}`)
+  return function (_req: Request, res: Response, next: NextFunction) {
+    res.setHeader(
+      'Cache-Control',
+      `${mode}, max-age=${maxAge.toString()}, ${immutable ? 'immutable' : ''}`,
+    );
     next();
-  }
+  };
 }
 
 /**
@@ -882,38 +919,36 @@ function channelPermissionsMiddleware(permission: string) {
     if (permission == 'MANAGE_MESSAGES' && req.params.messageid) {
       const message = req.message;
 
-      if (message == null) {
-        return res.status(404).json(errors.response_404.UNKNOWN_MESSAGE);
-      }
-
-      if (req.is_staff && req.staff_details && req.staff_details.privilege >= 3) {
-        if (!sender.mfa_enabled && ctx.config?.instance.flags.includes("MFA_FOR_ADMIN")) {
+      if (req.is_staff && req.staff_details.privilege >= 3) {
+        if (!sender.mfa_enabled && ctx.config?.instance.flags.includes('MFA_FOR_ADMIN')) {
           return res.status(403).json(errors.response_403.MFA_REQUIRED);
         }
 
-        next(); return;
+        next();
+        return;
       }
 
       if (message.author.id == sender.id) {
-        next(); return;
+        next();
+        return;
       }
     }
 
     const channel = req.channel;
 
-    if (channel == null) {
-      return res.status(404).json(errors.response_404.UNKNOWN_CHANNEL);
-    }
-
-    if (req.is_staff && req.staff_details && req.staff_details.privilege >= 3) {
-      if (!sender.mfa_enabled && ctx.config?.instance.flags.includes("MFA_FOR_ADMIN")) {
+    if (req.is_staff && req.staff_details.privilege >= 3) {
+      if (!sender.mfa_enabled && ctx.config?.instance.flags.includes('MFA_FOR_ADMIN')) {
         return res.status(403).json(errors.response_403.MFA_REQUIRED);
       }
 
-      next(); return;
+      next();
+      return;
     }
 
-    if (channel.id.includes('12792182114301050')) { next(); return; }
+    if (channel.id.includes('12792182114301050')) {
+      next();
+      return;
+    }
 
     if (!channel.guild_id && channel.recipients) {
       if (permission == 'MANAGE_MESSAGES' && !channel.recipients.includes(sender)) {
@@ -921,64 +956,69 @@ function channelPermissionsMiddleware(permission: string) {
       }
 
       if (permission == 'SEND_MESSAGES') {
-        if (channel.type == 1) {
+        if (channel.type == ChannelType.DM) {
           //Permission to DM
 
           //Need a complete user object for the relationships
           const otherID = channel.recipients[channel.recipients[0].id == sender.id ? 1 : 0].id;
           const other = await prisma.user.findUnique({
             where: {
-              id: otherID
-            }
+              id: otherID,
+            },
           });
 
           if (!other) {
             return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
           }
 
-          const friends = !sender.bot && !other.bot && globalUtils.areWeFriends(sender.id, other.id);
+          const friends =
+            !sender.bot && !other.bot && globalUtils.areWeFriends(sender.id, other.id);
 
           const guilds = await prisma.guild.findMany({
             where: {
               members: {
                 some: {
-                  user_id: other.id
-                }
-              }
+                  user_id: other.id,
+                },
+              },
             },
             include: {
-              members: true 
-            }
+              members: true,
+            },
           });
 
           const sharedGuilds = guilds.filter(
             (guild) =>
-              guild.members != null &&
               guild.members.length > 0 &&
               guild.members.some((member) => member.user_id === sender.id),
           );
 
           if (!friends) {
             const hasAllowedGuild = sharedGuilds.some((guild) => {
-              const senderAllows = !sender.settings?.restricted_guilds!.includes(guild.id);
-              const recipientAllows = !(other.settings as any).restricted_guilds.includes(guild.id);
+              const senderAllows = !(sender.settings.restricted_guilds ?? []).includes(guild.id);
+
+              const recipientSettings = other.settings as unknown as AccountSettings | undefined;
+              const recipientAllows = !(recipientSettings?.restricted_guilds ?? []).includes(
+                guild.id,
+              );
 
               return senderAllows && recipientAllows;
             });
 
-            if (!hasAllowedGuild || ctx.config?.instance.flags.includes("FRIENDSHIP_FOR_DM")) {
+            if (!hasAllowedGuild || ctx.config?.instance.flags.includes('FRIENDSHIP_FOR_DM')) {
               return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
             }
           }
-        } else if (channel.type == 3) {
+        } else if (channel.type == ChannelType.GROUPDM) {
           //Permission to send in group chat
           if (!channel.recipients.some((x) => x.id == sender.id)) {
             return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
           }
-        } 
+        }
       }
 
-      next(); return;
+      next();
+      return;
     }
 
     if (channel.guild_id) {
@@ -986,14 +1026,14 @@ function channelPermissionsMiddleware(permission: string) {
         where: {
           guild_id_user_id: {
             guild_id: channel.guild_id,
-            user_id: sender.id
-          }
+            user_id: sender.id,
+          },
         },
         include: {
           guild: {
-            select: { verification_level: true, owner_id: true }
+            select: { verification_level: true, owner_id: true },
           },
-        }
+        },
       });
 
       if (!memberData?.guild) {
@@ -1002,9 +1042,7 @@ function channelPermissionsMiddleware(permission: string) {
 
       const guild = memberData.guild;
 
-      if (!guild.verification_level) {
-        guild.verification_level = 0;
-      }
+      guild.verification_level ??= 0;
 
       const hasRoles = Array.isArray(memberData.roles) && memberData.roles.length > 0;
       const isOwner = guild.owner_id === sender.id;
@@ -1012,24 +1050,27 @@ function channelPermissionsMiddleware(permission: string) {
 
       const now = Date.now();
 
-      const accountAgeMs = now - Date.parse(sender.created_at!);
+      const accountAgeMs = now - Date.parse(sender.created_at);
       const memberAgeMs = now - Date.parse(memberData.joined_at);
-      
+
       const FIVE_MINS = 5 * 60 * 1000;
       const TEN_MINS = 10 * 60 * 1000;
 
       if (guild.verification_level > 0 && !bypass) {
-         // Level 1: Must have verified email
+        // Level 1: Must have verified email
 
         if (guild.verification_level === 1) {
-          if (!sender.verified && ctx.config?.instance.flags.includes("VERIFIED_EMAIL_REQUIRED")) {
+          if (!sender.verified && ctx.config?.instance.flags.includes('VERIFIED_EMAIL_REQUIRED')) {
             return res.status(403).json(errors.response_403.ACCOUNT_VERIFICATION_REQUIRED);
           }
         }
 
         // Level 2: Must be registered > 5 mins
         if (guild.verification_level === 2) {
-          if (accountAgeMs < FIVE_MINS && !ctx.config?.instance.flags.includes("BYPASS_GUILD_VERIF_LEVEL_2")) {
+          if (
+            accountAgeMs < FIVE_MINS &&
+            !ctx.config?.instance.flags.includes('BYPASS_GUILD_VERIF_LEVEL_2')
+          ) {
             return res.status(403).json(errors.response_403.ACCOUNT_VERIFICATION_REQUIRED);
           }
         }
@@ -1043,7 +1084,10 @@ function channelPermissionsMiddleware(permission: string) {
 
         // Level 4: Verified Phone Required
         if (guild.verification_level === 4) {
-          if (!sender.mfa_enabled && !ctx.config?.instance.flags.includes("VERIFIED_PHONE_REQUIRED")) {
+          if (
+            !sender.mfa_enabled &&
+            !ctx.config?.instance.flags.includes('VERIFIED_PHONE_REQUIRED')
+          ) {
             return res.status(403).json(errors.response_403.ACCOUNT_VERIFICATION_REQUIRED);
           }
         }
@@ -1054,7 +1098,7 @@ function channelPermissionsMiddleware(permission: string) {
       channel.id,
       req.guild.id,
       sender.id,
-      permission,
+      permission as Parameters<typeof permissions.hasChannelPermissionTo>[3],
     );
 
     if (!check) {
@@ -1062,6 +1106,7 @@ function channelPermissionsMiddleware(permission: string) {
     }
 
     next();
+    return;
   };
 }
 

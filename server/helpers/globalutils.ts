@@ -1,28 +1,31 @@
 import { compareSync, genSalt, hash } from 'bcrypt';
 import { createHmac, randomBytes } from 'crypto';
-import type { Request } from "express"
+import type { Request } from 'express';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
-import type { WebSocket } from "ws";
+import type { WebSocket } from 'ws';
 import { z } from 'zod';
 
 import { MessageService } from '../api/services/messageService.ts';
 import ctx from '../context.ts';
-import { prisma } from "../prisma.ts";
+import { prisma } from '../prisma.ts';
 import type { Account } from '../types/account.ts';
 import type { Bot } from '../types/bot.ts';
 import { type Channel, ChannelType, type PermissionOverwrite } from '../types/channel.ts';
 import type { Config } from '../types/config.ts';
+import type { Emoji } from '../types/emoji.ts';
 import type { GuildRegion } from '../types/guild.ts';
+import type { Member } from '../types/member.ts';
+import { type Message, MessageType } from '../types/message.ts';
 import type { Presence } from '../types/presence.ts';
+import type { Reaction } from '../types/reaction.ts';
 import { RelationshipType } from '../types/relationship.ts';
+import type { Session } from '../types/session.ts';
 import type { User } from '../types/user.ts';
 import encode from './base64url.js';
 import dispatcher from './dispatcher.js';
 import { logText } from './logger.ts';
 import md5 from './md5.ts';
 import { generate } from './snowflake.js';
-import type { Member } from '@/types/member.ts';
-import type { Session } from '@/types/session.ts';
 
 const SuperPropsSchema = z.object({
   os: z.string().min(1),
@@ -30,8 +33,18 @@ const SuperPropsSchema = z.object({
   device: z.string().catch(''),
   referrer: z.string().catch(''),
   referring_domain: z.string().catch(''),
-  browser_user_agent: z.string().min(10)
+  browser_user_agent: z.string().min(10),
 });
+
+export const UpdateAccountResult = {
+  InvalidDiscriminator: 0,
+  UsernameFull: 1,
+  InvalidPassword: 2,
+  Success: 3,
+  Error: -1,
+} as const;
+
+export type UpdateAccountResult = (typeof UpdateAccountResult)[keyof typeof UpdateAccountResult];
 
 const configPath = './config.json';
 
@@ -42,7 +55,31 @@ if (!existsSync(configPath)) {
   process.exit(1);
 }
 
-const _config: Config = JSON.parse(readFileSync(configPath, 'utf8'));
+const _config = JSON.parse(readFileSync(configPath, 'utf8')) as Config;
+
+function saveAvatar(accountId: string, dataUri: string): string {
+  const extension = dataUri.split('/')[1].split(';')[0];
+  const imgData = dataUri.replace(`data:image/${extension};base64,`, '');
+  const nameHash = md5(generateString(30));
+  const fileExtension = extension === 'jpeg' ? 'jpg' : extension;
+  const dir = `./www_dynamic/avatars/${accountId}`;
+
+  if (!existsSync(dir)) {
+    mkdirSync(dir, { recursive: true });
+  }
+
+  writeFileSync(`${dir}/${nameHash}.${fileExtension}`, imgData, 'base64');
+
+  return nameHash;
+}
+
+function verifyPassword(plain: string | null, hashed: string | null): boolean {
+  if (plain === null || hashed === null) {
+    throw new Error('Wtf? How?');
+  }
+
+  return compareSync(plain, hashed);
+}
 
 const globalUtils = {
   config: _config,
@@ -52,236 +89,137 @@ const globalUtils = {
       ? _config.port != 443
       : _config.port != 80
     : false,
-  generateSsrc(): number {
-    return randomBytes(4).readUInt32BE(0);
-  },
-  toPublicFlags: (flags: number | 0): number => {
-    const PUBLIC_FLAGS_MASK = 
-      (1 << 0)  | // Staff
-      (1 << 1)  | // Partnered Server Owner
-      (1 << 2)  | // HypeSquad Events
-      (1 << 3)  | // Bug Hunter Level 1
-      (1 << 6)  | // House Bravery
-      (1 << 7)  | // House Brilliance
-      (1 << 8)  | // House Balance
-      (1 << 9)  | // Early Supporter
-      (1 << 14);  // Bug Hunter Level 2
+  toPublicFlags: (flags: number): number => {
+    const PUBLIC_FLAGS_MASK =
+      (1 << 0) | // Staff
+      (1 << 1) | // Partnered Server Owner
+      (1 << 2) | // HypeSquad Events
+      (1 << 3) | // Bug Hunter Level 1
+      (1 << 6) | // House Bravery
+      (1 << 7) | // House Brilliance
+      (1 << 8) | // House Balance
+      (1 << 9) | // Early Supporter
+      (1 << 14); // Bug Hunter Level 2
 
-      const cleanFlags = Number(flags || 0);
-    
-      //isolate flags to only stuff which is public
-      return cleanFlags & PUBLIC_FLAGS_MASK;
+    const cleanFlags = flags || 0;
+
+    //isolate flags to only stuff which is public
+    return cleanFlags & PUBLIC_FLAGS_MASK;
   },
-  updateAccount: async (account: any, avatar: string | null, username: string, discriminator: string, password: string | null, new_pw: string | null, new_em: string | null): Promise<number> => {
+  updateAccount: async (
+    account: Account,
+    avatar: string | null,
+    username: string,
+    discriminator: string,
+    password: string | null,
+    newPassword: string | null,
+    newEmail: string | null,
+  ): Promise<UpdateAccountResult> => {
     try {
-      let new_avatar = account.avatar;
-      let new_username = account.username;
-      let new_discriminator = account.discriminator;
-      let new_email = account.email;
-      let new_password = account.password;
-      let new_token = account.token;
-
-      if (!password && !new_pw && !new_em) {
-        if (avatar != null && avatar.includes('data:image/')) {
-          const extension = avatar.split('/')[1].split(';')[0];
-          const imgData = avatar.replace(`data:image/${extension};base64,`, '');
-          const name = generateString(30);
-          const name_hash = md5(name);
-
-          const validExtension = extension === 'jpeg' ? 'jpg' : extension;
-
-          new_avatar = name_hash.toString();
-
-          if (!existsSync(`./www_dynamic/avatars/${account.id}`)) {
-            mkdirSync(`./www_dynamic/avatars/${account.id}`, { recursive: true });
-          }
-
-          writeFileSync(
-            `./www_dynamic/avatars/${account.id}/${name_hash}.${validExtension}`,
-            imgData,
-            'base64',
-          );
-
+      // This should handle the avatar only, username/discriminator is ignored on this path
+      if (!password && !newPassword && !newEmail) {
+        if (avatar?.includes('data:image/')) {
           await prisma.user.update({
-            where: {
-              id: account.id
-            },
-            data: {
-              avatar: new_avatar
-            }
+            where: { id: account.id },
+            data: { avatar: saveAvatar(account.id, avatar) },
           });
-        } else if (avatar != new_avatar) {
+        } else if (avatar !== account.avatar) {
           await prisma.user.update({
-            where: {
-              id: account.id
-            },
-            data: {
-              avatar: null
-            }
+            where: { id: account.id },
+            data: { avatar: null },
           });
         }
 
-        return 3;
-      } //avatar change only
-
-      if (new_em != null) {
-        new_email = new_em;
+        return UpdateAccountResult.Success;
       }
 
-      if (new_pw != null) {
-        new_password = new_pw;
-      }
+      const nextEmail = newEmail ?? account.email;
+      const nextUsername = username || account.username;
 
-      if (username != null) {
-        new_username = username;
-      }
-
-      if (avatar != null && avatar != account.avatar) {
-        new_avatar = avatar;
-      }
+      let nextAvatar = avatar ?? account.avatar;
+      let nextPassword = newPassword ?? account.password;
+      let nextDiscriminator = account.discriminator;
+      let nextToken = account.token;
 
       const userCount = await prisma.user.count({
-        where: {
-          username: new_username
-        }
+        where: { username: nextUsername },
       });
 
-      if (
-        userCount > 0 &&
-        userCount >= 9998 &&
-        account.username != new_username
-      ) {
-        return 1;
+      if (userCount >= 9998 && account.username !== nextUsername) {
+        return UpdateAccountResult.UsernameFull;
       }
 
       if (discriminator) {
-        const parsedDiscriminator = parseInt(discriminator);
+        const parsed = parseInt(discriminator);
 
-        if (
-          isNaN(parsedDiscriminator) ||
-          parsedDiscriminator < 1 ||
-          parsedDiscriminator > 9999 ||
-          discriminator.length !== 4
-        ) {
-          return 0;
+        if (isNaN(parsed) || parsed < 1 || parsed > 9999 || discriminator.length !== 4) {
+          return UpdateAccountResult.InvalidDiscriminator;
         }
 
-        const existsAlready = await prisma.user.count({
+        const taken = await prisma.user.count({
           where: {
-            username: new_username,
-            discriminator: discriminator,
-            NOT: {
-              id: account.id,
-            },
+            username: nextUsername,
+            discriminator,
+            NOT: { id: account.id },
           },
         });
 
-        if (existsAlready === 0) {
-          new_discriminator = discriminator;
-        } else return 0;
-      }
-
-      if (
-        (new_email != account.email &&
-          new_password != account.password &&
-          new_username != account.username &&
-          new_discriminator != account.discriminator) ||
-        new_email != account.email ||
-        new_password != account.password ||
-        new_username != account.username ||
-        new_discriminator != account.discriminator
-      ) {
-        if (new_avatar?.includes('data:image/')) {
-          const extension = new_avatar.split('/')[1].split(';')[0];
-          const imgData = new_avatar.replace(`data:image/${extension};base64,`, '');
-          const name = generateString(30);
-          const name_hash = md5(name);
-
-          const validExtension = extension === 'jpeg' ? 'jpg' : extension;
-
-          new_avatar = name_hash.toString();
-
-          if (!existsSync(`./www_dynamic/avatars/${account.id}`)) {
-            mkdirSync(`./www_dynamic/avatars/${account.id}`, { recursive: true });
-          }
-
-          writeFileSync(
-            `./www_dynamic/avatars/${account.id}/${name_hash}.${validExtension}`,
-            imgData,
-            'base64',
-          );
+        if (taken !== 0) {
+          return UpdateAccountResult.InvalidDiscriminator;
         }
 
-        if (new_pw != null && new_password != account.password) {
-          if (account.password) {
-            const checkPassword = compareSync(password!, account.password);
+        nextDiscriminator = discriminator;
+      }
 
-            if (!checkPassword) {
-              return 2; //invalid password
-            }
+      const credentialsChanged =
+        nextEmail !== account.email ||
+        nextPassword !== account.password ||
+        nextUsername !== account.username ||
+        nextDiscriminator !== account.discriminator;
+
+      if (credentialsChanged) {
+        if (nextAvatar?.includes('data:image/')) {
+          nextAvatar = saveAvatar(account.id, nextAvatar);
+        }
+
+        if (newPassword != null && newPassword !== account.password) {
+          // only verify the old password if the account already has one
+          if (account.password && !verifyPassword(password, account.password)) {
+            return UpdateAccountResult.InvalidPassword;
           }
 
           const salt = await genSalt(10);
-          const newPwHash = await hash(new_password, salt);
-          const token = generateToken(account.id, newPwHash);
+          const newHash = await hash(newPassword, salt);
 
-          new_token = token;
-          new_password = newPwHash;
-        } else {
-          const checkPassword = compareSync(password!, account.password);
-
-          if (!checkPassword) {
-            return 2; //invalid password
-          }
+          nextToken = generateToken(account.id, newHash);
+          nextPassword = newHash;
+        } else if (!verifyPassword(password, account.password ?? null)) {
+          return UpdateAccountResult.InvalidPassword;
         }
 
         await prisma.user.update({
-          where: {
-            id: account.id
-          },
+          where: { id: account.id },
           data: {
-            username: new_username,
-            discriminator: new_discriminator,
-            email: new_email,
-            password: new_password,
-            avatar: new_avatar,
-            token: new_token
-          }
+            username: nextUsername,
+            discriminator: nextDiscriminator,
+            email: nextEmail,
+            password: nextPassword,
+            avatar: nextAvatar,
+            token: nextToken,
+          },
         });
-      } else if (new_avatar?.includes('data:image/')) {
-        const extension = new_avatar.split('/')[1].split(';')[0];
-        const imgData = new_avatar.replace(`data:image/${extension};base64,`, '');
-        const name = generateString(30);
-        const name_hash = md5(name);
-
-        const validExtension = extension === 'jpeg' ? 'jpg' : extension;
-
-        new_avatar = name_hash.toString();
-
-        if (!existsSync(`./www_dynamic/avatars/${account.id}`)) {
-          mkdirSync(`./www_dynamic/avatars/${account.id}`, { recursive: true });
-        }
-
-        writeFileSync(
-          `./www_dynamic/avatars/${account.id}/${name_hash}.${validExtension}`,
-          imgData,
-          'base64',
-        );
-
+      } else if (nextAvatar?.includes('data:image/')) {
         await prisma.user.update({
-          where: {
-            id: account.id
-          },
-          data: {
-            avatar: new_avatar
-          }
-        })
-      } //check if they changed avatar while entering their pw? (dumbie u dont need to do that)
+          where: { id: account.id },
+          data: { avatar: saveAvatar(account.id, nextAvatar) },
+        });
+      }
 
-      return 3; //success
+      return UpdateAccountResult.Success;
     } catch (error) {
       logText(error, 'error');
-      return -1;
+
+      return UpdateAccountResult.Error;
     }
   },
   generateGatewayURL: (req: Request | null): string => {
@@ -292,7 +230,7 @@ const globalUtils = {
     }
 
     const baseUrl = _config.gateway_url == '' ? (host ?? _config.base_url) : _config.gateway_url;
-    const result = `${_config.secure ? 'wss' : 'ws'}://${baseUrl}${_config.includePortInWsUrl && (_config.secure ? _config.ws_port != 443 : _config.ws_port != 80) ? `:${_config.ws_port}` : ''}`;
+    const result = `${_config.secure ? 'wss' : 'ws'}://${baseUrl}${_config.includePortInWsUrl && (_config.secure ? _config.ws_port != 443 : _config.ws_port != 80) ? `:${_config.ws_port.toString()}` : ''}`;
 
     return result;
   },
@@ -321,7 +259,7 @@ const globalUtils = {
     if (activeSessions.length > 0) {
       const statuses = activeSessions.map((s: Session) => s.presence.status);
 
-      let finalStatus: "online" | "dnd" | "idle" | "invisible" | "offline" = 'offline';
+      let finalStatus: 'online' | 'dnd' | 'idle' | 'invisible' | 'offline' = 'offline';
 
       if (statuses.includes('online')) {
         finalStatus = 'online';
@@ -354,24 +292,24 @@ const globalUtils = {
 
     const guildMembers = await prisma.member.findMany({
       where: {
-        guild_id: guild_id
+        guild_id: guild_id,
       },
       include: {
-        user: true
-      }
+        user: true,
+      },
     }); //??
 
     for (const member of guildMembers) {
-      const presence = globalUtils.getUserPresence(member);
+      const presence = globalUtils.getUserPresence(member as Member);
 
       presences.push(presence);
     }
 
     return guildMembers.map((guildMember) => {
       return {
-        ...globalUtils.getUserPresence(guildMember),
-        roles: guildMember.roles as unknown as string[]
-      }
+        ...globalUtils.getUserPresence(guildMember as Member),
+        roles: guildMember.roles as unknown as string[],
+      };
     });
   },
   generateMemorableInviteCode: (): string => {
@@ -416,7 +354,7 @@ const globalUtils = {
 
     return selected.entries().toArray().join('-');
   },
-  addClientCapabilities: (client_build: string, obj: any): boolean => {
+  addClientCapabilities: (client_build: string, obj: Request | WebSocket): boolean => {
     if (!client_build || client_build === 'undefined') {
       client_build = 'october_5_2017';
     }
@@ -434,7 +372,8 @@ const globalUtils = {
     const day = parts[1];
     const year = parts[2];
     const date = new Date(`${month} ${day} ${year}`);
-    const plural_recipients = (date.getFullYear() == 2016 && date.getMonth() >= 6) || date.getFullYear() >= 2017;
+    const plural_recipients =
+      (date.getFullYear() == 2016 && date.getMonth() >= 6) || date.getFullYear() >= 2017;
 
     obj.client_build = client_build;
     obj.client_build_date = date;
@@ -445,10 +384,10 @@ const globalUtils = {
   },
   flagToReason: (flag: string): string => {
     const kvp = {
-      'NO_REGISTRATION': 'Account registration is currently disabled on this instance.',
-      'NO_GUILD_CREATION': 'Creating guilds is currenly not allowed on this instance.',
-      'NO_INVITE_USE': 'You are not allowed to accept this invite.',
-      'NO_INVITE_CREATION': 'Creating invites is not allowed on this instance.'
+      NO_REGISTRATION: 'Account registration is currently disabled on this instance.',
+      NO_GUILD_CREATION: 'Creating guilds is currenly not allowed on this instance.',
+      NO_INVITE_USE: 'You are not allowed to accept this invite.',
+      NO_INVITE_CREATION: 'Creating invites is not allowed on this instance.',
     } as Record<string, string>;
 
     return kvp[flag] ?? 'This is not a valid flag. Try another.';
@@ -515,31 +454,31 @@ const globalUtils = {
 
     timeStampBuffer.writeUInt32BE(Math.floor(Date.now() / 1000) - 1293840);
 
-    const encodedTimeStamp = encode(timeStampBuffer.toString("utf-8"));
+    const encodedTimeStamp = encode(timeStampBuffer.toString('utf-8'));
     const encodedUserId = encode(user_id);
     const partOne = `${encodedUserId}.${encodedTimeStamp}`;
     const encryptedAuth = createHmac('sha3-224', key).update(partOne).digest();
-    const encodedEncryptedAuth = encode(encryptedAuth.toString("utf-8"));
+    const encodedEncryptedAuth = encode(encryptedAuth.toString('utf-8'));
     const partTwo = `${partOne}.${encodedEncryptedAuth}`;
 
     return partTwo;
   },
   generateAckToken: (user_id: string, message_id: string): string => {
     const key = _config.ack_secret + `--${user_id}`;
-    const timeStampBuffer: any = Buffer.allocUnsafe(4);
+    const timeStampBuffer = Buffer.allocUnsafe(4);
     timeStampBuffer.writeUInt32BE(Math.floor(Date.now() / 1000) - 1293840);
-    const encodedTimeStamp = encode(timeStampBuffer);
+    const encodedTimeStamp = encode(timeStampBuffer.toString());
     const encodedIds = encode(message_id);
     const partOne = `${encodedIds}.${encodedTimeStamp}`;
-    const encryptedAuth: any = createHmac('sha3-224', key).update(partOne).digest();
-    const encodedEncryptedAuth = encode(encryptedAuth);
+    const encryptedAuth = createHmac('sha3-224', key).update(partOne).digest();
+    const encodedEncryptedAuth = encode(encryptedAuth.toString());
     const partTwo = `${partOne}.${encodedEncryptedAuth}`;
 
     return partTwo;
   },
   replaceAll: (str: string, find: string | RegExp, replace: string): string => {
     if (typeof find === 'string') {
-      find = find.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&'); // Escape special characters
+      find = find.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&'); // Escape special characters
       find = new RegExp(find, 'g');
     } else if (!(find instanceof RegExp)) {
       throw new TypeError('find must be a string or a RegExp');
@@ -547,66 +486,71 @@ const globalUtils = {
 
     return str.replace(find, replace);
   },
-  createChannel: async (params: {
-    guildId?: string | null,
-    name?: string | null,
-    type: number,
-    position?: number,
-    recipientIds?: string[],
-    ownerId?: string | null,
-    parentId?: string | null,
+  createChannel: (params: {
+    guildId?: string | null;
+    name?: string | null;
+    type: number;
+    position?: number;
+    recipientIds?: string[];
+    ownerId?: string | null;
+    parentId?: string | null;
   }) => {
     const { guildId, name, type, position = 0, recipientIds = [], ownerId, parentId } = params;
     const channel_id = generate();
 
-    return await prisma.$transaction(async (tx) => {
+    return void prisma.$transaction(async (tx) => {
       const dbChannel = await tx.channel.create({
         data: {
           id: channel_id,
           type,
-          name: (type === 1 || type === 3) ? null : name,
-          guild_id: (type === 1 || type === 3) ? null : guildId,
-          parent_id: (type === 1 || type === 3) ? null : parentId,
-          position: (type === 1 || type === 3) ? 0 : position,
+          name: type === 1 || type === 3 ? null : name,
+          guild_id: type === 1 || type === 3 ? null : guildId,
+          parent_id: type === 1 || type === 3 ? null : parentId,
+          position: type === 1 || type === 3 ? 0 : position,
           last_message_id: '0',
-          recipients: recipientIds.length > 0 ? {
-            connect: recipientIds.map(id => ({ id }))
-          } : undefined,
+          recipients:
+            recipientIds.length > 0
+              ? {
+                  connect: recipientIds.map((id) => ({ id })),
+                }
+              : undefined,
           bitrate: type === 2 ? 64000 : undefined,
           user_limit: type === 2 ? 0 : undefined,
         },
         include: {
-          recipients: true
-        }
+          recipients: true,
+        },
       });
 
       if (type === 1) {
         await tx.dmChannel.create({
-          data: { id: channel_id, user1: recipientIds[0], user2: recipientIds[1] }
+          data: { id: channel_id, user1: recipientIds[0], user2: recipientIds[1] },
         });
       } else if (type === 3) {
         await tx.groupChannel.create({
           data: {
             id: channel_id,
             owner_id: ownerId,
-            name: name || '',
+            name: name ?? '',
             recipients: recipientIds,
-          }
+          },
         });
       }
 
-      const baseResponse: any = {
+      const baseResponse: Channel = {
         id: dbChannel.id,
-        type: dbChannel.type,
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-assignment
+        type: dbChannel.type as ChannelType,
         last_message_id: dbChannel.last_message_id,
+        guild_id: null,
       };
 
       if (type === 1 || type === 3) {
         baseResponse.guild_id = null;
-        baseResponse.recipients = dbChannel.recipients || [];
+        baseResponse.recipients = dbChannel.recipients as User[];
 
         if (type === 3) {
-          baseResponse.name = dbChannel.name || '';
+          baseResponse.name = dbChannel.name ?? '';
           baseResponse.icon = null;
           baseResponse.owner_id = ownerId;
         }
@@ -619,39 +563,32 @@ const globalUtils = {
         name: dbChannel.name,
         position: dbChannel.position,
         permission_overwrites: [],
-        ...([ChannelType.TEXT, ChannelType.VOICE, ChannelType.CATEGORY, ChannelType.NEWS].includes(type) && { guild_id: guildId }),
-        ...([ChannelType.TEXT, ChannelType.VOICE, ChannelType.NEWS].includes(type) && { parent_id: parentId }),
-        ...(type === ChannelType.TEXT && {
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-assignment
+        ...([ChannelType.TEXT, ChannelType.VOICE, ChannelType.CATEGORY, ChannelType.NEWS].includes(
+          type,
+        ) && { guild_id: guildId }),
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-assignment
+        ...([ChannelType.TEXT, ChannelType.VOICE, ChannelType.NEWS].includes(type) && {
+          parent_id: parentId,
+        }),
+        ...(type === 0 && {
           topic: null,
           rate_limit_per_user: 0,
           nsfw: false,
         }),
-        ...(type === ChannelType.VOICE && {
+        ...(type === 2 && {
           bitrate: 64000,
           user_limit: 0,
         }),
       };
     });
   },
-  SerializeOverwriteToString(overwrite: any): string {
-    return `${overwrite.id}_${overwrite.allow.toString()}_${overwrite.deny.toString()}_${overwrite.type}`;
-  },
-  SerializeOverwritesToString(overwrites: any): any {
-    if (overwrites == null || overwrites.length == 0) {
-      return null;
-    }
-
-    let ret = '';
-
-    for (const overwrite of overwrites) {
-      ret += `${globalUtils.SerializeOverwriteToString(overwrite)}:`;
-    }
-
-    ret = ret.slice(0, -1);
-
-    return ret;
-  },
-  checkUsername: (username: string): any => {
+  checkUsername: (
+    username: string,
+  ): {
+    code: number;
+    username: string;
+  } => {
     const allowed = /^[A-Za-z0-9А-Яа-яЁё\s.]+$/;
 
     if (!username) {
@@ -703,7 +640,7 @@ const globalUtils = {
   },
   badEmail: async (email: string): Promise<boolean> => {
     try {
-      if (!globalUtils.badEmails) {
+      if (globalUtils.badEmails.size === 0) {
         const response = await fetch(
           'https://raw.githubusercontent.com/oldcordapp/disposable-email-domain-list/refs/heads/main/domains.txt',
         );
@@ -729,7 +666,12 @@ const globalUtils = {
       return true;
     }
   },
-  validSuperPropertiesObject: (superprops: string, _url: string, baseUrl: string, userAgent: string): boolean => {
+  validSuperPropertiesObject: (
+    superprops: string,
+    _url: string,
+    baseUrl: string,
+    userAgent: string,
+  ): boolean => {
     try {
       if (baseUrl === '/api/auth') {
         return true;
@@ -764,12 +706,12 @@ const globalUtils = {
       const validatedData = result.data;
 
       if (validatedData.browser_user_agent !== userAgent) {
-        return false; 
+        return false;
       }
 
       if (!userAgent.toLowerCase().includes(validatedData.os.toLowerCase())) {
-        // noia note: this should prevent fake user agents using linux, etc as a substring when they really are supposed to be windows devices, or whatever. 
-        return !config.instance.flags.includes("HARDENED_SUPERPROPS_CHECKS"); //to-do: tweak this
+        // noia note: this should prevent fake user agents using linux, etc as a substring when they really are supposed to be windows devices, or whatever.
+        return !config.instance.flags.includes('HARDENED_SUPERPROPS_CHECKS'); //to-do: tweak this
       }
 
       return true;
@@ -779,58 +721,26 @@ const globalUtils = {
       return false;
     }
   },
-  prepareAccountObject: (rows: any, relationships: any): any => {
-    if (rows === null || rows.length === 0) {
-      return null;
-    }
-
-    const user: any = {
-      id: rows[0].id,
-      username: rows[0].username,
-      discriminator: rows[0].discriminator,
-      avatar: rows[0].avatar,
-      email: rows[0].email,
-      password: rows[0].password,
-      token: rows[0].token,
-      verified: rows[0].verified,
-      mfa_enabled: rows[0].mfa_enabled, //MFA_SMS is another flag in of itself, not looking forward to implementing that.
-      premium: true,
-      flags: rows[0].flags ?? 0,
-      bot: rows[0].bot,
-      created_at: rows[0].created_at,
-      relationships: relationships,
-      settings: JSON.parse(rows[0].settings),
-      claimed: true,
-    };
-
-    if (rows[0].disabled_until != null) {
-      user.disabled_until = rows[0].disabled_until;
-    }
-
-    if (rows[0].disabled_reason != null) {
-      user.disabled_reason = rows[0].disabled_reason;
-    }
-
-    return user;
-  },
   areWeFriends: async (user1_id: string, user2_id: string): Promise<boolean> => {
     const relationship = await prisma.relationship.findFirst({
       where: {
         OR: [
           { user_id_1: user1_id, user_id_2: user2_id },
-          { user_id_1: user2_id, user_id_2: user1_id }
+          { user_id_1: user2_id, user_id_2: user1_id },
         ],
-        type: RelationshipType.FRIEND
-      }
+        type: RelationshipType.FRIEND,
+      },
     });
 
     return !!relationship;
   },
-  parseMentions: (text: string): {
-    mentions: string[],
-    mention_roles: string[],
-    mention_everyone: boolean,
-    mention_here: boolean
+  parseMentions: (
+    text: string,
+  ): {
+    mentions: string[];
+    mention_roles: string[];
+    mention_everyone: boolean;
+    mention_here: boolean;
   } => {
     const result = {
       mentions: [],
@@ -865,11 +775,11 @@ const globalUtils = {
           }
           break;
 
-        case '<':
+        case '<': {
           if (text[i++] != '@') break; //Ignore non-user mentions
 
           //Check type (optional)
-          let targetArray: any = result.mentions;
+          let targetArray: string[] = result.mentions;
           switch (text[i]) {
             case '!': //Nickname
               i++;
@@ -882,7 +792,8 @@ const globalUtils = {
           }
 
           //Read snowflake
-          let snowflake: any = '';
+          let snowflake = '';
+          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
           while (true) {
             if (i >= text.length) {
               //Snowflake not complete
@@ -909,8 +820,9 @@ const globalUtils = {
           if (snowflake && snowflake.length > 0) targetArray.push(snowflake);
 
           break;
+        }
 
-        case '`':
+        case '`': {
           let startTicks = 1;
           const startIndex = i;
           if (text[i++] == '`') {
@@ -937,53 +849,58 @@ const globalUtils = {
           }
           if (!success) i = startIndex;
           break;
+        }
       }
     }
 
     return result;
   },
-  pingPrivateChannel: async (channel: any) => {
-    if (!channel?.recipients) return;
+  pingPrivateChannel: async (channel: Channel) => {
+    if (!channel.recipients) return;
 
     await Promise.all(
-      channel.recipients.map((recipient: any) =>
-        globalUtils.pingPrivateChannelUser(channel.id, recipient.id)
-      )
+      channel.recipients.map((recipient) =>
+        globalUtils.pingPrivateChannelUser(channel.id, recipient.id),
+      ),
     );
   },
   pingPrivateChannelUser: async (private_channel_id: string, recipient_id: string) => {
     const user = await prisma.user.findUnique({
       where: { id: recipient_id },
-      select: { private_channels: true }
+      select: { private_channels: true },
     });
 
     if (!user) {
       return;
     }
 
-    let userPrivChannels: string[] = Array.isArray(user.private_channels) ? (user.private_channels as string[]) : [];
+    let userPrivChannels: string[] = Array.isArray(user.private_channels)
+      ? (user.private_channels as string[])
+      : [];
 
     const sendCreate = !userPrivChannels.includes(private_channel_id);
 
     userPrivChannels = [
       private_channel_id,
-      ...userPrivChannels.filter(id => id !== private_channel_id)
+      ...userPrivChannels.filter((id) => id !== private_channel_id),
     ];
 
     await prisma.user.update({
       where: { id: recipient_id },
-      data: { private_channels: JSON.stringify(userPrivChannels) }
+      data: { private_channels: JSON.stringify(userPrivChannels) },
     });
 
     if (sendCreate) {
       const private_channel = await prisma.channel.findUnique({
         where: { id: private_channel_id },
-        include: { recipients: true }
+        include: { recipients: true },
       });
 
       if (private_channel) {
         const formattedChannel: Channel = {
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-assignment
           ...private_channel,
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-assignment
           type: private_channel.type ?? 0,
           name: private_channel.name ?? undefined,
           position: private_channel.position ?? undefined,
@@ -991,21 +908,26 @@ const globalUtils = {
           bitrate: private_channel.bitrate ?? undefined,
           user_limit: private_channel.user_limit ?? undefined,
           rate_limit_per_user: private_channel.rate_limit_per_user ?? undefined,
-          permission_overwrites: private_channel.permission_overwrites as unknown as PermissionOverwrite[] || [],
-          recipients: private_channel.recipients?.map((user) => ({
+          permission_overwrites:
+            private_channel.permission_overwrites as unknown as PermissionOverwrite[],
+          recipients: private_channel.recipients.map((user) => ({
             ...user,
             username: user.username ?? 'Deleted User',
             discriminator: user.discriminator ?? '0000',
             avatar: user.avatar ?? null,
             bot: user.bot ?? false,
             premium: user.premium ?? false,
-            flags: user.flags ?? 0
-          }))
+            flags: user.flags ?? 0,
+          })),
         };
 
-        await dispatcher.dispatchEventTo(recipient_id, 'CHANNEL_CREATE', function (socket: WebSocket) {
-          return globalUtils.personalizeChannelObject(socket, formattedChannel);
-        });
+        await dispatcher.dispatchEventTo(
+          recipient_id,
+          'CHANNEL_CREATE',
+          function (socket: WebSocket) {
+            return globalUtils.personalizeChannelObject(socket, formattedChannel);
+          },
+        );
       }
     }
   },
@@ -1025,7 +947,11 @@ const globalUtils = {
         return 'text';
     }
   },
-  personalizeMessageObject: (msg: any, guild_name: string | undefined, client_build_date: Date | undefined): any => {
+  personalizeMessageObject: (
+    msg: Message,
+    guild_name: string | undefined,
+    client_build_date: Date,
+  ): Message => {
     const boostLvlConversion = {
       9: 1,
       10: 2,
@@ -1033,19 +959,23 @@ const globalUtils = {
     } as Record<number, number>;
 
     if (msg.id === '643945264868098049') {
-      msg.content = msg.content.replace('[YEAR]', client_build_date?.getFullYear());
+      msg.content = msg.content.replace('[YEAR]', client_build_date.getFullYear().toString());
       msg.author.bot = true;
     }
 
-    if (client_build_date && client_build_date.getFullYear() < 2019 && msg.type >= 8 && msg.type != 12 && guild_name) {
+    if (
+      client_build_date.getFullYear() < 2019 &&
+      msg.type >= MessageType.GUILD_SUBSCRIPTION &&
+      guild_name
+    ) {
       let levelReachedText = '';
 
       if (boostLvlConversion[msg.type]) {
-        levelReachedText = `${guild_name} has reached Level ${boostLvlConversion[msg.type]}!`;
+        levelReachedText = `${guild_name} has reached Level ${boostLvlConversion[msg.type].toString()}!`;
       }
 
       msg.content = `${msg.author.username} just boosted the server! ${levelReachedText}`;
-      msg.type = 0;
+      msg.type = MessageType.DEFAULT;
       msg.author = {
         username: 'Oldcord',
         discriminator: '0000',
@@ -1055,9 +985,13 @@ const globalUtils = {
       };
     }
 
-    if (client_build_date && client_build_date <= new Date(2017, 0, 23) && msg.type === 7 && guild_name) {
+    if (
+      client_build_date <= new Date(2017, 0, 23) &&
+      msg.type === MessageType.GUILD_MEMBER_JOIN &&
+      guild_name
+    ) {
       msg.content = `${msg.author.username} has joined the server!`;
-      msg.type = 0;
+      msg.type = MessageType.DEFAULT;
       msg.author = {
         username: 'Oldcord',
         discriminator: '0000',
@@ -1070,50 +1004,46 @@ const globalUtils = {
     return msg;
   },
   //probs move this to use request or socket
-  personalizeChannelObject: (req: Request | WebSocket, channel: Channel, user?: User | null): Channel | null => {
-    if (!req) {
-      return channel;
+  personalizeChannelObject: (
+    req: Request | WebSocket,
+    channel: Channel,
+    user?: User | null,
+  ): Channel | null => {
+    if (!req.plural_recipients && !channel.guild_id && channel.type === ChannelType.GROUPDM) {
+      return null;
     }
 
-    if (!req.plural_recipients && !channel.guild_id && (channel.type as number) === ChannelType.GROUPDM) {
-      return null; 
-    }
-
-    const clone: any = {};
-
-    Object.assign(clone, channel);
+    const clone: Channel & { is_private?: boolean; recipient?: User } = { ...channel };
 
     if (channel.recipients) {
       if (req.user_id || user) {
-        clone.recipients = channel.recipients.filter((r) => r.id != (req.user_id || user?.id));
+        clone.recipients = channel.recipients.filter((r) => r.id !== (req.user_id || user?.id));
       }
     }
 
-    clone.is_private = clone.recipients && clone.recipients.length > 0 ? true : false;
+    clone.is_private = clone.recipients && clone.recipients.length > 0;
 
     if (!req.plural_recipients && clone.recipients) {
       clone.recipient = clone.recipients[0];
+
       delete clone.recipients;
     }
 
     const useInts = req.channel_types_are_ints ?? true;
+    const parsedType = Number.parseInt(channel.type as string, 10);
 
     if (!useInts) {
-      clone.type = globalUtils.channelTypeToString(parseInt(channel.type as string));
+      clone.type = globalUtils.channelTypeToString(parsedType);
     } else {
-      clone.type = parseInt(channel.type as string);
+      if (parsedType in ChannelType) {
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-assignment
+        clone.type = parsedType;
+      } else {
+        clone.type = ChannelType.TEXT;
+      }
     }
 
     return clone;
-  },
-  usersToIDs: (array: any): string[] | [] => {
-    const IDs: string[] = [];
-
-    for (let i = 0; i < array.length; i++)
-      if (array[i].id) IDs.push(array[i].id);
-      else if (typeof array[i] === 'string') IDs.push(array[i]);
-
-    return IDs;
   },
   miniUserObject: (user: Account | User): User => {
     return {
@@ -1124,7 +1054,7 @@ const globalUtils = {
       bot: user.bot,
       premium: user.premium ?? true,
       flags: user.flags ?? 0,
-      public_flags: user.public_flags ?? undefined
+      public_flags: user.public_flags ?? undefined,
     };
   },
   miniBotObject: (bot: Account | Bot): Bot => {
@@ -1135,12 +1065,22 @@ const globalUtils = {
       username: bot.username,
       discriminator: bot.discriminator,
       id: bot.id,
-      bot: true
+      bot: true,
     };
   },
-  getChannelMessages: async (channel_id: string, requester_id: string, limit = 25, before_id?: string | null, after_id?: string | null, includeReactions = false) => {
+  getChannelMessages: async (
+    channel_id: string,
+    requester_id: string,
+    limit = 25,
+    before_id?: string | null,
+    after_id?: string | null,
+    includeReactions = false,
+  ) => {
     try {
-      const where: any = { channel_id };
+      const where: {
+        channel_id: string;
+        message_id?: { lt?: string; gt?: string };
+      } = { channel_id };
 
       if (before_id && after_id) {
         where.message_id = { lt: before_id, gt: after_id };
@@ -1156,103 +1096,147 @@ const globalUtils = {
         orderBy: { message_id: 'desc' },
         include: {
           attachments: true,
-        }
+        },
       });
 
       if (!messages.length) return [];
 
       const uniqueUserIds = new Set<string>();
 
-      messages.forEach(msg => {
-        if (msg.author_id) uniqueUserIds.add(msg.author_id);
-        const { mentions } = parseMentions(msg.content || '');
-        mentions?.forEach((id) => uniqueUserIds.add(id));
+      messages.forEach((msg) => {
+        if (msg.author_id) {
+          uniqueUserIds.add(msg.author_id);
+        }
+
+        const { mentions } = parseMentions(msg.content ?? '');
+
+        mentions.forEach((id) => uniqueUserIds.add(id));
       });
 
       const users = await prisma.user.findMany({
         where: { id: { in: Array.from(uniqueUserIds) } },
-        select: { id: true, username: true, discriminator: true, avatar: true, bot: true }
+        select: { id: true, username: true, discriminator: true, avatar: true, bot: true },
       });
 
-      const userMap = new Map(users.map(u => [u.id, u]));
+      const userMap = new Map(users.map((u) => [u.id, u]));
 
-      const finalMessages = await Promise.all(messages.map(async (msg) => {
-        const isWebhook: boolean = msg.author_id!.startsWith('WEBHOOK_');
-        let author: any = null;
+      const finalMessages = await Promise.all(
+        messages.map(async (msg) => {
+          const currentAuthorId = msg.author_id ?? '';
+          const isWebhook: boolean = currentAuthorId.startsWith('WEBHOOK_');
 
-        if (isWebhook) {
-          const [_, webhookId, overrideId] = msg.author_id!.split('_');
-          const webhook = await prisma.webhook.findUnique({
-            where: {
-              id: webhookId
+          let author = null;
+
+          if (isWebhook) {
+            const [, webhookId, overrideId] = currentAuthorId.split('_');
+            const targetWebhookId = webhookId;
+            const webhook = await prisma.webhook.findUnique({
+              where: {
+                id: targetWebhookId,
+              },
+            });
+
+            const override = overrideId
+              ? await prisma.webhookOverride.findUnique({
+                  where: {
+                    id: targetWebhookId,
+                    override_id: overrideId,
+                  },
+                })
+              : null;
+
+            author = webhook
+              ? {
+                  id: targetWebhookId,
+                  username: override?.username ?? webhook.name,
+                  avatar: override?.avatar_url ?? webhook.avatar,
+                  bot: true,
+                  webhook: true,
+                  discriminator: '0000',
+                }
+              : {
+                  id: targetWebhookId,
+                  username: 'Deleted Webhook',
+                  discriminator: '0000',
+                  bot: true,
+                  webhook: true,
+                };
+          } else {
+            author = userMap.get(currentAuthorId) ?? {
+              id: '0',
+              username: 'Deleted User',
+              discriminator: '0000',
+              bot: false,
+            };
+          }
+
+          const { mentions: mentionIds, mention_roles } = parseMentions(msg.content ?? '');
+          const mentions = mentionIds.map((id) => userMap.get(id)).filter(Boolean);
+
+          let reactions: Reaction[] = [];
+          if (typeof msg.reactions === 'string') {
+            try {
+              const parsed = JSON.parse(msg.reactions);
+              if (Array.isArray(parsed)) {
+                reactions = parsed as Reaction[];
+              }
+            } catch {
+              reactions = [];
             }
-          });
+          }
 
-          const override = await prisma.webhookOverride.findUnique({
-            where: {
-              id: webhookId,
-              override_id: overrideId
-            }
-          });
+          if (includeReactions && reactions.length > 0) {
+            const reactionSummary: Record<
+              string,
+              {
+                emoji: Partial<Emoji>;
+                count: number;
+                me: boolean;
+              }
+            > = {};
 
-          author = webhook ? {
-            id: webhookId,
-            username: override?.username || webhook.name,
-            avatar: override?.avatar_url || webhook.avatar,
-            bot: true,
-            webhook: true,
-            discriminator: '0000',
-          } : { id: webhookId, username: 'Deleted Webhook', discriminator: '0000', bot: true, webhook: true };
-        } else {
-          author = userMap.get(msg.author_id!) || { id: '0', username: 'Deleted User', discriminator: '0000', bot: false };
-        }
+            reactions.forEach((r) => {
+              if (r.emoji.name) {
+                const key = JSON.stringify(r.emoji);
 
-        const { mentions: mentionIds, mention_roles } = parseMentions(msg.content || '');
-        const mentions = (mentionIds || []).map(id => userMap.get(id)).filter(Boolean);
+                if (!(key in reactionSummary)) {
+                  reactionSummary[key] = { emoji: r.emoji, count: 0, me: false };
+                }
 
-        let reactions: any = JSON.parse(msg.reactions as string) || [];
+                reactionSummary[key].count++;
 
-        if (includeReactions && reactions.length > 0) {
-          const reactionSummary: Record<string, any> = {};
+                if (r.user_id === requester_id) {
+                  reactionSummary[key].me = true;
+                }
+              }
+            });
 
-          reactions.forEach((r: any) => {
-            const key = JSON.stringify(r.emoji);
+            reactions = Object.values(reactionSummary);
+          }
 
-            if (!reactionSummary[key]) {
-              reactionSummary[key] = { emoji: r.emoji, count: 0, me: false };
-            }
-
-            reactionSummary[key].count++;
-
-            if (r.user_id === requester_id) reactionSummary[key].me = true;
-          });
-
-          reactions = Object.values(reactionSummary);
-        }
-
-        return MessageService.formatMessage(
-          msg,
-          author,
-          mentions,
-          mention_roles,
-          reactions,
-          isWebhook
-        );
-      }));
+          return MessageService.formatMessage(
+            msg,
+            author,
+            mentions,
+            mention_roles,
+            reactions,
+            isWebhook,
+          );
+        }),
+      );
 
       return finalMessages;
     } catch (error) {
       logText(error, 'error');
       return [];
     }
-  }
+  },
 };
 
 export const {
   config,
   badEmails,
   nonStandardPort,
-  generateSsrc,
   generateGatewayURL,
   generateRTCServerURL,
   generateString,
@@ -1267,12 +1251,9 @@ export const {
   generateAckToken,
   generateToken,
   replaceAll,
-  SerializeOverwriteToString,
-  SerializeOverwritesToString,
   checkUsername,
   badEmail,
   validSuperPropertiesObject,
-  prepareAccountObject,
   areWeFriends,
   parseMentions,
   pingPrivateChannel,
@@ -1280,7 +1261,6 @@ export const {
   channelTypeToString,
   personalizeMessageObject,
   personalizeChannelObject,
-  usersToIDs,
   miniUserObject,
   miniBotObject,
 } = globalUtils;
