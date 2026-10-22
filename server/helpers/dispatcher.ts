@@ -1,24 +1,44 @@
-import type { User } from '@/types/user.ts';
 import ctx from '../context.ts';
 import { prisma } from '../prisma.ts';
-import type { Channel, PermissionOverwrite } from '../types/channel.ts';
+import type { Account } from '../types/account.ts';
+import type { Channel, ChannelType, PermissionOverwrite } from '../types/channel.ts';
+import type { Guild } from '../types/guild.ts';
+import type { Presence } from '../types/presence.ts';
 import type { Session } from '../types/session.ts';
 import { handleMembersSync } from './lazyRequest.js';
 import { logText } from './logger.ts';
-import permissions from './permissions.ts';
+import permissions, { type PermissionKey } from './permissions.ts';
+
+type MutablePresence = Presence & {
+  nick?: string | null;
+  roles?: string[];
+  game_id?: string | null;
+  [key: string]: unknown;
+};
+
+function isObjectWithUser(
+  val: unknown,
+): val is { user: { id: string; [key: string]: unknown }; [key: string]: unknown } {
+  return typeof val === 'object' && val !== null && 'user' in val;
+}
 
 const dispatcher = {
-  dispatchEventTo: async (user_id: string, type: string, payload: unknown): Promise<boolean> => {
+  dispatchEventTo: async <T>(
+    user_id: string,
+    type: string,
+    payload: T | ((session: Session) => T | Promise<T>),
+  ): Promise<boolean> => {
     const sessions = ctx.userSessions.get(user_id);
 
     if (!sessions?.length) return false;
 
-    for(const session of sessions) {
-      const finalPayload = typeof payload === 'function' 
-        ? await payload(session) 
-        : payload;
+    for (const session of sessions) {
+      const finalPayload: T =
+        typeof payload === 'function'
+          ? await (payload as (s: typeof session) => T | Promise<T>)(session)
+          : payload;
 
-        await session.dispatch(type, finalPayload);
+      await session.dispatch(type, finalPayload);
     }
 
     return true;
@@ -28,26 +48,32 @@ const dispatcher = {
 
     if (!sessions?.length) return false;
 
-    for(const session of sessions) {
+    for (const session of sessions) {
       session.socket.close(4004, 'Authentication failed');
       session.onClose();
     }
 
     return true;
   },
-  dispatchGuildMemberUpdateToAllTheirGuilds: (user_id: string, new_user: User): boolean => {
+  dispatchGuildMemberUpdateToAllTheirGuilds: (user_id: string, new_user: Account): boolean => {
     const sessions = ctx.userSessions.get(user_id);
 
     if (!sessions?.length) return false;
 
-    for(const session of sessions) {
+    for (const session of sessions) {
       session.user = new_user;
       void session.dispatchSelfUpdate();
     }
 
     return true;
   },
-  dispatchEventToAllPerms: async (guild_id: string, channel_id: string | null, permission_check: string, type: string, payload: unknown): Promise<boolean> => {
+  dispatchEventToAllPerms: async (
+    guild_id: string,
+    channel_id: string | null,
+    permission_check: string,
+    type: string,
+    payload: unknown,
+  ): Promise<boolean> => {
     const guild = await prisma.guild.findUnique({
       where: { id: guild_id },
       select: {
@@ -55,12 +81,12 @@ const dispatcher = {
         owner_id: true,
         roles: true,
         members: { select: { user_id: true, roles: true } },
-        channels: channel_id ? { where: { id: channel_id } } : true
-      }
+        channels: channel_id ? { where: { id: channel_id } } : true,
+      },
     });
 
     if (!guild || guild.members.length === 0) return false;
-    const channel = channel_id ? guild.channels.find(c => c.id === channel_id) : null;
+    const channel = channel_id ? guild.channels.find((c) => c.id === channel_id) : null;
 
     for (const member of guild.members) {
       const uSessions = ctx.userSessions.get(member.user_id);
@@ -71,16 +97,16 @@ const dispatcher = {
           const guildPermCheck = await permissions.hasGuildPermissionTo(
             guild.id,
             member.user_id,
-            permission_check,
+            permission_check as PermissionKey,
           );
           if (!guildPermCheck) continue;
-          
+
           if (channel) {
             const channelPermCheck = await permissions.hasChannelPermissionTo(
-                channel.id,
-                guild.id,
-                member.user_id,
-                permission_check,
+              channel.id,
+              guild.id,
+              member.user_id,
+              permission_check as PermissionKey,
             );
             if (!channelPermCheck) continue;
           }
@@ -93,21 +119,21 @@ const dispatcher = {
     logText(`(Event to all perms) -> ${type}`, 'dispatcher');
     return true;
   },
-  dispatchEventInGuildToThoseSubscribedTo: async (
+  dispatchEventInGuildToThoseSubscribedTo: async <T>(
     guild_id: string,
     type: string,
-    payload: unknown,
+    payload: T | ((this: Session) => Promise<T | null | undefined> | T | null | undefined),
     ignorePayload = false,
-    typeOverride: any = null,
+    typeOverride: string | null = null,
   ): Promise<boolean> => {
     const guild = await prisma.guild.findUnique({
       where: { id: guild_id },
-      include: { channels: true, members: true }
+      include: { channels: true, members: true },
     });
 
     if (!guild) return false;
 
-    const activeSessions = Array.from(ctx.userSessions.values()).flat();
+    const activeSessions = [...ctx.userSessions.values()].flat();
 
     const updatePromises = activeSessions.map(async (session: Session) => {
       const member = await prisma.member.findUnique({
@@ -117,93 +143,105 @@ const dispatcher = {
             guild_id: guild.id,
           },
         },
-        select: { user_id: true }
+        select: { user_id: true },
       });
 
       const isInGuild = !!member;
 
       if (!isInGuild) return;
 
-      let finalPayload = payload;
+      let finalPayload: unknown = payload;
       let finalType = typeOverride ?? type;
 
       if (typeof payload === 'function') {
         try {
-          finalPayload = await payload.call(session);
+          const payloadFn = payload as unknown as (this: Session) => Promise<unknown>;
+          const result = await payloadFn.call(session);
 
-          if (!finalPayload) return;
+          if (result === null || result === undefined) return;
+          finalPayload = result;
 
-          if (finalPayload.ops) {
+          if (typeof finalPayload === 'object' && finalPayload !== null && 'ops' in finalPayload) {
             finalType = 'GUILD_MEMBER_LIST_UPDATE';
           }
-        } catch (err: any) {
-          logText(`Error executing dynamic payload: ${err}`, 'error');
+        } catch (err: unknown) {
+          const errorMessage = err instanceof Error ? err.message : String(err);
+
+          logText(`Error executing dynamic payload: ${errorMessage}`, 'error');
           return;
         }
-      } else if (type === 'PRESENCE_UPDATE' && payload?.user) {
-        finalPayload = { ...payload };
+      } else if (type === 'PRESENCE_UPDATE' && isObjectWithUser(payload)) {
+        const presencePayload = { ...(payload as unknown as MutablePresence) };
+        const guildMember = guild.members.find((m) => m.user_id === presencePayload.user.id);
 
-        const member = guild.members.find((m) => m.user_id === finalPayload.user.id);
-
-        if (member) {
-          finalPayload.nick = member.nick;
-          finalPayload.roles = member.roles;
+        if (guildMember) {
+          presencePayload.nick = guildMember.nick;
+          presencePayload.roles = guildMember.roles as unknown as string[];
         }
 
-        const isLegacyClient = (session.socket && session.socket.client_build_date && session.socket.client_build_date.getFullYear() === 2015) ||
-          (session.socket && session.socket.client_build_date && 
-            session.socket.client_build_date.getFullYear() === 2016 &&
-            session.socket.client_build_date.getMonth() < 8) ||
-          (session.socket && session.socket.client_build_date && 
-            session.socket.client_build_date.getFullYear() === 2016 &&
-            session.socket.client_build_date.getMonth() === 8 &&
-            session.socket.client_build_date.getDate() < 26);
+        const buildDate = session.socket.client_build_date;
+        const isLegacyClient =
+          buildDate?.getFullYear() === 2015 ||
+          (buildDate?.getFullYear() === 2016 && buildDate.getMonth() < 8) ||
+          (buildDate?.getFullYear() === 2016 &&
+            buildDate.getMonth() === 8 &&
+            buildDate.getDate() < 26);
 
-        if (isLegacyClient) {
-          const current_status = payload.status.toLowerCase();
+        if (isLegacyClient && typeof presencePayload.status === 'string') {
+          const current_status = presencePayload.status.toLowerCase();
 
           if (['offline', 'invisible'].includes(current_status)) {
-            finalPayload.status = 'offline';
+            presencePayload.status = 'offline';
           } else if (current_status === 'dnd') {
-            finalPayload.status = 'online';
+            presencePayload.status = 'online';
           }
 
-          if (finalPayload.game) {
-            finalPayload.game_id = finalPayload.game.application_id || finalPayload.game.name || null;
-          } else {
-            finalPayload.game_id = null;
-          }
+          const gameId = presencePayload.game
+            ? (presencePayload.game.application_id ?? presencePayload.game.name)
+            : null;
 
-          delete finalPayload.game;
-          delete finalPayload.activities;
+          const legacyPayload = { ...(presencePayload as Record<string, unknown>) };
+
+          delete legacyPayload.game;
+          delete legacyPayload.activities;
+
+          finalPayload = {
+            ...legacyPayload,
+            game_id: gameId,
+          };
         }
+
+        finalPayload = presencePayload;
       }
 
-      const sub = session.subscriptions?.[guild.id];
+      const guildSubs = session.subscriptions[guild.id];
 
-      if (sub) {
-        const dbChannel = guild.channels.find((x) => x.id === sub.channel_id);
+      for (const [channelId, subDetails] of Object.entries(guildSubs)) {
+        const dbChannel = guild.channels.find((x) => x.id === channelId);
 
         if (dbChannel) {
           const formattedChannel: Channel = {
+            // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-assignment
             ...dbChannel,
-            type: dbChannel.type !== null ? dbChannel.type : 0,
-            topic: dbChannel.topic,
-            name: dbChannel.name || undefined,
-            position: dbChannel.position || undefined,
-            nsfw: dbChannel.nsfw || undefined,
-            bitrate: dbChannel.bitrate || undefined,
-            user_limit: dbChannel.user_limit || undefined,
-            rate_limit_per_user: dbChannel.rate_limit_per_user || undefined,
-            permission_overwrites: dbChannel.permission_overwrites as unknown as PermissionOverwrite[] || []
+            // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-assignment
+            type: dbChannel.type as ChannelType,
+            topic: dbChannel.topic ?? undefined,
+            name: dbChannel.name ?? undefined,
+            position: dbChannel.position ?? undefined,
+            nsfw: dbChannel.nsfw ?? undefined,
+            bitrate: dbChannel.bitrate ?? undefined,
+            user_limit: dbChannel.user_limit ?? undefined,
+            rate_limit_per_user: dbChannel.rate_limit_per_user ?? undefined,
+            permission_overwrites:
+              dbChannel.permission_overwrites as unknown as PermissionOverwrite[],
           };
 
-          await handleMembersSync(session, formattedChannel, guild_id, sub);
+          await handleMembersSync(session, formattedChannel, guild_id, subDetails);
         }
       }
 
       if (!ignorePayload) {
-        session.dispatch(finalType, finalPayload);
+        await session.dispatch(finalType, finalPayload);
       }
     });
 
@@ -213,64 +251,98 @@ const dispatcher = {
 
     return true;
   },
-  dispatchEventInGuild: async (guild_id: string, type: string, payload: any): Promise<boolean> => {
+  dispatchEventInGuild: async <T>(
+    guild_id: string,
+    type: string,
+    payload: T | ((this: Session) => Promise<T | null | undefined> | T | null | undefined),
+  ): Promise<boolean> => {
     const guildMembers = await prisma.member.findMany({
       where: { guild_id },
-      select: { user_id: true }
+      select: { user_id: true },
     });
 
     if (guildMembers.length === 0) return false;
 
-    for (const member of guildMembers) {
+    const dispatchPromises = guildMembers.map(async (member) => {
       const uSessions = ctx.userSessions.get(member.user_id);
-      if (!uSessions || uSessions.length === 0) continue;
+
+      if (!uSessions || uSessions.length === 0) return;
 
       for (const session of uSessions) {
-        const finalPayload = typeof payload === 'function' ? await payload(session) : { ...payload };
+        let finalPayload: unknown = typeof payload === 'function' ? null : { ...payload };
 
-        if (type === 'PRESENCE_UPDATE' && session.socket) {
+        if (typeof payload === 'function') {
+          try {
+            const payloadFn = payload as unknown as (this: Session) => Promise<unknown>;
+            const result = await payloadFn.call(session);
+
+            if (result === null || result === undefined) continue;
+
+            finalPayload = result;
+          } catch (err: unknown) {
+            const errorMessage = err instanceof Error ? err.message : String(err);
+
+            logText(`Error executing dynamic payload: ${errorMessage}`, 'error');
+            continue;
+          }
+        }
+
+        if (type === 'PRESENCE_UPDATE' && isObjectWithUser(finalPayload)) {
+          const presencePayload = { ...(finalPayload as MutablePresence) };
+          const buildDate = session.socket.client_build_date;
+
           const isLegacyClient =
-          (session.socket && session.socket.client_build_date!.getFullYear() === 2015) ||
-          (session.socket &&
-            session.socket.client_build_date!.getFullYear() === 2016 &&
-            session.socket.client_build_date!.getMonth() < 8) ||
-          (session.socket &&
-            session.socket.client_build_date!.getFullYear() === 2016 &&
-            session.socket.client_build_date!.getMonth() === 8 &&
-            session.socket.client_build_date!.getDate() < 26);
+            buildDate?.getFullYear() === 2015 ||
+            (buildDate?.getFullYear() === 2016 && buildDate.getMonth() < 8) ||
+            (buildDate?.getFullYear() === 2016 &&
+              buildDate.getMonth() === 8 &&
+              buildDate.getDate() < 26);
 
-            if (isLegacyClient) {
-              const current_status = payload.status.toLowerCase();
+          if (isLegacyClient && typeof presencePayload.status === 'string') {
+            const current_status = presencePayload.status.toLowerCase();
 
-              if (['offline', 'invisible'].includes(current_status)) {
-                finalPayload.status = 'offline';
-              } else if (current_status === 'dnd') {
-                finalPayload.status = 'online';
-              }
-
-              if (finalPayload.game) {
-                finalPayload.game_id = finalPayload.game.application_id || finalPayload.game.name || null;
-              } else {
-                finalPayload.game_id = null;
-              }
-
-              delete finalPayload.game;
-              delete finalPayload.activities;
+            if (['offline', 'invisible'].includes(current_status)) {
+              presencePayload.status = 'offline';
+            } else if (current_status === 'dnd') {
+              presencePayload.status = 'online';
             }
+
+            const gameId = presencePayload.game
+              ? (presencePayload.game.application_id ?? presencePayload.game.name)
+              : null;
+
+            const legacyPayload = { ...(presencePayload as Record<string, unknown>) };
+
+            delete legacyPayload.game;
+            delete legacyPayload.activities;
+
+            finalPayload = {
+              ...legacyPayload,
+              game_id: gameId,
+            };
+          } else {
+            finalPayload = presencePayload;
+          }
         }
 
         await session.dispatch(type, finalPayload);
       }
-    }
+    });
+
+    await Promise.all(dispatchPromises);
 
     logText(`(Event in guild) -> ${type}`, 'dispatcher');
 
     return true;
   },
-  dispatchEventInPrivateChannel: async (channel_id: string, type: string, payload: unknown): Promise<boolean> => {
+  dispatchEventInPrivateChannel: async (
+    channel_id: string,
+    type: string,
+    payload: unknown,
+  ): Promise<boolean> => {
     const channel = await prisma.channel.findUnique({
       where: { id: channel_id },
-      select: { recipients: { select: { id: true } } }
+      select: { recipients: { select: { id: true } } },
     });
 
     if (!channel?.recipients) return false;
@@ -289,7 +361,12 @@ const dispatcher = {
 
     return true;
   },
-  dispatchEventInChannel: async (guild_id: string, channel_id: string, type: string, payload: unknown): Promise<boolean> => {
+  dispatchEventInChannel: async <T>(
+    guild_id: string,
+    channel_id: string,
+    type: string,
+    payload: T | ((session: Session, guild: Guild) => T | Promise<T>),
+  ): Promise<boolean> => {
     const guild = await prisma.guild.findUnique({
       where: { id: guild_id },
       select: {
@@ -297,8 +374,8 @@ const dispatcher = {
         owner_id: true,
         roles: true,
         members: { select: { user_id: true, roles: true } },
-        channels: { where: { id: channel_id } }
-      }
+        channels: { where: { id: channel_id } },
+      },
     });
 
     if (!guild) return false;
@@ -311,11 +388,23 @@ const dispatcher = {
       const uSessions = ctx.userSessions.get(member.user_id);
       if (!uSessions) continue;
 
-      const hasAccess = await permissions.hasChannelPermissionTo(channel.id, guild.id, member.user_id, 'READ_MESSAGES');
+      const hasAccess = await permissions.hasChannelPermissionTo(
+        channel.id,
+        guild.id,
+        member.user_id,
+        'READ_MESSAGES',
+      );
       if (!hasAccess) continue;
 
       for (const session of uSessions) {
-        const finalPayload = typeof payload === 'function' ? await payload(session, guild) : payload;
+        const finalPayload: T =
+          typeof payload === 'function'
+            ? await (payload as (s: typeof session, g: typeof guild) => T | Promise<T>)(
+                session,
+                guild,
+              )
+            : payload;
+
         await session.dispatch(type, finalPayload);
       }
     }
