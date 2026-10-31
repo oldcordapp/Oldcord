@@ -21,6 +21,10 @@ router.get('/', cacheForMiddleware(60 * 5, "private", false), async (req: Reques
       where: {
         pinned: true,
         channel_id: channel.id
+      },
+      include: {
+        author: true,
+        attachments: true
       }
     });
 

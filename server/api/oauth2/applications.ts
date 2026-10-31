@@ -2,10 +2,14 @@ import type { Request, Response } from 'express';
 import { Router } from 'express';
 
 import { logText } from '../../helpers/logger.ts';
+
 const router = Router({ mergeParams: true });
+
 import errors from '../../helpers/errors.ts';
-import { applicationMiddleware } from '../../helpers/middlewares.ts';
+import { applicationMiddleware, validateBody } from '../../helpers/middlewares.ts';
 import { prisma } from '../../prisma.ts';
+import { OAuthApplicationCreateRequest } from '../../types/requests/oauthApplicationCreateRequest.ts';
+import { OAuthApplicationUpdateRequest } from '../../types/requests/oauthApplicationUpdateRequest.ts';
 import { OAuthService } from '../services/oauthService.ts';
 import { UploadService } from '../services/uploadService.ts';
 
@@ -20,24 +24,10 @@ router.get('/', async (req: Request, res: Response) => {
   res.json(apps.map((app) => OAuthService.formatApplication(app)));
 });
 
-router.post('/', async (req: Request, res: Response) => {
+router.post('/', validateBody(OAuthApplicationCreateRequest), async (req: Request, res: Response) => {
   try {
-    const name = req.body.name;
+    const { name } = req.body as OAuthApplicationCreateRequest;
     const account = req.account;
-
-    if (!name) {
-      return res.status(400).json({
-        code: 400,
-        name: 'This field is required',
-      });
-    }
-
-    if (name.length < 2 || name.length > 30) {
-      return res.status(400).json({
-        code: 400,
-        name: 'Must be between 2 and 30 characters.',
-      });
-    }
 
     const application = await OAuthService.createApplication(account.id, name);
 
@@ -49,11 +39,11 @@ router.post('/', async (req: Request, res: Response) => {
   }
 });
 
-router.get('/:applicationid', applicationMiddleware, async (req: Request, res: Response) => {
+router.get('/:applicationid', applicationMiddleware, (req: Request, res: Response) => {
   try {
     const account = req.account;
 
-    if (req.application.id) {
+    if (!req.application.id) {
       return res.status(404).json(errors.response_404.UNKNOWN_APPLICATION);
     }
 
@@ -69,28 +59,29 @@ router.get('/:applicationid', applicationMiddleware, async (req: Request, res: R
   }
 });
 
-router.patch('/:applicationid', applicationMiddleware, async (req: Request, res) => {
+router.patch('/:applicationid', applicationMiddleware, validateBody(OAuthApplicationUpdateRequest), async (req: Request, res) => {
   const { application } = req;
   const account = req.account;
+  const body = req.body as OAuthApplicationUpdateRequest;
 
-  if (!application || application.owner_id !== account.id) {
+  if (application.owner.id !== account.id) {
     return res.status(404).json(errors.response_404.UNKNOWN_APPLICATION);
   }
 
   let icon = application.icon;
 
-  if (req.body.icon === '') {
+  if (body.icon === '') {
     icon = null;
-  } else if (req.body.icon) {
-    icon = UploadService.saveImage('applications_icons', application.id, req.body.icon);
+  } else if (body.icon) {
+    icon = UploadService.saveImage('applications_icons', application.id, body.icon);
   }
 
-  if (req.body.name) {
-    application.name = req.body.name;
+  if (body.name) {
+    application.name = body.name;
   }
 
-  if (req.body.description != undefined) {
-    application.description = req.body.description;
+  if (body.description != undefined) {
+    application.description = body.description;
   }
 
   if (application.name.length < 2 || application.name.length > 30) {
@@ -110,23 +101,25 @@ router.patch('/:applicationid', applicationMiddleware, async (req: Request, res)
   const updatedApp = await prisma.application.update({
     where: { id: application.id },
     data: {
-      name: req.body.name || application.name,
-      description: req.body.description ?? application.description,
+      name: body.name ?? application.name,
+      description: body.description ?? application.description,
       icon: icon
     }
   });
 
-  if (application.bot && (req.body.bot_public !== undefined || req.body.bot_require_code_grant !== undefined)) {
-    await prisma.bot.update({
+  let bot = application.bot ?? null;
+
+  if (bot && (body.bot_public !== undefined || body.bot_require_code_grant !== undefined)) {
+    bot = await prisma.bot.update({
       where: { id: application.id },
       data: {
-        public: req.body.bot_public ?? application.bot_public,
-        require_code_grant: req.body.bot_require_code_grant ?? application.bot_require_code_grant
-      }
+        public: body.bot_public ?? bot.public,
+        require_code_grant: body.bot_require_code_grant ?? bot.require_code_grant,
+      },
     });
   }
 
-  return res.json(OAuthService.formatApplication({ ...updatedApp, bot: application.bot }));
+  return res.json(OAuthService.formatApplication({ ...updatedApp, bot }));
 });
 
 //I don't know if this is even necessary, yolo
@@ -135,7 +128,7 @@ router.delete('/:applicationid', applicationMiddleware, async (req: Request, res
     const account = req.account;
     const application = req.application;
 
-    if (!application || application.owner.id != account.id) {
+    if (application.owner.id != account.id) {
       return res.status(404).json(errors.response_404.UNKNOWN_APPLICATION);
     }
 
@@ -154,7 +147,7 @@ router.post('/:applicationid/bot', applicationMiddleware, async (req: Request, r
     const account = req.account;
     const application = req.application;
 
-    if (!application || application.owner.id != account.id) {
+    if (application.owner.id != account.id) {
       return res.status(404).json(errors.response_404.UNKNOWN_APPLICATION);
     }
 
@@ -180,7 +173,7 @@ router.post('/:applicationid/delete', applicationMiddleware, async (req: Request
     const account = req.account;
     const application = req.application;
 
-    if (!application || application.owner.id != account.id) {
+    if (application.owner.id != account.id) {
       return res.status(404).json(errors.response_404.UNKNOWN_APPLICATION);
     }
 

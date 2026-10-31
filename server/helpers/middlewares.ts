@@ -15,6 +15,7 @@ import { prisma } from '../prisma.ts';
 import type { Account, AccountSettings } from '../types/account.ts';
 import { ChannelType } from '../types/channel.ts';
 import type { Config } from '../types/config.ts';
+import type { User } from '../types/user.ts';
 import errors from './errors.ts';
 import globalUtils from './globalutils.ts';
 import { logText } from './logger.ts';
@@ -50,26 +51,27 @@ function corsMiddleware(req: Request, res: Response, next: NextFunction) {
  * Validates request bodies for a specified Zod Schema. Useful for strictly typing our routes.
  */
 
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-function validateBody(schema: ZodType) {
+function validateBody(schema: ZodType, fieldErrors: Record<string, unknown> = {}) {
   return (req: Request, res: Response, next: NextFunction): void => {
     try {
       req.body = schema.parse(req.body);
       next();
     } catch (error) {
       if (error instanceof ZodError) {
+        const firstField = error.issues[0]?.path.join('.') ?? '';
+
+        if (Object.hasOwn(fieldErrors, firstField)) {
+          res.status(400).json(fieldErrors[firstField]);
+          return;
+        }
+
         const formattedErrors: Record<string, string> = {};
         for (const issue of error.issues) {
           const field = issue.path.join('.');
-          if (field) {
-            formattedErrors[field] = issue.message;
-          }
+          if (field) formattedErrors[field] = issue.message;
         }
 
-        res.status(400).json({
-          code: 400,
-          errors: formattedErrors,
-        });
+        res.status(400).json({ code: 400, ...formattedErrors });
         return;
       }
 
@@ -717,7 +719,7 @@ async function recipientMiddleware(req: Request, res: Response, next: NextFuncti
       return res.status(404).json(errors.response_404.UNKNOWN_USER);
     }
 
-    req.recipient = recipient;
+    req.recipient = recipient as User;
   }
 
   next();
@@ -1131,5 +1133,6 @@ export {
   staffAccessMiddleware,
   subscriptionMiddleware,
   userMiddleware,
+  validateBody,
   webhookMiddleware,
 };

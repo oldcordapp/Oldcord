@@ -4,7 +4,6 @@ import type { Request, Response } from "express";
 
 import Snowflake from '../../../helpers/snowflake.ts';
 import { prisma } from '../../../prisma.ts';
-import type { GuildSubscription } from '../../../types/guild.ts';
 
 router.get('/subscriptions', async (req: Request, res: Response) => {
   const account = req.account;
@@ -23,7 +22,7 @@ router.get('/subscriptions', async (req: Request, res: Response) => {
       user_id: sub.user_id,
       id: sub.subscription_id,
       ended: sub.ended,
-    } as GuildSubscription)));
+    })));
 });
 
 router.get('/payment-sources', (_req: Request, res: Response) => {

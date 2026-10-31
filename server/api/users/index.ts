@@ -1,15 +1,18 @@
 import type { Request, Response } from "express";
 import { Router } from 'express';
 
+import type { Channel as PrismaChannel } from "../../generated/prisma/client/client.ts";
 import dispatcher from '../../helpers/dispatcher.ts';
 import errors from '../../helpers/errors.ts';
 import globalUtils from '../../helpers/globalutils.ts';
 import { logText } from '../../helpers/logger.ts';
-import { cacheForMiddleware, friendsAndMutualGuildsMiddleware, rateLimitMiddleware, userMiddleware } from '../../helpers/middlewares.ts';
+import { cacheForMiddleware, friendsAndMutualGuildsMiddleware, rateLimitMiddleware, userMiddleware, validateBody } from '../../helpers/middlewares.ts';
 import { prisma } from '../../prisma.ts';
 import type { ConnectedAccount } from '../../types/account.ts';
-import { ChannelType } from '../../types/channel.ts';
+import { type Channel,ChannelType } from '../../types/channel.ts';
+import type { MutualGuild } from "../../types/mutualGuild.ts";
 import { RelationshipType } from '../../types/relationship.ts';
+import { CreatePrivateChannelRequest } from "../../types/requests/createPrivateChannelRequest.ts";
 import type { User } from '../../types/user.ts';
 import { PUBLIC_USER_SELECT } from '../services/accountService.ts';
 import me from './me/index.js';
@@ -24,6 +27,12 @@ router.get('/:userid', userMiddleware, friendsAndMutualGuildsMiddleware, cacheFo
   return res.status(200).json(globalUtils.miniUserObject(req.user));
 });
 
+const recipientFieldErrors = {
+  recipients: errors.response_400.INVALID_RECIPIENTS,
+  recipient_id: errors.response_400.INVALID_RECIPIENTS,
+  recipient: errors.response_400.INVALID_RECIPIENTS,
+};
+
 //new dm system / group dm system
 router.post(
   '/:userid/channels',
@@ -31,30 +40,14 @@ router.post(
   rateLimitMiddleware(
     "createPrivateChannel",
   ),
+  validateBody(CreatePrivateChannelRequest, recipientFieldErrors),
   async (req: Request, res: Response) => {
     try {
-      let recipients = req.body.recipients;
+      const { recipients } = req.body as CreatePrivateChannelRequest;
       const account = req.account;
 
-      if (req.body.recipient_id) {
-        recipients = [req.body.recipient_id];
-      } else if (req.body.recipient) {
-        recipients = [req.body.recipient];
-      }
-
-      if (!recipients) {
-        return res.status(400).json(errors.response_400.INVALID_RECIPIENTS);
-      }
-
-      if (recipients.length > 9) {
-        return res.status(400).json({
-          code: 400,
-          message: 'Too many recipients. (max: 10)',
-        });
-      }
-
       let validRecipientIDs: string[] = [];
-      
+
       const map = {} as Record<string, User>;
 
       validRecipientIDs.push(account.id);
@@ -85,9 +78,9 @@ router.post(
         validRecipientIDs.push(recipient);
       }
 
-      let channel: any = null;
+      let channel: PrismaChannel | Channel | null = null;
       let type = validRecipientIDs.length > 2 ? ChannelType.GROUPDM : ChannelType.DM;
-      
+
       if (type == ChannelType.DM) {
         const otherUserId = validRecipientIDs.find(id => id !== account.id);
 
@@ -129,18 +122,30 @@ router.post(
         type = validRecipientIDs.length > 2 ? ChannelType.GROUPDM : ChannelType.DM;
       }
 
-      channel ??= await globalUtils.createChannel({
-        guildId: null,
-        name: null,
-        type: type,
-        position: 0,
-        recipientIds: validRecipientIDs,
-        ownerId: account.id
-      });
+      if (!channel) {
+        // eslint-disable-next-line @typescript-eslint/no-confusing-void-expression
+        const created = globalUtils.createChannel({
+          guildId: null,
+          name: null,
+          type,
+          position: 0,
+          recipientIds: validRecipientIDs,
+          ownerId: account.id,
+        });
 
-      const pChannel = globalUtils.personalizeChannelObject(req, channel);
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+        if (created) {
+            channel = created;
+        }
+      }
 
-      if (type == ChannelType.GROUPDM) await globalUtils.pingPrivateChannel(channel);
+      if (!channel) {
+        return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+      }
+
+      const pChannel = globalUtils.personalizeChannelObject(req, channel as unknown as Channel);
+
+      if (type == ChannelType.GROUPDM) await globalUtils.pingPrivateChannel(channel as unknown as Channel);
       else await dispatcher.dispatchEventTo(account.id, 'CHANNEL_CREATE', pChannel);
 
       return res.status(200).json(pChannel);
@@ -156,7 +161,24 @@ router.get('/:userid/profile', userMiddleware, friendsAndMutualGuildsMiddleware,
   try {
     const account = req.account;
     const user = req.user;
-    const ret: any = {};
+    const ret: {
+      mutual_guilds?: MutualGuild[];
+      mutual_friends?: User[];
+      user?: User;
+      connected_accounts?: ConnectedAccount[];
+      premium_since?: string;
+      premium_type?: number;
+      user_profile?: {
+        accent_color: number;
+        banner: string;
+        bio: string;
+        emoji: null;
+        popout_animation_particle_type: null;
+        profile_effect: null;
+        pronouns: string;
+        theme_colors: string[];
+      }
+    } = {};
 
     const guilds = await prisma.guild.findMany({
       where: {
@@ -173,12 +195,11 @@ router.get('/:userid/profile', userMiddleware, friendsAndMutualGuildsMiddleware,
 
     const sharedGuilds = guilds.filter(
       (guild) =>
-        guild.members != null &&
         guild.members.length > 0 &&
         guild.members.some((member) => member.user_id === account.id),
     );
 
-    const mutualGuilds: any = [];
+    const mutualGuilds: MutualGuild[] = [];
 
     for (const sharedGuild of sharedGuilds) {
       const id = sharedGuild.id;
@@ -191,7 +212,7 @@ router.get('/:userid/profile', userMiddleware, friendsAndMutualGuildsMiddleware,
       mutualGuilds.push({
         id: id,
         nick: nick,
-        roles: member.roles,
+        roles: member.roles as string[],
       });
     }
 
@@ -211,9 +232,9 @@ router.get('/:userid/profile', userMiddleware, friendsAndMutualGuildsMiddleware,
             type: RelationshipType.FRIEND
           }
         }
-    },
-    select: PUBLIC_USER_SELECT
-  });
+      },
+      select: PUBLIC_USER_SELECT
+    });
 
     ret.mutual_friends = sharedFriendsRaw.map(friend =>
       globalUtils.miniUserObject(friend as User)
@@ -248,10 +269,10 @@ router.get('/:userid/profile', userMiddleware, friendsAndMutualGuildsMiddleware,
     ret.user = globalUtils.miniUserObject(user);
 
     if (account.id !== user.id) {
-       ret.user.flags = user.public_flags;
+      ret.user.flags = user.public_flags;
     }
 
-    ret.connected_accounts = connectedAccounts;
+    ret.connected_accounts = connectedAccounts as unknown as ConnectedAccount[];
     ret.premium_since = new Date().toISOString();
 
     // v9 responses
@@ -312,7 +333,7 @@ router.get('/:userid/relationships', userMiddleware, cacheForMiddleware(60 * 5, 
       },
       select: PUBLIC_USER_SELECT
     });
-    
+
     return res.status(200).json(mutualFriends);
   } catch (error) {
     logText(error, 'error');

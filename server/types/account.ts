@@ -38,7 +38,7 @@ export interface ChannelOverride {
     flags: number;
     message_notifications: number;
     muted: boolean;
-    mute_config: MuteConfig;
+    mute_config?: MuteConfig;
 };
 
 export interface GuildSettings {
@@ -49,7 +49,7 @@ export interface GuildSettings {
     message_notifications: number;
     mobile_push: boolean;
     muted: boolean;
-    mute_config: MuteConfig;
+    mute_config?: MuteConfig;
     notify_highlights: number;
     suppress_everyone: boolean;
     suppress_roles: boolean;

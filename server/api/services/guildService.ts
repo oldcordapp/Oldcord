@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-non-null-assertion */
 /* eslint-disable @typescript-eslint/no-unsafe-enum-assignment */
 import { type Channel as PrismaChannel,Prisma } from '../../generated/prisma/client/client.ts';
 import dispatcher from "../../helpers/dispatcher.ts";
@@ -7,6 +8,7 @@ import lazyRequest from "../../helpers/lazyRequest.ts";
 import { logText } from "../../helpers/logger.ts";
 import { deconstruct, generate } from "../../helpers/snowflake.ts";
 import { prisma } from "../../prisma.ts";
+import type { Account } from '../../types/account.ts';
 import { ChannelType } from "../../types/channel.ts";
 import type { Emoji } from '../../types/emoji.ts';
 import { type Guild, GuildFeature, type GuildSubscription, GuildVerificationLevel, type GuildWidget } from "../../types/guild.js";
@@ -669,7 +671,7 @@ export const GuildService = {
                 channels: result.createdChannels.map((c) => ChannelService._formatChannelObjectSimple(c)),
                 mfa_level: 0,
                 members: [{
-                    user: globalUtils.miniUserObject(owner),
+                    user: globalUtils.miniUserObject(owner as Account),
                     nick: null,
                     roles: [],
                     joined_at: date,
@@ -678,7 +680,7 @@ export const GuildService = {
                 }],
                 presences: [
                     globalUtils.getUserPresence({
-                        user: globalUtils.miniUserObject(owner),
+                        user: globalUtils.miniUserObject(owner as Account),
                         nick: null,
                         roles: [],
                         joined_at: new Date().toISOString(),
@@ -819,7 +821,7 @@ export const GuildService = {
 
                 return MessageService.formatMessage(
                     row,
-                    author,
+                    author as User,
                     mentions as User[],
                     mentions_data.mention_roles,
                     [],
@@ -939,7 +941,6 @@ export const GuildService = {
             }
 
             return {
-                // eslint-disable-next-line @typescript-eslint/no-non-null-assertion, @typescript-eslint/no-unnecessary-type-assertion
                 channel_id: rows[0].channel_id!,
                 enabled: rows[0].enabled,
             };
@@ -964,7 +965,6 @@ export const GuildService = {
 
             return {
                 enabled: updatedWidget.enabled,
-                // eslint-disable-next-line @typescript-eslint/no-non-null-assertion, @typescript-eslint/no-unnecessary-type-assertion
                 channel_id: updatedWidget.channel_id!
             };
         } catch (error) {

@@ -1,7 +1,7 @@
 import type { RateLimitInfo } from 'express-rate-limit';
 
 import type { Account } from '../account.ts';
-import type { Application } from '../application.ts';
+import type { Application as BotApplication } from '../application.ts';
 import type { Channel } from '../channel.ts';
 import type { Guild, GuildSubscription } from '../guild.ts';
 import type { Invite } from '../invite.ts';
@@ -23,7 +23,7 @@ declare global {
       account: Account;
       member: Member;
       role: Role;
-      application: Application;
+      application: BotApplication;
       fingerprint: string;
       is_staff: boolean;
       apiVersion: number;

@@ -4,9 +4,11 @@ import dispatcher from '../../helpers/dispatcher.ts';
 import errors from '../../helpers/errors.ts';
 import globalUtils from '../../helpers/globalutils.ts';
 import { logText } from '../../helpers/logger.ts';
-import { cacheForMiddleware, userMiddleware } from '../../helpers/middlewares.ts';
+import { cacheForMiddleware, userMiddleware, validateBody } from '../../helpers/middlewares.ts';
 import type { Account } from '../../types/account.ts';
 import { RelationshipType } from '../../types/relationship.ts';
+import { RelationshipUpdateRequest } from '../../types/requests/relationshipUpdateRequest.ts';
+import { SendFriendRequestRequest } from '../../types/requests/sendFriendRequestRequest.ts';
 import { AccountService } from '../services/accountService.ts';
 import { RelationshipService } from '../services/relationshipService.ts';
 
@@ -22,7 +24,7 @@ router.get('/', cacheForMiddleware(60 * 5, "private", false), async (req: Reques
 
     const relationships = await RelationshipService.getRelationshipsByUserId(account.id);
     
-    return res.status(200).json(relationships ?? []);
+    return res.status(200).json(relationships);
   } catch (error) {
     logText(error, 'error');
 
@@ -78,11 +80,11 @@ router.delete('/:userid', userMiddleware, async (req: Request, res: Response) =>
   }
 });
 
-router.put('/:userid', userMiddleware, async (req: Request, res: Response) => {
+router.put('/:userid', userMiddleware, validateBody(RelationshipUpdateRequest), async (req: Request, res: Response) => {
   try {
     const account = req.account;
     const user = req.user;
-    const bodyType = req.body.type;
+    const { type: bodyType } = req.body as RelationshipUpdateRequest;
 
     if (account.bot || user.bot) {
       return res.status(403).json(errors.response_403.BOTS_CANNOT_HAVE_FRIENDS);
@@ -141,10 +143,10 @@ router.put('/:userid', userMiddleware, async (req: Request, res: Response) => {
   }
 });
 
-router.post('/', async (req: Request, res: Response) => {
+router.post('/', validateBody(SendFriendRequestRequest), async (req: Request, res: Response) => {
   try {
     const account = req.account;
-    const { email, username, discriminator } = req.body;
+    const { email, username, discriminator } = req.body as SendFriendRequestRequest;
 
     if (account.bot) {
       return res.status(403).json(errors.response_403.BOTS_CANNOT_HAVE_FRIENDS);
@@ -156,13 +158,13 @@ router.post('/', async (req: Request, res: Response) => {
       targetUser = await AccountService.getByEmail(email);
 
       // for privacy reasons, if they have email frs off, dont respond with anything meaningful
-      if (targetUser && targetUser.settings?.allow_email_friend_request === false) {
+      if (targetUser?.settings.allow_email_friend_request === false) {
         return res.status(404).json(errors.response_404.UNKNOWN_USER);
       }
     } else if (username && discriminator) {
-      const tag = `${username}#${discriminator.toString().padStart(4, '0')}`;
+      const tag = `${username}#${discriminator.padStart(4, '0')}`;
 
-      targetUser = await AccountService.getByTag(tag);
+      targetUser = await AccountService.getByTag(tag) as Account;
     } else {
       return res.status(400).json({
         code: 400,

@@ -9,7 +9,6 @@ import { MessageService } from '../api/services/messageService.ts';
 import ctx from '../context.ts';
 import { prisma } from '../prisma.ts';
 import type { Account } from '../types/account.ts';
-import type { Bot } from '../types/bot.ts';
 import { type Channel, ChannelType, type PermissionOverwrite } from '../types/channel.ts';
 import type { Config } from '../types/config.ts';
 import type { Emoji } from '../types/emoji.ts';
@@ -1059,17 +1058,6 @@ const globalUtils = {
       public_flags: user.public_flags ?? undefined,
     };
   },
-  miniBotObject: (bot: Account | Bot): Bot => {
-    delete bot.token;
-
-    return {
-      avatar: bot.avatar,
-      username: bot.username,
-      discriminator: bot.discriminator,
-      id: bot.id,
-      bot: true,
-    };
-  },
   getChannelMessages: async (
     channel_id: string,
     requester_id: string,
@@ -1264,7 +1252,6 @@ export const {
   personalizeMessageObject,
   personalizeChannelObject,
   miniUserObject,
-  miniBotObject,
 } = globalUtils;
 
 export default globalUtils;

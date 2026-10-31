@@ -3,6 +3,9 @@ import { Router } from 'express';
 
 import errors from '../../helpers/errors.js';
 import { logText } from '../../helpers/logger.ts';
+import { validateBody } from "../../helpers/middlewares.ts";
+import { OAuthAuthorizeRequest } from "../../types/requests/oauthAuthorizeRequest.ts";
+import { ApiError } from "../errors/apiError.ts";
 import { OAuthService } from '../services/oauthService.ts';
 import applications from './applications.js';
 import tokens from './tokens.ts';
@@ -37,9 +40,9 @@ router.get('/authorize', async (req: Request, res: Response) => {
     );
 
     return res.status(200).json(oauthDetails);
-  } catch (err: any) {
-    if (err.status) {
-      return res.status(err.status).json({ code: err.status, message: err.error });
+  } catch (err) {
+    if (err instanceof ApiError)  {
+      return res.status(err.status).json(err.msg.message);
     }
     
     logText(err, 'error');
@@ -47,11 +50,12 @@ router.get('/authorize', async (req: Request, res: Response) => {
   }
 });
 
-router.post('/authorize', async (req: Request, res: Response) => {
+router.post('/authorize', validateBody(OAuthAuthorizeRequest), async (req: Request, res: Response) => {
   try {
     const { client_id } = req.query;
-    const { guild_id, bot_guild_id } = req.body;
-    const targetGuildId = bot_guild_id || guild_id;
+    const { guild_id, bot_guild_id } = req.body as OAuthAuthorizeRequest;
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    const targetGuildId = (bot_guild_id ?? guild_id)!;
     const account = req.account;
 
     const result = await OAuthService.authorizeBotToGuild(client_id as string, targetGuildId, account.id);
@@ -61,11 +65,11 @@ router.post('/authorize', async (req: Request, res: Response) => {
     }
     
     return res.json({ 
-      location: `${req.protocol}://${req.get('host')}/oauth2/authorized` 
+      location: `${req.protocol}://${req.get('host') ?? "localhost"}/oauth2/authorized` 
     });
-  } catch (err: any) {
-    if (err.status) {
-      return res.status(err.status).json({ error: err.error });
+  } catch (err: unknown) {
+    if (err instanceof ApiError) {
+      return res.status(err.status).json(err.msg.message);
     }
     
     logText(err, 'error');

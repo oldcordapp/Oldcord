@@ -9,6 +9,7 @@ import globalUtils from "../../helpers/globalutils.ts";
 import { logText } from "../../helpers/logger.ts";
 import { generate } from "../../helpers/snowflake.ts";
 import { prisma } from "../../prisma.ts";
+import type { Account } from "../../types/account.ts";
 import { type Channel, ChannelType, type PermissionOverwrite } from "../../types/channel.ts";
 import type { Invite } from "../../types/invite.ts";
 import type { User } from "../../types/user.ts";
@@ -35,7 +36,7 @@ export const ChannelService = {
                     const recipientIds = [dmInfo.user1, dmInfo.user2].filter(Boolean);
                     const rawAccounts = await AccountService.getByIds(recipientIds);
 
-                    privChannel.recipients = rawAccounts.map(u => globalUtils.miniUserObject(u));
+                    privChannel.recipients = rawAccounts.map(u => globalUtils.miniUserObject(u as Account));
                 }
             }
 
@@ -51,7 +52,7 @@ export const ChannelService = {
                     privChannel.icon = groupInfo.icon;
                     privChannel.name = groupInfo.name;
                     privChannel.owner_id = groupInfo.owner_id;
-                    privChannel.recipients = rawAccounts.map(u => globalUtils.miniUserObject(u));
+                    privChannel.recipients = rawAccounts.map(u => globalUtils.miniUserObject(u as Account));
                 }
             }
 
@@ -126,7 +127,7 @@ export const ChannelService = {
                 const user = await AccountService.getById(recipient);
 
                 if (user) {
-                    recipientUsers.push(globalUtils.miniUserObject(user));
+                    recipientUsers.push(globalUtils.miniUserObject(user as Account));
                 }
 
             } else {

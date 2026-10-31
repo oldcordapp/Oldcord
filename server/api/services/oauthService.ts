@@ -242,6 +242,7 @@ export const OAuthService = {
             return {
                 id: app.id,
                 name: app.name,
+                bot: app.bot ? { ...app.bot, bot: true } : undefined,
                 icon: app.icon,
                 description: app.description,
                 redirect_uris: [],

@@ -55,7 +55,7 @@ router.delete(
       const auditChanges = [
         { key: 'code', old_value: invite.code },
         { key: 'channel_id', old_value: invite.channel.id },
-        { key: 'inviter_id', old_value: invite.inviter.id },
+        { key: 'inviter_id', old_value: invite.inviter?.id },
         { key: 'max_uses', old_value: invite.max_uses },
         { key: 'uses', old_value: invite.uses }
       ];

@@ -87,7 +87,7 @@ export const MessageService = {
         });
 
         const mentionAccounts = await AccountService.getByIds(Array.from(allMentionIds));
-        const accountMap = new Map(mentionAccounts.map(a => [a.id, globalUtils.miniUserObject(a)]));
+        const accountMap = new Map(mentionAccounts.map(a => [a.id, globalUtils.miniUserObject(a as Account)]));
 
         return messages.map((msg) => {
             const isWebhook = (msg.author_id.includes('WEBHOOK_'));
@@ -180,7 +180,7 @@ export const MessageService = {
 
             const mentionsData = parseMentions(message.content || "");
             const mentionAccounts = await AccountService.getByIds(mentionsData.mentions);
-            const mentions = mentionAccounts.map(acc => globalUtils.miniUserObject(acc));
+            const mentions = mentionAccounts.map(acc => globalUtils.miniUserObject(acc as Account));
             const reactions = typeof message.reactions === 'string'
                 ? JSON.parse(message.reactions)
                 : (message.reactions ?? []);
@@ -222,7 +222,7 @@ export const MessageService = {
 
             //DEBUG THIS FIRST DEBUG DEBUG
             const mentionAccounts = await AccountService.getByIds(mentionsData.mentions);
-            const mentions = mentionAccounts.map(acc => globalUtils.miniUserObject(acc));
+            const mentions = mentionAccounts.map(acc => globalUtils.miniUserObject(acc as Account));
             const reactions = typeof message.reactions === 'string'
                 ? JSON.parse(message.reactions)
                 : (message.reactions ?? []);
@@ -346,7 +346,7 @@ export const MessageService = {
 
             const mentionedAccounts = await AccountService.getByIds(Array.from(mentionIds));
             const accountMap = new Map(
-                mentionedAccounts.map(a => [a.id, globalUtils.miniUserObject(a)])
+                mentionedAccounts.map(a => [a.id, globalUtils.miniUserObject(a as Account)])
             );
 
             const finalMessages: Message[] = [];
@@ -564,13 +564,11 @@ export const MessageService = {
                     };
                 }
             } else {
-                author = createdMessage.author
-                    ? globalUtils.miniUserObject(createdMessage.author as User)
-                    : { id: '456226577798135808', avatar: null, username: 'Deleted User', discriminator: '0000', bot: false };
+                author = globalUtils.miniUserObject(createdMessage.author as User);
             }
 
             const mentionAccounts = await AccountService.getByIds(mentionsData.mentions);
-            const mentions = mentionAccounts.map(acc => globalUtils.miniUserObject(acc));
+            const mentions = mentionAccounts.map(acc => globalUtils.miniUserObject(acc as Account));
 
             const formattedMsg = this.formatMessage(
                 createdMessage,

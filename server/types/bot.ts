@@ -3,10 +3,10 @@ export interface Bot {
     username: string;
     discriminator: string;
     avatar: string | null;
-    bot: boolean;
+    bot?: boolean;
     webhook?: boolean;
-    token?: string;
-    application_id?: string;
-    public?: boolean | null;
-    require_code_grant?: boolean | null;
+    token: string;
+    application_id: string;
+    public: boolean;
+    require_code_grant: boolean;
 };

@@ -2,14 +2,17 @@ import type { Request, Response } from "express";
 import { Router } from 'express';
 
 import ctx from '../../../context.ts';
+import type { InputJsonValue } from "../../../generated/prisma/client/internal/prismaNamespace.ts";
 import dispatcher from '../../../helpers/dispatcher.ts';
 import errors from '../../../helpers/errors.ts';
 import globalUtils from '../../../helpers/globalutils.ts';
 import lazyRequest from '../../../helpers/lazyRequest.ts';
 import { logText } from '../../../helpers/logger.ts';
-import { guildMiddleware, rateLimitMiddleware } from '../../../helpers/middlewares.ts';
+import { guildMiddleware, rateLimitMiddleware, validateBody } from '../../../helpers/middlewares.ts';
 import { cacheForMiddleware } from '../../../helpers/middlewares.ts';
 import { prisma } from '../../../prisma.ts';
+import type { GuildSettings } from "../../../types/account.ts";
+import { UserGuildSettingsUpdateRequest } from "../../../types/requests/userGuildSettingsUpdateRequest.ts";
 
 const router = Router();
 
@@ -76,21 +79,21 @@ router.delete(
 router.patch(
   '/:guildid/settings',
   guildMiddleware,
-  rateLimitMiddleware(
-    "updateUsersGuildSettings"
-  ),
+  rateLimitMiddleware('updateUsersGuildSettings'),
+  validateBody(UserGuildSettingsUpdateRequest),
   async (req: Request, res: Response) => {
     try {
       const user = req.account;
       const guild = req.guild;
+      const body = req.body as UserGuildSettingsUpdateRequest;
 
       const userData = await prisma.user.findUnique({
         where: { id: user.id },
-        select: { guild_settings: true }
+        select: { guild_settings: true },
       });
 
-      const allSettings = (userData?.guild_settings as any[]) || [];
-      let guildSettings = allSettings.find((x: any) => x.guild_id === guild.id);
+      const allSettings = (userData?.guild_settings ?? []) as unknown as GuildSettings[];
+      let guildSettings = allSettings.find((x) => x.guild_id === guild.id);
 
       if (!guildSettings) {
         guildSettings = {
@@ -100,42 +103,45 @@ router.patch(
           suppress_everyone: false,
           mobile_push: false,
           channel_overrides: [],
+          flags: 0,
+          hide_muted_channels: false,
+          notify_highlights: 0,
+          suppress_roles: false,
+          version: 6 //??
         };
         allSettings.push(guildSettings);
       }
 
-      const fields = ['muted', 'suppress_everyone', 'message_notifications', 'mobile_push'];
+      if (body.muted !== undefined) guildSettings.muted = body.muted;
+      if (body.suppress_everyone !== undefined) guildSettings.suppress_everyone = body.suppress_everyone;
+      if (body.mobile_push !== undefined) guildSettings.mobile_push = body.mobile_push;
+      if (body.message_notifications !== undefined) {
+        guildSettings.message_notifications = body.message_notifications;
+      }
 
-      fields.forEach(field => {
-        if (req.body[field] !== undefined) {
-          guildSettings[field] = req.body[field];
-        }
-      });
-
-      if (req.body.channel_overrides) {
+      if (body.channel_overrides) {
         if (!Array.isArray(guildSettings.channel_overrides)) {
           guildSettings.channel_overrides = [];
         }
 
-        for (const [id, override] of Object.entries(req.body.channel_overrides) as [string, any][]) {
-          let channelObj = guildSettings.channel_overrides.find((x: any) => x.channel_id === id);
+        for (const [id, override] of Object.entries(body.channel_overrides)) {
+          let channelObj = guildSettings.channel_overrides.find((x) => x.channel_id === id);
 
           if (!channelObj) {
-            channelObj = { channel_id: id };
+            channelObj = { channel_id: id, muted: false, collapsed: false, flags: 0, message_notifications: 0 };
             guildSettings.channel_overrides.push(channelObj);
           }
 
           if (override.muted !== undefined) channelObj.muted = override.muted;
-          if (override.message_notifications !== undefined)
+          if (override.message_notifications !== undefined) {
             channelObj.message_notifications = override.message_notifications;
+          }
         }
       }
 
       await prisma.user.update({
         where: { id: user.id },
-        data: {
-          guild_settings: allSettings
-        }
+        data: { guild_settings: allSettings as unknown as InputJsonValue },
       });
 
       await dispatcher.dispatchEventTo(user.id, 'USER_GUILD_SETTINGS_UPDATE', guildSettings);
@@ -150,7 +156,7 @@ router.patch(
 );
 
 router.get('/premium/subscriptions', cacheForMiddleware(60 * 5, "private", false), async (req: Request, res: Response) => {
-  if (ctx.config!.instance.flags.includes("INFINITE_BOOSTS")) {
+  if (ctx.config?.instance.flags.includes("INFINITE_BOOSTS")) {
     return res.status(200).json([]);
   }
 
@@ -173,7 +179,7 @@ router.get('/premium/subscriptions', cacheForMiddleware(60 * 5, "private", false
     })));
 });
 
-router.get('/premium/subscriptions/cooldown', async (_req: Request, res: Response) => {
+router.get('/premium/subscriptions/cooldown', (_req: Request, res: Response) => {
   return res.status(200).json({
     ends_at: null,
   });

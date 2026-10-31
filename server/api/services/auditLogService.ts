@@ -4,6 +4,7 @@ import dispatcher from "../../helpers/dispatcher.ts";
 import globalUtils from "../../helpers/globalutils.ts";
 import Snowflake from "../../helpers/snowflake.ts";
 import { prisma } from "../../prisma.ts";
+import type { Account } from "../../types/account.ts";
 import { type AuditLogChange, type AuditLogEntry, type AuditLogOptions } from "../../types/auditlog.ts";
 import type { Bot } from "../../types/bot.ts";
 import type { User } from "../../types/user.ts";
@@ -154,8 +155,8 @@ export const AuditLogService = {
                 changes: e.changes as unknown as AuditLogChange[],
                 options: e.options as unknown as AuditLogOptions
             })),
-            users: usersResponse.map(u => globalUtils.miniUserObject(u)),
-            webhooks: webhooksResponse,
+            users: usersResponse.map(u => globalUtils.miniUserObject(u as Account)),
+            webhooks: webhooksResponse as Bot[],
             integrations: []
         };
     }
