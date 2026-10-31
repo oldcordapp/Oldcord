@@ -2,7 +2,7 @@ import dispatcher from "../../helpers/dispatcher.ts";
 import globalUtils from "../../helpers/globalutils.ts";
 import { logText } from "../../helpers/logger.ts";
 import { prisma } from "../../prisma.ts";
-import type { AccountSettings } from "../../types/account.ts";
+import type { Account, AccountSettings } from "../../types/account.ts";
 import { type Relationship,RelationshipType } from "../../types/relationship.ts";
 import type { User } from "../../types/user.ts";
 import { GuildService } from "./guildService.ts";
@@ -43,6 +43,7 @@ export const RelationshipService = {
 
                 result.push({
                     id: otherUser.id,
+                    // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-assignment
                     type: type,
                     user: globalUtils.miniUserObject(otherUser as User)
                 });
@@ -57,6 +58,7 @@ export const RelationshipService = {
 
     async modifyRelationship(userId: string, targetId: string, type: number): Promise<boolean> {
         try {
+            // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-comparison
             if (type === RelationshipType.NONE) {
                 await prisma.relationship.deleteMany({
                     where: {
@@ -121,15 +123,16 @@ export const RelationshipService = {
         ]);
 
         if (!account || !target) {
-            throw { status: 404, message: 'User not found' };
+            return { status: 404, message: 'User not found' };
         }
 
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-comparison
         if (existingRel && existingRel.type !== RelationshipType.NONE) {
-            throw { status: 403, message: 'Failed to send friend request' };
+            return { status: 403, message: 'Failed to send friend request' };
         }
 
         const targetSettings = target.settings as AccountSettings;
-        const flags = targetSettings?.friend_source_flags;
+        const flags = targetSettings.friend_source_flags;
 
         if (flags && !flags.all) {
             let authorized = false;
@@ -162,14 +165,14 @@ export const RelationshipService = {
             }
 
             if (!authorized) {
-                throw { status: 403, message: 'Failed to send friend request' };
+                return { status: 403, message: 'Failed to send friend request' };
             }
         }
 
         await this.addRelationship(accountId, targetId, RelationshipType.INCOMING_FR);
 
-        const miniAccount = globalUtils.miniUserObject(account as any);
-        const miniTarget = globalUtils.miniUserObject(target as any);
+        const miniAccount = globalUtils.miniUserObject(account as unknown as Account);
+        const miniTarget = globalUtils.miniUserObject(target as unknown as Account);
 
         await Promise.all([
             dispatcher.dispatchEventTo(accountId, 'RELATIONSHIP_ADD', {
@@ -179,5 +182,9 @@ export const RelationshipService = {
                 id: account.id, type: RelationshipType.INCOMING_FR, user: miniAccount
             })
         ]);
+
+        return {
+            status: 200
+        }
     }
 };

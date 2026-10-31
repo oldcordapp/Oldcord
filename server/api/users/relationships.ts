@@ -127,7 +127,11 @@ router.put('/:userid', userMiddleware, async (req: Request, res: Response) => {
       return res.status(204).send();
     }
 
-    await RelationshipService.handleFriendRequest(account.id, user.id);
+    const result = await RelationshipService.handleFriendRequest(account.id, user.id);
+
+    if (result.status !== 200) {
+      return res.status(result.status).json(result);
+    }
 
     return res.status(204).send();
   } catch (error) {

@@ -32,6 +32,7 @@ export const DatabaseService = {
                     id: defaultId,
                     name: 'Oldcord Official',
                     owner_id: defaultId,
+                    region: 'everything',
                     creation_date: new Date().toISOString(),
                 }
             });
@@ -82,5 +83,5 @@ export const DatabaseService = {
     }
 };
 
-//npx prisma generate
-//npx prisma db push
+//npx prisma7 generate
+//npx prisma7 db push

@@ -530,7 +530,8 @@ const globalUtils = {
         await tx.groupChannel.create({
           data: {
             id: channel_id,
-            owner_id: ownerId,
+            // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+            owner_id: ownerId!, //Group channels should never not have an owner
             name: name ?? '',
             recipients: recipientIds,
           },
@@ -540,7 +541,7 @@ const globalUtils = {
       const baseResponse: Channel = {
         id: dbChannel.id,
         // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-assignment
-        type: dbChannel.type as ChannelType,
+        type: dbChannel.type,
         last_message_id: dbChannel.last_message_id,
         guild_id: null,
       };
@@ -902,7 +903,7 @@ const globalUtils = {
           // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-assignment
           ...private_channel,
           // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-assignment
-          type: private_channel.type ?? 0,
+          type: private_channel.type,
           name: private_channel.name ?? undefined,
           position: private_channel.position ?? undefined,
           nsfw: private_channel.nsfw ?? undefined,
@@ -913,20 +914,20 @@ const globalUtils = {
             private_channel.permission_overwrites as unknown as PermissionOverwrite[],
           recipients: private_channel.recipients.map((user) => ({
             ...user,
-            username: user.username ?? 'Deleted User',
-            discriminator: user.discriminator ?? '0000',
+            username: user.username,
+            discriminator: user.discriminator,
             avatar: user.avatar ?? null,
             bot: user.bot ?? false,
-            premium: user.premium ?? false,
-            flags: user.flags ?? 0,
+            premium: user.premium,
+            flags: user.flags,
           })),
         };
 
         await dispatcher.dispatchEventTo(
           recipient_id,
           'CHANNEL_CREATE',
-          function (socket: WebSocket) {
-            return globalUtils.personalizeChannelObject(socket, formattedChannel);
+          function (session: Session) {
+            return globalUtils.personalizeChannelObject(session.socket, formattedChannel);
           },
         );
       }
@@ -1109,7 +1110,7 @@ const globalUtils = {
           uniqueUserIds.add(msg.author_id);
         }
 
-        const { mentions } = parseMentions(msg.content ?? '');
+        const { mentions } = parseMentions(msg.content);
 
         mentions.forEach((id) => uniqueUserIds.add(id));
       });
@@ -1123,7 +1124,7 @@ const globalUtils = {
 
       const finalMessages = await Promise.all(
         messages.map(async (msg) => {
-          const currentAuthorId = msg.author_id ?? '';
+          const currentAuthorId = msg.author_id;
           const isWebhook: boolean = currentAuthorId.startsWith('WEBHOOK_');
 
           let author = null;
@@ -1171,8 +1172,8 @@ const globalUtils = {
             };
           }
 
-          const { mentions: mentionIds, mention_roles } = parseMentions(msg.content ?? '');
-          const mentions = mentionIds.map((id) => userMap.get(id)).filter(Boolean);
+          const { mentions: mentionIds, mention_roles } = parseMentions(msg.content);
+          const mentions = mentionIds.map((id) => userMap.get(id)).filter(Boolean).filter(x => x !== undefined);
 
           let reactions: Reaction[] = [];
           if (typeof msg.reactions === 'string') {
@@ -1217,8 +1218,8 @@ const globalUtils = {
 
           return MessageService.formatMessage(
             msg,
-            author,
-            mentions,
+            globalUtils.miniUserObject(author as User),
+            mentions as User[],
             mention_roles,
             reactions,
             isWebhook,

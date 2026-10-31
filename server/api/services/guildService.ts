@@ -1,5 +1,5 @@
-import type WebSocket from 'ws';
-
+/* eslint-disable @typescript-eslint/no-unsafe-enum-assignment */
+import { type Channel as PrismaChannel,Prisma } from '../../generated/prisma/client/client.ts';
 import dispatcher from "../../helpers/dispatcher.ts";
 import errors from "../../helpers/errors.ts";
 import globalUtils, { parseMentions } from "../../helpers/globalutils.ts";
@@ -8,18 +8,47 @@ import { logText } from "../../helpers/logger.ts";
 import { deconstruct, generate } from "../../helpers/snowflake.ts";
 import { prisma } from "../../prisma.ts";
 import { ChannelType } from "../../types/channel.ts";
-import { type Guild, GuildFeature, type GuildSubscription, type GuildWidget } from "../../types/guild.js";
+import type { Emoji } from '../../types/emoji.ts';
+import { type Guild, GuildFeature, type GuildSubscription, GuildVerificationLevel, type GuildWidget } from "../../types/guild.js";
 import type { Invite } from "../../types/invite.ts";
+import type { Member } from '../../types/member.ts';
 import { MessageType } from "../../types/message.ts";
 import type { Role } from "../../types/role.ts";
 import type { Session } from "../../types/session.ts";
-import { AccountService, PUBLIC_USER_SELECT } from "./accountService.ts";
+import type { User } from '../../types/user.ts';
+import { ApiError } from '../errors/apiError.ts';
+import { AccountService } from "./accountService.ts";
 import { ChannelService } from "./channelService.ts";
 import { MessageService } from "./messageService.ts";
 import { UploadService } from "./uploadService.ts";
 
+export const guildInclude = {
+    roles: true,
+    channels: true,
+    members: { select: { user: true, deaf: true, mute: true, nick: true, roles: true, joined_at: true, user_id: true } },
+    webhooks: { select: { creator: true, id: true, guild_id: true, channel_id: true, avatar: true, name: true } }
+} satisfies Prisma.GuildInclude;
+
+type GuildSelectPayload = Prisma.GuildGetPayload<{ include: typeof guildInclude }>;
+
+const EXTENSIONS_BY_TYPE = new Map<string, string[]>([
+    ['image', ['.png', '.jpg', '.jpeg', '.gif', '.webp']],
+    ['video', ['.mp4', '.mov', '.webm']],
+    ['sound', ['.mp3', '.ogg', '.wav']],
+]);
+
+const hasAttachmentWithExtension = (extensions: string[]): Prisma.MessageWhereInput => ({
+    attachments: {
+        some: {
+            OR: extensions.map((ext) => ({
+                filename: { endsWith: ext, mode: 'insensitive' as const }
+            }))
+        }
+    }
+});
+
 export const GuildService = {
-    _formatResponse(guild: any): Guild {
+    _formatResponse(guild: GuildSelectPayload): Guild {
         return {
             id: guild.id,
             name: guild.name || "",
@@ -30,25 +59,25 @@ export const GuildService = {
             region: guild.region || "us-central",
             afk_channel_id: guild.afk_channel_id,
             afk_timeout: guild.afk_timeout || 300,
-            verification_level: guild.verification_level || 0,
+            verification_level: guild.verification_level || GuildVerificationLevel.None,
             default_message_notifications: guild.default_message_notifications || 0,
             explicit_content_filter: guild.explicit_content_filter || 0,
             mfa_level: guild.mfa_level || 0,
             application_id: null,
             system_channel_id: guild.system_channel_id,
-            roles: (guild.roles || []).map((role: any) => {
+            roles: guild.roles.map((role) => {
                 return {
-                    id: role.role_id || role.id,
+                    id: role.role_id,
                     name: role.name,
                     permissions: role.permissions,
                     color: role.color,
                     hoist: role.hoist,
                     position: role.position,
-                    managed: role.managed || false,
+                    managed: false, // ???
                     mentionable: role.mentionable
                 };
-            }) || [],
-            emojis: (guild.custom_emojis || []).map((custom_emoji: any) => {
+            }),
+            emojis: ((guild.custom_emojis ?? []) as unknown as Emoji[]).map((custom_emoji) => {
                 return {
                     id: custom_emoji.id,
                     name: custom_emoji.name,
@@ -58,46 +87,49 @@ export const GuildService = {
                     animated: custom_emoji.name.includes("a_"),
                     user: custom_emoji.user
                 }
-            }) || [],
-            channels: (guild.channels || []).map((channel: any) => {
+            }),
+            channels: guild.channels.map((channel) => {
                 return ChannelService._formatChannelObjectSimple(channel);
-            }) || [],
-            members: (guild.members || []).map((member: any) => {
+            }),
+            members: guild.members.map((member) => {
                 return {
                     deaf: member.deaf,
                     mute: member.mute,
                     nick: member.nick,
-                    roles: member.roles,
+                    roles: member.roles as unknown as string[],
                     joined_at: member.joined_at,
-                    user: member.user ? globalUtils.miniUserObject(member.user) : {
-                        id: member.user_id
-                    }
+                    user: globalUtils.miniUserObject(member.user as User)
                 }
-            }) || [],
-            webhooks: guild.webhooks || [],
-            presences: (guild.members || []).map((member: any) => {
-                return globalUtils.getUserPresence(member)
-            }) || [],
-            features: (guild.features as string[]) || [],
-            exclusions: (guild.exclusions as any[]) || [],
+            }),
+            webhooks: guild.webhooks.map((webhook) => {
+                return {
+                    id: webhook.id,
+                    guild_id: webhook.guild_id,
+                    channel_id: webhook.channel_id,
+                    avatar: webhook.avatar,
+                    name: webhook.name,
+                    type: 1, // ??
+                    user: globalUtils.miniUserObject(webhook.creator as User)
+                }
+            }),
+            presences: guild.members.map((member) => {
+                return globalUtils.getUserPresence({
+                    user: globalUtils.miniUserObject(member.user as User),
+                    nick: member.nick,
+                    roles: member.roles as unknown as string[],
+                    joined_at: member.joined_at,
+                    deaf: member.deaf,
+                    mute: member.mute
+                })
+            }),
+            features: guild.features as string[],
+            exclusions: guild.exclusions as string[],
             widget_enabled: false,
             widget_channel_id: null,
-            premium_progress_bar_enabled: guild.premium_progress_bar_enabled ?? false,
-            unavailable: guild.unavailable ?? false
+            premium_progress_bar_enabled: guild.premium_progress_bar_enabled,
+            unavailable: false
         };
     },
-
-    
-    /*
-     name: string;
-    guild_id: string;
-    role_id: string;
-    hoist: boolean;
-    color: number;
-    mentionable: boolean;
-    permissions: number;
-    position: number;
-    */
 
     async isMemberIn(userId: string, guildId: string): Promise<boolean> {
         const count = await prisma.member.count({
@@ -169,7 +201,7 @@ export const GuildService = {
             return false;
         }
     },
-    async addMember(user_id: string, guild_id: string, providedGuild?: any): Promise<{
+    async addMember(user_id: string, guild_id: string, providedGuild?: GuildSelectPayload): Promise<{
       status: number,
       data: Guild | null,
       error: {
@@ -177,13 +209,9 @@ export const GuildService = {
         message: string
       } | null
     }> {
-        const guild = providedGuild || await prisma.guild.findUnique({
+        const guild = providedGuild ?? await prisma.guild.findUnique({
             where: { id: guild_id },
-            include: {
-                channels: true,
-                roles: true,
-                members: { include: { user: true } } 
-            }
+            include: guildInclude
         });
 
         if (!guild) {
@@ -191,19 +219,17 @@ export const GuildService = {
         }
 
         const user = await prisma.user.findUnique({
-            where: { id: user_id },
-            select: PUBLIC_USER_SELECT
+            where: { id: user_id }
         });
+
+        if (!user) {
+            return { status: 404, error: errors.response_404.UNKNOWN_USER, data: null };
+        }
 
         const joinedAt = new Date().toISOString();
 
         await prisma.member.create({
-            data: {
-                user_id: user_id,
-                guild_id: guild_id,
-                joined_at: joinedAt,
-                roles: []
-            }
+            data: { user_id, guild_id, joined_at: joinedAt, roles: [] }
         });
 
         const memberObj = {
@@ -212,19 +238,19 @@ export const GuildService = {
             nick: null,
             roles: [],
             joined_at: joinedAt,
-            user_id: user_id,
-            user: user
+            user_id,
+            user
         };
 
         const fullGuildData = this._formatResponse({
             ...guild,
-            members: [...(guild.members || []), memberObj]
+            members: [...guild.members, memberObj]
         });
 
         await dispatcher.dispatchEventTo(user_id, 'GUILD_CREATE', (session: Session) => {
             return {
                 ...fullGuildData,
-                channels: fullGuildData.channels?.map((channel) => ({
+                channels: fullGuildData.channels.map((channel) => ({
                     ...channel,
                     type: session.socket.channel_types_are_ints
                         ? channel.type 
@@ -233,11 +259,11 @@ export const GuildService = {
             };
         });
 
-        await dispatcher.dispatchEventTo(user_id, 'GUILD_CREATE', (socket: WebSocket) => {
-          fullGuildData.channels?.map((channel) => {
+        await dispatcher.dispatchEventTo(user_id, 'GUILD_CREATE', (session: Session) => {
+          fullGuildData.channels.map((channel) => {
             return {
               ...channel,
-              type: socket.channel_types_are_ints ? channel.type : globalUtils.channelTypeToString(parseInt(channel.type as string))
+              type: session.socket.channel_types_are_ints ? channel.type : globalUtils.channelTypeToString(parseInt(channel.type as string))
             }
           })
         });
@@ -250,9 +276,7 @@ export const GuildService = {
         await lazyRequest.syncMemberList(guild_id, memberObj.user_id);
 
         await dispatcher.dispatchEventInGuild(guild.id, 'PRESENCE_UPDATE', {
-            ...globalUtils.getUserPresence({
-                user: user
-            }),
+            ...globalUtils.getUserPresence(memberObj as Member),
             roles: [],
             guild_id: guild.id,
         });
@@ -265,18 +289,21 @@ export const GuildService = {
                 [user],
             );
 
-            await dispatcher.dispatchEventInChannel(
-                guild_id,
-                guild.system_channel_id,
-                'MESSAGE_CREATE',
-                function (socket: WebSocket) {
-                    return globalUtils.personalizeMessageObject(
-                        join_msg,
-                        guild.name ?? undefined,
-                        socket.client_build_date,
-                    );
-                },
-            );
+            if (join_msg) {
+                await dispatcher.dispatchEventInChannel(
+                    guild_id,
+                    guild.system_channel_id,
+                    'MESSAGE_CREATE',
+                    function (session: Session) {
+                        return globalUtils.personalizeMessageObject(
+                            join_msg,
+                            guild.name,
+                            session.socket.client_build_date ?? new Date(2017, 9, 30),
+                        );
+                    },
+                );
+            }
+            
         }
 
         return {
@@ -296,25 +323,15 @@ export const GuildService = {
     async getById(guildId: string): Promise<Guild> {
         const guild = await prisma.guild.findUnique({
             where: { id: guildId },
-            include: {
-                channels: true,
-                roles: true,
-                members: {
-                    include: {
-                        user: true
-                    }
-                },
-                webhooks: true
-            }
+            include: guildInclude
         });
 
         if (!guild) {
-            throw { status: 404, error: 'UNKNOWN_GUILD' };
+            throw new ApiError({
+                status: 404,
+                message: errors.response_404.UNKNOWN_GUILD
+            });
         }
-
-        guild.members.forEach(x => {
-            x.roles
-        })
 
         return this._formatResponse(guild);
     },
@@ -417,14 +434,17 @@ export const GuildService = {
             });
 
             if (!subscription) {
-                throw { status: 404, error: 'UNKNOWN_SUBSCRIPTION' };
+                throw new ApiError({
+                    status: 404,
+                    message: errors.response_404.UNKNOWN_SUBSCRIPTION_PLAN
+                });
             }
 
             return {
                 id: subscription.subscription_id,
-                guild_id: subscription.guild_id!,
-                user_id: subscription.user_id!,
-                ended: subscription.ended!
+                guild_id: subscription.guild_id,
+                user_id: subscription.user_id,
+                ended: subscription.ended
             }
         } catch (error) {
             logText(error, 'error');
@@ -439,7 +459,7 @@ export const GuildService = {
                 }
             });
 
-            if (!rows || rows.length === 0) {
+            if (rows.length === 0) {
                 return [];
             }
 
@@ -474,8 +494,9 @@ export const GuildService = {
                 id: { in: guildIds },
                 members: {
                     some: { user_id: userId2 }
-                }
-            }
+                },
+            },
+            include: guildInclude
         });
 
         return guildsShared.map((guild) => this._formatResponse(guild));
@@ -535,16 +556,18 @@ export const GuildService = {
             return false;
         }
     },
-    async createGuild(owner_id: string, icon: string | null, name: string, region: string, exclusions: any, clientDate: Date): Promise<Guild | null> {
+    async createGuild(owner_id: string, icon: string | null, name: string, region: string, exclusions: string[], clientDate: Date): Promise<Guild | null> {
         try {
             const id = generate();
             const date = deconstruct(id).date.toISOString();
+
             let iconHash: string | null = null;
 
             const owner = await AccountService.getById(owner_id);
+
             if (!owner) return null;
 
-            if (icon && icon.includes('data:image/')) {
+            if (icon?.includes('data:image/')) {
                 iconHash = UploadService.saveImage('icons', id, icon);
             }
 
@@ -559,7 +582,7 @@ export const GuildService = {
                         owner_id: owner_id,
                         afk_timeout: 300,
                         creation_date: date,
-                        exclusions: exclusions ?? []
+                        exclusions: exclusions
                     }
                 });
 
@@ -585,51 +608,29 @@ export const GuildService = {
                     }
                 });
 
-                await tx.widget.create({
-                    data: { guild_id: id, enabled: false }
-                });
-
-                const createdChannels: any[] = [];
-
-                if (isModern) {
+                const channelData: Prisma.ChannelCreateManyInput[] = isModern ? (() => {
                     const tCatId = generate();
                     const vCatId = generate();
                     const genVoiceId = generate();
 
-                    await tx.channel.createMany({
-                        data: [
-                            { id: tCatId, type: ChannelType.CATEGORY, guild_id: id, name: 'Text Channels', position: 0 },
-                            { id: id, type: ChannelType.TEXT, guild_id: id, parent_id: tCatId, name: 'general', position: 0 },
-                            { id: vCatId, type: ChannelType.CATEGORY, guild_id: id, name: 'Voice Channels', position: 1 },
-                            { id: genVoiceId, type: ChannelType.VOICE, guild_id: id, parent_id: vCatId, name: 'General', position: 0, bitrate: 64000 }
-                        ]
-                    });
+                    return [
+                        { id: tCatId, type: ChannelType.CATEGORY, guild_id: id, name: 'Text Channels', position: 0 },
+                        { id, type: ChannelType.TEXT, guild_id: id, parent_id: tCatId, name: 'general', position: 0 },
+                        { id: vCatId, type: ChannelType.CATEGORY, guild_id: id, name: 'Voice Channels', position: 1 },
+                        { id: genVoiceId, type: ChannelType.VOICE, guild_id: id, parent_id: vCatId, name: 'General', position: 0, bitrate: 64000 }
+                    ];
+                })() : 
+                [
+                    { id, type: ChannelType.TEXT, guild_id: id, name: 'general', position: 0 },
+                    { id: generate(), type: ChannelType.VOICE, guild_id: id, name: 'General', position: 1, bitrate: 64000 }
+                ];
 
-                    const channels = await tx.channel.findMany({ where: { guild_id: id } });
+                await tx.channel.createMany({ data: channelData });
 
-                    channels.map(async (c) => {
-                        return await ChannelService._formatChannelObject(c);
-                    });
-
-                    createdChannels.push(...channels);
-                } else {
-                    const voiceId = generate();
-
-                    await tx.channel.createMany({
-                        data: [
-                            { id: id, type: ChannelType.TEXT, guild_id: id, name: 'general', position: 0 },
-                            { id: voiceId, type: ChannelType.VOICE, guild_id: id, name: 'General', position: 1, bitrate: 64000 }
-                        ]
-                    });
-
-                    const channels = await tx.channel.findMany({ where: { guild_id: id } });
-
-                    channels.map(async (c) => {
-                        return await ChannelService._formatChannelObject(c);
-                    });
-
-                    createdChannels.push(...channels);
-                }
+                const createdChannels: PrismaChannel[] = await tx.channel.findMany({
+                    where: { guild_id: id },
+                    orderBy: { position: 'asc' }
+                });
 
                 return { guild, everyoneRole, member, createdChannels };
             });
@@ -648,9 +649,9 @@ export const GuildService = {
 
             return {
                 ...result.guild,
-                name: result.guild.name ?? name,
-                region: result.guild.region ?? region,
-                verification_level: 0,
+                name: result.guild.name,
+                region: result.guild.region,
+                verification_level: GuildVerificationLevel.None,
                 default_message_notifications: 0,
                 explicit_content_filter: 0,
                 roles: [formattedEveryoneRole],
@@ -665,11 +666,7 @@ export const GuildService = {
                 premium_subscription_count: 0,
                 premium_tier: 0,
                 unavailable: false,
-                channels: result.createdChannels.map(c => ({
-                    ...c,
-                    permission_overwrites: [],
-                    last_message_id: c.type === 0 ? '0' : undefined
-                })),
+                channels: result.createdChannels.map((c) => ChannelService._formatChannelObjectSimple(c)),
                 mfa_level: 0,
                 members: [{
                     user: globalUtils.miniUserObject(owner),
@@ -682,10 +679,15 @@ export const GuildService = {
                 presences: [
                     globalUtils.getUserPresence({
                         user: globalUtils.miniUserObject(owner),
+                        nick: null,
+                        roles: [],
+                        joined_at: new Date().toISOString(),
+                        deaf: false,
+                        mute: false
                     }),
                 ],
                 webhooks: [],
-                afk_timeout: result.guild.afk_timeout ?? 300,
+                afk_timeout: result.guild.afk_timeout,
                 member_count: 1,
                 voice_states: [],
                 large: false
@@ -709,99 +711,44 @@ export const GuildService = {
         has: string[] = []
     ) {
         try {
-            const where: any = {
-                guild_id: guild_id
-            };
-
-            if (!includeNsfw) {
-                where.channel = {
-                    nsfw: false
-                };
-            }
-
-            if (author_id) where.author_id = author_id;
+            const conditions: Prisma.MessageWhereInput[] = [];
 
             if (containsContent) {
-                where.content = {
-                    contains: containsContent,
-                    mode: 'insensitive'
-                };
+                conditions.push({ content: { contains: containsContent, mode: 'insensitive' } });
             }
 
             if (mentions_user_id) {
-                where.content = {
-                    ...where.content,
-                    contains: `<@${mentions_user_id}>`
-                };
+                conditions.push({ content: { contains: `<@${mentions_user_id}>` } });
             }
 
-            if (channel_id) where.channel_id = channel_id;
+            for (const ha of has) {
+                const type = ha.toLowerCase();
+                const extensions = EXTENSIONS_BY_TYPE.get(type);
 
-            if (before_id || after_id) {
-                where.message_id = {};
-                if (before_id) where.message_id.lt = before_id;
-                if (after_id) where.message_id.gt = after_id;
-            }
-
-            if (has.length && has.length > 0) {
-                where.AND = where.AND || [];
-
-                for(const ha of has) {
-                    const type = ha.toLowerCase();
-
-                    if (type === 'file') {
-                        where.AND.push({ attachments: { some: {} } });
-                    } else if (type === 'image') {
-                        where.AND.push({
-                            attachments: {
-                                some: {
-                                    OR: [
-                                        { filename: { endsWith: '.png' } },
-                                        { filename: { endsWith: '.jpg' } },
-                                        { filename: { endsWith: '.jpeg' } },
-                                        { filename: { endsWith: '.gif' } },
-                                        { filename: { endsWith: '.webp' } }
-                                    ]
-                                }
-                            }
-                        });
-                    } else if (type === 'video') {
-                        where.AND.push({
-                            attachments: {
-                                some: {
-                                    OR: [
-                                        { filename: { endsWith: '.mp4' } },
-                                        { filename: { endsWith: '.mov' } },
-                                        { filename: { endsWith: '.webm' } }
-                                    ]
-                                }
-                            }
-                        });
-                    } else if (type === 'sound') {
-                        where.AND.push({
-                            attachments: {
-                                some: {
-                                    OR: [
-                                        { filename: { endsWith: '.mp3' } },
-                                        { filename: { endsWith: '.ogg' } },
-                                        { filename: { endsWith: '.wav' } }
-                                    ]
-                                }
-                            }
-                        });
-                    } else if (type === 'link') {
-                        where.AND.push({
-                            content: { contains: 'http', mode: 'insensitive' }
-                        });
-                    } else if (type === 'embed') {
-                        where.AND.push({
-                            NOT: {
-                                embeds: { equals: [] }
-                            }
-                        });
-                    }
+                if (type === 'file') {
+                    conditions.push({ attachments: { some: {} } });
+                } else if (extensions) {
+                    conditions.push(hasAttachmentWithExtension(extensions));
+                } else if (type === 'link') {
+                    conditions.push({ content: { contains: 'http', mode: 'insensitive' } });
+                } else if (type === 'embed') {
+                    conditions.push({ NOT: { embeds: { equals: [] } } });
                 }
             }
+
+            const where: Prisma.MessageWhereInput = {
+                guild_id,
+                ...(author_id && { author_id }),
+                ...(channel_id && { channel_id }),
+                ...(!includeNsfw && { channel: { nsfw: false } }),
+                ...((before_id ?? after_id) && {
+                    message_id: {
+                        ...(before_id && { lt: before_id }),
+                        ...(after_id && { gt: after_id }),
+                    }
+                }),
+                ...(conditions.length > 0 && { AND: conditions }),
+            };
 
             const [totalCount, messageRows] = await Promise.all([
                 prisma.message.count({ where }),
@@ -824,21 +771,21 @@ export const GuildService = {
             const uniqueUserIds = new Set<string>();
 
             messageRows.forEach(row => {
-                const actualAuthorId = row.author_id?.includes('WEBHOOK_')
+                const actualAuthorId = row.author_id.includes('WEBHOOK_')
                     ? row.author_id.split('_')[1]
                     : row.author_id;
 
-                uniqueUserIds.add(actualAuthorId!);
+                uniqueUserIds.add(actualAuthorId);
 
                 const { mentions } = parseMentions(row.content || "");
 
-                mentions?.forEach((id: string) => uniqueUserIds.add(id));
+                mentions.forEach((id: string) => uniqueUserIds.add(id));
             });
 
             const accounts = await AccountService.getByIds(Array.from(uniqueUserIds));
             const accountMap = new Map(accounts.map(acc => [acc.id, acc]));
 
-            const messages = messageRows.map((row: any) => {
+            const messages = messageRows.map((row) => {
                 let webhookRawId: string | null = null;
                 let isWebhook = false;
                 let authorIdToLookup = row.author_id;
@@ -866,15 +813,15 @@ export const GuildService = {
                 }
 
                 const mentions_data = parseMentions(row.content || "");
-                const mentions = (mentions_data.mentions || [])
+                const mentions = mentions_data.mentions
                     .map((id: string) => accountMap.get(id))
                     .filter(Boolean);
 
                 return MessageService.formatMessage(
                     row,
                     author,
-                    mentions,
-                    mentions_data.mention_roles || [],
+                    mentions as User[],
+                    mentions_data.mention_roles,
                     [],
                     isWebhook,
                 );
@@ -944,15 +891,15 @@ export const GuildService = {
             let send_splash = splash;
             let send_banner = banner;
 
-            if (icon && icon.includes('data:image/')) {
+            if (icon?.includes('data:image/')) {
                 send_icon = UploadService.saveImage('icons', guild_id, icon);
             }
 
-            if (splash && splash.includes('data:image/')) {
+            if (splash?.includes('data:image/')) {
                 send_splash = UploadService.saveImage('splashes', guild_id, splash);
             }
 
-            if (banner && banner.includes('data:image/')) {
+            if (banner?.includes('data:image/')) {
                 send_banner = UploadService.saveImage('banners', guild_id, banner);
             }
 
@@ -992,8 +939,9 @@ export const GuildService = {
             }
 
             return {
+                // eslint-disable-next-line @typescript-eslint/no-non-null-assertion, @typescript-eslint/no-unnecessary-type-assertion
                 channel_id: rows[0].channel_id!,
-                enabled: rows[0].enabled!,
+                enabled: rows[0].enabled,
             };
         } catch (error) {
             logText(error, 'error');
@@ -1009,13 +957,14 @@ export const GuildService = {
                     guild_id: guild_id
                 },
                 data: {
-                    channel_id: channel_id,
+                    channel_id: channel_id ?? undefined,
                     enabled: enabled
                 }
             });
 
             return {
-                enabled: updatedWidget.enabled!,
+                enabled: updatedWidget.enabled,
+                // eslint-disable-next-line @typescript-eslint/no-non-null-assertion, @typescript-eslint/no-unnecessary-type-assertion
                 channel_id: updatedWidget.channel_id!
             };
         } catch (error) {
@@ -1054,7 +1003,7 @@ export const GuildService = {
 
             await dispatcher.dispatchEventInGuild(updatedGuild.id, 'GUILD_UPDATE', updatedGuild);
 
-            return { success: true, vanity_url: updatedGuild.vanity_url! };
+            return { success: true, vanity_url: updatedGuild.vanity_url ?? "" };
         } catch (error) {
             logText(error, 'error');
             return { success: false, error: 'INTERNAL_ERROR' };
@@ -1074,10 +1023,10 @@ export const GuildService = {
 
             const guild = await prisma.guild.findUnique({
                 where: { id: guild_id },
-                select: { vanity_url: true, id: true, name: true, icon: true, splash: true, owner_id: true, features: true, creation_date: true }
+                select: { vanity_url: true, id: true, name: true, icon: true, splash: true, owner_id: true, features: true, creation_date: true, region: true, afk_channel_id: true, afk_timeout: true, verification_level: true }
             });
 
-            const results: any[] = []; //to-do use the invite type here
+            const results: Invite[] = [];
 
             for (const data of inviteRows) {
                 let expires_at: string | null = null;
@@ -1097,63 +1046,70 @@ export const GuildService = {
                     expires_at = new Date(expiryTime).toISOString();
                 }
 
+                const simpleChannel = ChannelService._formatChannelObjectSimple(data.channel);
+
                 results.push({
                     code: data.code,
-                    inviter: data.inviter ? {
-                        id: data.inviter.id,
-                        username: data.inviter.username,
-                        discriminator: data.inviter.discriminator,
-                        avatar: data.inviter.avatar,
-                    } : null,
-                    expires_at: expires_at,
+                    inviter: globalUtils.miniUserObject(data.inviter as User),
+                    max_age: data.maxAge,
+                    expires_at,
                     guild: {
-                        id: data.guild?.id,
-                        name: data.guild?.name,
-                        icon: data.guild?.icon,
-                        splash: data.guild?.splash,
-                        owner_id: data.guild?.owner_id,
-                        features: data.guild?.features || [],
+                        id: data.guild.id,
+                        name: data.guild.name,
+                        icon: data.guild.icon,
+                        splash: data.guild.splash,
+                        owner_id: data.guild.owner_id,
+                        features: data.guild.features as GuildFeature[],
+                        region: data.guild.region,
+                        afk_channel_id: data.guild.afk_channel_id,
+                        afk_timeout: data.guild.afk_timeout,
+                        verification_level: data.guild.verification_level,
+                        roles: [],
+                        members: [],
+                        channels: [simpleChannel]
                     },
-                    channel: data.channel ? {
-                        id: data.channel.id,
-                        guild_id: data.guild_id,
-                        name: data.channel.name,
-                        type: data.channel.type,
-                    } : null,
+                    channel: simpleChannel,
                     uses: data.uses,
                     max_uses: data.maxUses,
-                    temporary: data.temporary
+                    temporary: data.temporary ?? false
                 });
             }
 
-            if (guild && guild.vanity_url) {
+            if (guild?.vanity_url) {
                 const defaultChannel = await prisma.channel.findFirst({
                     where: { guild_id: guild_id, type: 0 },
                     orderBy: { position: 'asc' }
                 });
 
-                results.push({
-                    code: guild.vanity_url,
-                    inviter: null,
-                    expires_at: null,
-                    guild: {
-                        id: guild.id,
-                        name: guild.name,
-                        icon: guild.icon,
-                        splash: guild.splash,
-                        owner_id: guild.owner_id,
-                        features: guild.features || [],
-                    },
-                    channel: defaultChannel ? {
-                        id: defaultChannel.id,
-                        guild_id: guild.id,
-                        name: defaultChannel.name,
-                        type: defaultChannel.type,
-                    } : null,
-                    uses: 0,
-                    max_uses: 0,
-                    temporary: false
-                });
+                if (defaultChannel) {
+                    const simpleChannel = ChannelService._formatChannelObjectSimple(defaultChannel);
+
+                    results.push({
+                        code: guild.vanity_url,
+                        inviter: null,
+                        expires_at: null,
+                        max_age: 0,
+                        guild: {
+                            id: guild.id,
+                            name: guild.name,
+                            icon: guild.icon,
+                            splash: guild.splash,
+                            owner_id: guild.owner_id,
+                            features: guild.features as GuildFeature[],
+                            region: guild.region,
+                            afk_channel_id: guild.afk_channel_id,
+                            afk_timeout: guild.afk_timeout,
+                            verification_level: guild.verification_level,
+                            roles: [],
+                            members: [],
+                            channels: [simpleChannel]
+                        },
+                        channel: simpleChannel,
+                        uses: 0,
+                        max_uses: 0,
+                        temporary: false
+                    });
+                }
             }
 
             return results;

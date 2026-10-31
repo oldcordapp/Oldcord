@@ -11,7 +11,7 @@ export const UploadService = {
 
         const extension = base64Data.split('/')[1].split(';')[0].replace('jpeg', 'jpg');
         const imgBuffer = base64Data.replace(/^data:image\/\w+;base64,/, '');
-        const fileHash = md5(generateString(30)).toString();
+        const fileHash = md5(generateString(30));
 
         const dir = `www_dynamic/${type}/${id}`;
 

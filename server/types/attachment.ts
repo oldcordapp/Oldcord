@@ -1,4 +1,5 @@
 export interface Attachment {
+    name: string;
     filename: string;
     height: number;
     width: number;

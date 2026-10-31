@@ -1,9 +1,6 @@
 // This is your Prisma schema file,
 // learn more about it in the docs: https://pris.ly/d/prisma-schema
 
-// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
-// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
-
 generator client {
   provider = "prisma-client"
   output   = "../generated/prisma/client"
@@ -15,20 +12,20 @@ datasource db {
 
 model User {
   id                    String             @id
-  username              String?
-  discriminator         String?
+  username              String
+  discriminator         String
   email                 String?            @unique
   password              String?
   token                 String?            @unique
-  verified              Boolean?           @default(false)
-  claimed               Boolean?           @default(true)
-  mfa_enabled           Boolean?           @default(false)
+  verified              Boolean            @default(false)
+  claimed               Boolean            @default(true)
+  mfa_enabled           Boolean            @default(false)
   mfa_secret            String?
-  premium               Boolean?           @default(true)
-  created_at            String?
+  premium               Boolean            @default(true)
+  created_at            String
   avatar                String?
   bot                   Boolean?           @default(false)
-  flags                 Int?               @default(0)
+  flags                 Int                @default(0)
   email_token           String?
   last_seen_at          String? // Mainly used for guild pruning. This will only be set on IDENTIFY and RESUME, not tracked elsewhere.
   private_channels      Json?              @default("[]")
@@ -77,18 +74,18 @@ model UserNote {
 }
 
 model GuildSubscription {
-  guild_id        String?
-  user_id         String?
-  subscription_id String   @id
-  ended           Boolean? @default(false)
+  guild_id        String
+  user_id         String
+  subscription_id String  @id
+  ended           Boolean @default(false)
 
   @@map("guild_subscriptions")
 }
 
 model DmChannel {
-  id    String  @id
-  user1 String?
-  user2 String?
+  id    String @id
+  user1 String
+  user2 String
 
   @@map("dm_channels")
 }
@@ -96,8 +93,8 @@ model DmChannel {
 model GroupChannel {
   id         String  @id
   icon       String?
-  name       String?
-  owner_id   String?
+  name       String
+  owner_id   String
   recipients Json?   @default("[]")
 
   @@map("group_channels")
@@ -105,8 +102,8 @@ model GroupChannel {
 
 model Staff {
   user_id   String @id
-  privilege Int?   @default(1)
-  audit_log Json?  @default("[]")
+  privilege Int    @default(1)
+  audit_log Json   @default("[]")
 
   user User @relation(fields: [user_id], references: [id])
 
@@ -117,34 +114,34 @@ model ConnectedAccount {
   user_id      String
   account_id   String
   username     String?
-  visibility   Boolean? @default(false)
-  friendSync   Boolean? @default(true)
-  integrations Json?    @default("[]")
-  revoked      Boolean? @default(false)
-  connected_at String?
+  visibility   Boolean @default(false)
+  friendSync   Boolean @default(true)
+  integrations Json    @default("[]")
+  revoked      Boolean @default(false)
+  connected_at String
   platform     String
-  user         User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  user         User    @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
   @@id([user_id, platform])
   @@map("connected_accounts")
 }
 
 model Channel {
-  id                    String   @id
-  type                  Int?     @default(0)
+  id                    String    @id
+  type                  Int       @default(0)
   guild_id              String?
   parent_id             String?
   topic                 String?
-  last_message_id       String?  @default("0")
-  permission_overwrites Json?    @default("[]")
+  last_message_id       String    @default("0")
+  permission_overwrites Json?     @default("[]")
   name                  String?
-  nsfw                  Boolean? @default(false)
-  guild                 Guild?   @relation(fields: [guild_id], references: [id], onDelete: Cascade)
+  nsfw                  Boolean?  @default(false)
+  guild                 Guild?    @relation(fields: [guild_id], references: [id], onDelete: Cascade)
   messages              Message[]
-  rate_limit_per_user   Int?     @default(0)
-  user_limit            Int?     @default(0)
-  bitrate               Int?     @default(64000)
-  position              Int?     @default(0)
+  rate_limit_per_user   Int?      @default(0)
+  user_limit            Int?      @default(0)
+  bitrate               Int?      @default(64000)
+  position              Int?      @default(0)
   recipients            User[]
   invites               Invite[]
 
@@ -153,16 +150,16 @@ model Channel {
 
 model Guild {
   id                            String    @id
-  name                          String?
+  name                          String
   icon                          String?
   splash                        String?
   banner                        String?
-  region                        String?
+  region                        String
   owner_id                      String
   afk_channel_id                String?
   system_channel_id             String?
-  afk_timeout                   Int?      @default(300)
-  creation_date                 String?
+  afk_timeout                   Int       @default(300)
+  creation_date                 String
   exclusions                    Json?     @default("[]")
   custom_emojis                 Json?     @default("[]")
   webhooks                      Webhook[]
@@ -171,14 +168,14 @@ model Guild {
   channels                      Channel[]
   roles                         Role[]
   bans                          Ban[]
-  mfa_level                     Int?      @default(0)
+  mfa_level                     Int       @default(0)
   vanity_url                    String?
-  default_message_notifications Int?      @default(0)
-  verification_level            Int?      @default(0)
-  explicit_content_filter       Int?      @default(0)
-  premium_tier                  Int?      @default(0)
-  premium_subscription_count    Int?      @default(0)
-  premium_progress_bar_enabled  Boolean?  @default(false)
+  default_message_notifications Int       @default(0)
+  verification_level            Int       @default(0)
+  explicit_content_filter       Int       @default(0)
+  premium_tier                  Int       @default(0)
+  premium_subscription_count    Int       @default(0)
+  premium_progress_bar_enabled  Boolean   @default(false)
   owner                         User      @relation(fields: [owner_id], references: [id])
   invites                       Invite[]
 
@@ -187,12 +184,12 @@ model Guild {
 
 model Application {
   id          String  @id
-  owner_id    String?
-  name        String? @default("My Application")
+  owner_id    String
+  name        String  @default("My Application")
   icon        String?
-  secret      String?
-  description String?
-  owner       User?   @relation(fields: [owner_id], references: [id])
+  secret      String
+  description String
+  owner       User    @relation(fields: [owner_id], references: [id])
   bot         Bot?
   botId       String?
 
@@ -202,12 +199,12 @@ model Application {
 model Bot {
   id                 String      @id
   application_id     String      @unique
-  username           String?
-  discriminator      String?
+  username           String
+  discriminator      String
   avatar             String?
-  public             Boolean?    @default(true)
-  require_code_grant Boolean?    @default(false)
-  token              String?
+  public             Boolean     @default(true)
+  require_code_grant Boolean     @default(false)
+  token              String
   application        Application @relation(fields: [application_id], references: [id])
 
   @@map("bots")
@@ -237,8 +234,8 @@ model Member {
   deaf      Boolean @default(false)
   mute      Boolean @default(false)
 
-  user  User  @relation(fields: [user_id], references: [id], onDelete: Cascade)
   guild Guild @relation(fields: [guild_id], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
   @@id([guild_id, user_id])
   @@map("members")
@@ -250,37 +247,37 @@ model Invite {
   channel_id String
   temporary  Boolean? @default(false)
   revoked    Boolean? @default(false)
-  inviter_id String?
-  uses       Int?     @default(0)
-  maxUses    Int?     @default(0)
-  maxAge     Int?     @default(0)
-  xkcdpass   Boolean? @default(false)
-  createdAt  String?
+  inviter_id String
+  uses       Int      @default(0)
+  maxUses    Int      @default(0)
+  maxAge     Int      @default(0)
+  xkcdpass   Boolean  @default(false)
+  createdAt  String
   guild      Guild    @relation(fields: [guild_id], references: [id], onDelete: Cascade)
-  channel    Channel? @relation(fields: [channel_id], references: [id], onDelete: Cascade)
-  inviter    User?    @relation("UserInvites", fields: [inviter_id], references: [id], onDelete: SetNull)
+  channel    Channel  @relation(fields: [channel_id], references: [id], onDelete: Cascade)
+  inviter    User     @relation("UserInvites", fields: [inviter_id], references: [id], onDelete: Cascade)
 
   @@map("invites")
 }
 
 model Message {
   message_id       String       @id
-  type             Int?         @default(0)
+  type             Int          @default(0)
   guild_id         String?
-  channel_id       String?
-  author_id        String?
-  content          String?
+  channel_id       String
+  author_id        String
+  content          String
   edited_timestamp String?
-  author           User?        @relation(fields: [author_id], references: [id], onDelete: Cascade)
-  channel           Channel?        @relation(fields: [channel_id], references: [id], onDelete: Cascade)
-  mention_everyone Boolean?     @default(false)
+  author           User         @relation(fields: [author_id], references: [id], onDelete: Cascade)
+  channel          Channel      @relation(fields: [channel_id], references: [id], onDelete: Cascade)
+  mention_everyone Boolean      @default(false)
   nonce            String?
-  timestamp        String?
-  tts              Boolean?     @default(false)
+  timestamp        String
+  tts              Boolean      @default(false)
   embeds           Json?        @default("[]")
   reactions        Json?        @default("[]")
   mentions         Json?        @default("[]")
-  pinned           Boolean?     @default(false)
+  pinned           Boolean      @default(false)
   overrides        String?
   attachments      Attachment[]
 
@@ -290,9 +287,9 @@ model Message {
 model Acknowledgement {
   user_id            String
   channel_id         String
-  message_id         String?
-  timestamp          String?
-  mention_count      Int?    @default(0)
+  message_id         String
+  timestamp          String
+  mention_count      Int     @default(0)
   last_pin_timestamp String? @default("0")
 
   @@id([user_id, channel_id])
@@ -302,20 +299,20 @@ model Acknowledgement {
 model Attachment {
   attachment_id String  @id
   message_id    String
-  filename      String?
-  height        Int?
-  width         Int?
-  size          Int?
-  url           String?
+  filename      String
+  height        Int
+  width         Int
+  size          Int
+  url           String
   message       Message @relation(fields: [message_id], references: [message_id], onDelete: Cascade)
 
   @@map("attachments")
 }
 
 model Widget {
-  guild_id   String   @id
+  guild_id   String  @id
   channel_id String?
-  enabled    Boolean? @default(false)
+  enabled    Boolean @default(false)
 
   @@map("widgets")
 }
@@ -333,14 +330,14 @@ model Ban {
 
 model Webhook {
   id         String  @id
-  guild_id   String?
-  channel_id String?
-  token      String?
+  guild_id   String
+  channel_id String
+  token      String
   avatar     String?
-  name       String? @default("Captain Hook")
+  name       String  @default("Captain Hook")
   creator_id String
   creator    User    @relation(fields: [creator_id], references: [id], onDelete: Cascade)
-  guild      Guild?  @relation(fields: [guild_id], references: [id], onDelete: Cascade)
+  guild      Guild   @relation(fields: [guild_id], references: [id], onDelete: Cascade)
 
   @@map("webhooks")
 }
@@ -356,11 +353,11 @@ model WebhookOverride {
 
 model AuditLog {
   id          String  @id
-  guild_id    String?
+  guild_id    String
   action_type Int
   target_id   String?
-  user_id     String?
-  changes     Json?
+  user_id     String
+  changes     Json
   options     Json?
   reason      String?
 
@@ -368,13 +365,13 @@ model AuditLog {
 }
 
 model InstanceReport {
-  id            String    @id
-  problem       String?
-  subject       String?
-  description   String?
-  email_address String?
-  action        String?   @default("PENDING")
-  created_at    DateTime? @default(now())
+  id            String   @id
+  problem       String
+  subject       String
+  description   String
+  email_address String
+  action        String?  @default("PENDING")
+  created_at    DateTime @default(now())
 
   @@map("instance_reports")
 }

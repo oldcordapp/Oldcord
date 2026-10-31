@@ -1,3 +1,4 @@
+import type { Prisma } from '../../generated/prisma/client/client.ts';
 import { generateString } from '../../helpers/globalutils.ts';
 import { logText } from '../../helpers/logger.ts';
 import { generate } from '../../helpers/snowflake.ts';
@@ -5,25 +6,25 @@ import { prisma } from '../../prisma.ts';
 import type { Webhook } from '../../types/webhook.ts';
 import { UploadService } from './uploadService.ts';
 
+type WebhookWithCreator = Prisma.WebhookGetPayload<{ include: { creator: true } }>;
+
 export const WebhookService = {
-  _formatInternalWebhook(webhook: any): Webhook | null {
+  _formatInternalWebhook(webhook: WebhookWithCreator): Webhook | null {
     return {
       guild_id: webhook.guild_id,
       channel_id: webhook.channel_id,
       id: webhook.id,
-      token: webhook.token ?? undefined,
-      avatar: webhook.avatar ?? null,
-      name: webhook.name ?? undefined,
-      user: webhook.creator
-        ? {
-            username: webhook.creator.username,
-            discriminator: webhook.creator.discriminator,
-            id: webhook.creator.id,
-            avatar: webhook.creator.avatar,
-            bot: false,
-            premium: true,
-          }
-        : undefined,
+      token: webhook.token,
+      avatar: webhook.avatar,
+      name: webhook.name,
+      user: {
+        username: webhook.creator.username,
+        discriminator: webhook.creator.discriminator,
+        id: webhook.creator.id,
+        avatar: webhook.creator.avatar,
+        bot: false,
+        premium: true,
+      },
       type: 1,
       application_id: null,
     };
@@ -38,7 +39,7 @@ export const WebhookService = {
         },
       });
 
-      return this._formatInternalWebhook(webhook);
+      return this._formatInternalWebhook(webhook as WebhookWithCreator);
     } catch (error) {
       console.error(error);
       logText(error, `error`);

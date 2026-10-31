@@ -33,7 +33,7 @@ export interface Message {
   attachments: Attachment[];
   embeds: Embed[];
   reactions?: Reaction[];
-  nonce?: string | number;
+  nonce?: string | number | null;
   pinned: boolean;
   webhook_id?: string;
   type: MessageType;

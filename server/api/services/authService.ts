@@ -9,28 +9,36 @@ import { prisma } from "../../prisma.ts";
 import type { AccountRegisterPayload } from "../../types/requests/accountRegisterPayload.ts";
 import type { LoginMFARequiredResponse } from "../../types/responses/loginMFARequiredResponse.ts";
 import type { LoginSuccessResponse } from "../../types/responses/loginSuccessResponse.ts";
-import type { User } from "../../types/user.ts";
+import { ApiError } from "../errors/apiError.ts";
 import { GuildService } from "./guildService.ts";
 import { InviteService } from "./inviteService.ts";
 
 export const AuthService = {
-    async register(data: AccountRegisterPayload): Promise<string | null> {
+    async register(data: AccountRegisterPayload): Promise<{
+        status: number,
+        error?: unknown,
+        token?: string;
+    }> {
         try {
             const existingEmail = await prisma.user.findUnique({
                 where: { email: data.email }
             });
 
             if (existingEmail) {
-                throw {
+                return {
                     status: 400,
-                    message: { email: 'Email is already in use.' }
+                    error: {
+                        email: [
+                            "Email is already in use"
+                        ]
+                    }
                 };
             }
 
             const userCount = await prisma.user.count({ where: { username: data.username } });
 
             if (userCount >= 9999) {
-                throw {
+                return {
                     status: 400,
                     error: errors.response_400.TOO_MANY_USERS
                 }
@@ -77,7 +85,7 @@ export const AuthService = {
             });
 
             if (emailToken) {
-                await ctx.emailer?.sendRegistrationEmail(data.email, emailToken, newUser as User);
+                await ctx.emailer?.sendRegistrationEmail(data.email, emailToken, newUser);
             }
 
             if (data.invite) {
@@ -94,11 +102,19 @@ export const AuthService = {
                 await GuildService.addMember(newUser.id, guildId);
             }
 
-            return newUser.token;
+            return {
+                status: 200,
+                // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+                token: newUser.token!
+            };
         }
         catch (error) {
             logText(error, 'error');
-            return null;
+
+            return {
+                status: 500,
+                error: errors.response_500.INTERNAL_SERVER_ERROR
+            }
         }
     },
 
@@ -121,7 +137,7 @@ export const AuthService = {
             const second = second_words[Math.floor(Math.random() * second_words.length)];
             const numbers = Math.floor(Math.random() * 9989) + 10;
 
-            return `${first}_${second}_${numbers}`;
+            return `${first}_${second}_${numbers.toString()}`;
         }
 
         const username = randomUsername();
@@ -175,7 +191,8 @@ export const AuthService = {
         }
 
         return {
-            token: newUser.token!,
+            // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+            token: newUser.token!, //It will never not be null?
             login: login
         };
     },
@@ -188,23 +205,31 @@ export const AuthService = {
         });
 
         if (!user) {
-            throw {
+            throw new ApiError({
                 status: 400,
-                message: { code: 400, login: 'Login is invalid.' }
-            };
+                message: {
+                    code: 400,
+                    login: 'Login is invalid.'
+                }
+            });
         }
 
         return {
+            // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
             token: user.token!,
             settings: {}
         }
     },
 
-    async login(data: any, referer?: string): Promise<LoginSuccessResponse | LoginMFARequiredResponse> {
-        const email = data.login || data.email;
+    async login(data: {
+        email: string;
+        login?: string;
+        password: string;
+    }, referer?: string): Promise<LoginSuccessResponse | LoginMFARequiredResponse> {
+        const email = data.login ?? data.email;
 
         if (!email || !data.password) {
-            throw { status: 400, message: { code: 400, email: !email ? 'Field required' : undefined, password: !data.password ? 'Field required' : undefined } };
+           throw new ApiError({ status: 400, message: { code: 400, email: !email ? 'Field required' : undefined, password: !data.password ? 'Field required' : undefined }}, 400);
         }
 
         const user = await prisma.user.findUnique({
@@ -213,14 +238,24 @@ export const AuthService = {
         });
 
         if (!user?.password || !compareSync(data.password, user.password)) {
-            throw {
+            throw new ApiError({
                 status: 400,
-                message: { code: 400, email: 'Email and/or password is invalid.', password: 'Email and/or password is invalid.' }
-            };
+                message: {
+                    code: 400,
+                    email: 'Email and/or password is invalid.', 
+                    password: 'Email and/or password is invalid.' 
+                }
+            }, 400);
         }
 
         if (user.disabled_until != null) {
-            throw { status: 400, message: { code: 400, email: 'This account has been disabled.' } };
+            throw new ApiError({
+                status: 400,
+                message: {
+                    code: 400,
+                    email: 'This account has been disabled.'
+                }
+            }, 400);
         }
 
         if (referer?.includes('redirect_to=%2Fadmin')) {
@@ -229,10 +264,13 @@ export const AuthService = {
                     `[${user.id}] ${user.username}#${user.discriminator} just tried to login to the Oldcord instance staff admin panel without permission. Further investigation necessary.`,
                 );
 
-                throw {
+                throw new ApiError({
                     status: 400,
-                    message: { code: 400, email: 'This account is not instance staff. This incident has been logged.' }
-                };
+                    message: {
+                        code: 400,
+                        email: 'This account is not instance staff. This incident has been logged.'
+                    }
+                }, 400)
             }
         }
 
@@ -250,6 +288,7 @@ export const AuthService = {
         }
 
         return {
+            // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
             token: user.token!,
             settings: {}
         };

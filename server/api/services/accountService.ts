@@ -1,13 +1,13 @@
 import { totp } from 'speakeasy';
 
+import type { Prisma } from '../../generated/prisma/client/client.ts';
 import globalUtils from "../../helpers/globalutils.ts";
 import { logText } from "../../helpers/logger.ts";
 import { prisma } from "../../prisma.ts";
-import type { Account, AccountMfaStatus, ConnectedAccount, GuildSettings } from "../../types/account.ts";
+import type { Account, AccountMfaStatus, AccountSettings, ConnectedAccount, ConnectedAccountIntegration, GuildSettings } from "../../types/account.ts";
 import type { Bot } from "../../types/bot.ts";
-import type { Relationship } from "../../types/relationship.ts";
+import type { StaffDetails } from '../../types/staff.ts';
 import type { User } from "../../types/user.ts";
-
 
 export const PUBLIC_USER_SELECT = {
     id: true,
@@ -27,52 +27,34 @@ const FULL_USER_INCLUDE = {
     }
 }; //To prevent code duplication, selects a full user with public user properties on relationships.
 
+type UserWithStaffProperty = Prisma.UserGetPayload<{ include: { staff: true } }>;
+
 export const AccountService = {
     /**
       Formats a raw Prisma User (with includes) into the Account type.
       @params user Prisma User Object.
     **/
 
-    _formatFullAccount(user: any): Account {
+    _formatFullAccount(user: UserWithStaffProperty): Account {
         return {
             id: user.id,
-            username: user.username ?? "",
-            discriminator: user.discriminator ?? "0000",
+            username: user.username,
+            discriminator: user.discriminator,
             email: user.email ?? "",
+            claimed: user.claimed,
             avatar: user.avatar,
             bot: user.bot ?? false,
-            premium: user.premium ?? false,
-            verified: user.verified ?? false,
-            mfa_enabled: user.mfa_enabled ?? false,
+            premium: user.premium,
+            verified: user.verified,
+            mfa_enabled: user.mfa_enabled,
             disabled_until: user.disabled_until ?? undefined,
             disabled_reason: user.disabled_reason ?? undefined,
-            flags: user.flags ?? undefined,
-            public_flags: user.flags === undefined ? undefined : globalUtils.toPublicFlags(user.flags),
-            created_at: user.created_at ?? "",
-            settings: user.settings,
-            guild_settings: user.guild_settings,
-            staff: user.staff ? (user.staff) : undefined
-        };
-    },
-
-    /**
-      Maps an internal Prisma User into the correct public Relationship type.
-      @params rel Prisma Relationship Object.
-      @params type Relationship Type - whether it is sent or received.
-    **/
-
-    _mapUserToRelationship(rel: any, type: 'sent' | 'received'): Relationship {
-        const otherUser = type === 'sent' ? rel.receiver : rel.sender;
-        return {
-            id: otherUser.id,
-            type: rel.type,
-            user: {
-                id: otherUser.id,
-                username: otherUser.username,
-                discriminator: otherUser.discriminator,
-                avatar: otherUser.avatar,
-                bot: otherUser.bot ?? false,
-            }
+            flags: user.flags,
+            public_flags: !user.flags ? undefined : globalUtils.toPublicFlags(user.flags),
+            created_at: user.created_at,
+            settings: user.settings as unknown as AccountSettings,
+            guild_settings: user.guild_settings as unknown as GuildSettings[],
+            staff: user.staff ? user.staff as unknown as StaffDetails : undefined
         };
     },
 
@@ -92,7 +74,7 @@ export const AccountService = {
                 type: acc.platform,
                 name: acc.username,
                 revoked: acc.revoked,
-                integrations: acc.integrations,
+                integrations: acc.integrations as unknown as ConnectedAccountIntegration[],
                 visibility: acc.visibility,
                 friendSync: acc.friendSync,
             } as ConnectedAccount));
@@ -126,7 +108,7 @@ export const AccountService = {
             }
 
             return {
-                mfa_enabled: user.mfa_enabled ?? false,
+                mfa_enabled: user.mfa_enabled,
                 mfa_secret: user.mfa_secret,
             };
         } catch (error) {
@@ -155,7 +137,7 @@ export const AccountService = {
             }
 
             const valid = totp.verify({
-                secret: mfa_status.mfa_secret || overriden_secret!,
+                secret: mfa_status.mfa_secret ?? overriden_secret ?? "",
                 encoding: 'base32',
                 token: code,
             });
@@ -205,7 +187,7 @@ export const AccountService = {
                 },
             });
 
-            if (!rows || rows.length === 0) {
+            if (rows.length === 0) {
                 return {};
             }
 
@@ -243,8 +225,8 @@ export const AccountService = {
 
                 return {
                     id: webhookId,
-                    username: override?.username || webhook?.name || 'Deleted Webhook',
-                    avatar: override?.avatar_url || webhook?.avatar || null,
+                    username: override?.username ?? webhook?.name ?? 'Deleted Webhook',
+                    avatar: override?.avatar_url ?? webhook?.avatar ?? null,
                     bot: true,
                     webhook: true,
                     discriminator: '0000',
@@ -259,7 +241,8 @@ export const AccountService = {
             if (user) return this._formatFullAccount(user);
 
             const bot = await prisma.bot.findUnique({ where: { id } });
-            if (bot) return { ...bot, bot: true } as Bot;
+            
+            if (bot) return { ...bot, bot: true };
 
             return null;
         } catch (error) {
@@ -287,7 +270,7 @@ export const AccountService = {
             const cleanToken = token.startsWith('Bot ') ? token.split('Bot ')[1] : token;
             const bot = await prisma.bot.findFirst({ where: { token: cleanToken } });
 
-            if (bot) return { ...bot, bot: true } as Bot;
+            if (bot) return { ...bot, bot: true };
 
             return null;
         } catch (error) {
@@ -323,7 +306,7 @@ export const AccountService = {
      */
     async getByIds(ids: string[]): Promise<(User | Bot)[]> {
         try {
-            if (!ids || ids.length === 0) return [];
+            if (ids.length === 0) return [];
 
             const webhookIds = ids.filter(id => id.startsWith('WEBHOOK_')).map(id => id.split('_')[1]);
             const standardIds = ids.filter(id => !id.startsWith('WEBHOOK_'));
@@ -353,16 +336,16 @@ export const AccountService = {
             users.forEach(u => results.push({ 
                 ...u, 
                 bot: false 
-            } as User));
+            }));
 
             bots.forEach(b => results.push({ 
                 ...b, 
                 bot: true 
-            } as Bot));
+            }));
 
             webhooks.forEach(w => results.push({
                 id: w.id,
-                username: w.name ?? 'Deleted Webhook',
+                username: w.name,
                 discriminator: '0000',
                 avatar: w.avatar,
                 bot: true,
@@ -383,7 +366,7 @@ export const AccountService = {
 
     async getByTag(tag: string): Promise<Account | Bot | null> {
         try {
-            if (!tag?.includes('#')) return null;
+            if (!tag.includes('#')) return null;
 
             const [username, discriminator] = tag.split('#');
 
@@ -407,7 +390,7 @@ export const AccountService = {
             });
 
             if (bot) {
-                return { ...bot, bot: true } as Bot;
+                return { ...bot, bot: true };
             }
 
             return null;

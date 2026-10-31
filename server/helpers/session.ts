@@ -5,7 +5,7 @@ import { constants, deflateSync, type InputType } from 'zlib';
 
 import { AccountService } from '../api/services/accountService.ts';
 import { ChannelService } from '../api/services/channelService.ts';
-import { GuildService } from '../api/services/guildService.ts';
+import { guildInclude, GuildService } from '../api/services/guildService.ts';
 import { OAuthService } from '../api/services/oauthService.ts';
 import { RelationshipService } from '../api/services/relationshipService.ts';
 import ctx from '../context.ts';
@@ -473,13 +473,7 @@ class session implements Session {
         where: {
           members: { some: { user_id: this.user.id } }
         },
-        include: {
-          members: { 
-            include: { user: true}
-          },
-          roles: true,
-          channels: true
-        }
+        include: guildInclude
       });
 
       for (const guild_row of guilds_rows) {
@@ -634,7 +628,7 @@ class session implements Session {
 
             const getLatestAcknowledgement: ReadState | null = ack ? {
               id: ack.channel_id,
-              mention_count: ack.mention_count ?? 0,
+              mention_count: ack.mention_count,
               last_message_id: ack.message_id,
               last_pin_timestamp: ack.last_pin_timestamp ?? '0',
             } : null;

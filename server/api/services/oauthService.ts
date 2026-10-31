@@ -1,17 +1,30 @@
 import { genSalt, hash } from 'bcrypt';
 
+import type { Prisma } from '../../generated/prisma/client/client.ts';
 import errors from '../../helpers/errors.ts';
 import globalUtils, { generateString, generateToken } from '../../helpers/globalutils.ts';
 import { logText } from '../../helpers/logger.ts';
 import permissions from '../../helpers/permissions.ts';
 import { generate } from '../../helpers/snowflake.ts';
 import { prisma } from '../../prisma.ts';
+import type { Application } from '../../types/application.ts';
 import { AuditLogActionType } from '../../types/auditlog.ts';
 import type { User } from '../../types/user.ts';
+import { ApiError } from '../errors/apiError.ts';
 import { PUBLIC_USER_SELECT } from './accountService.ts';
 import { AuditLogService } from './auditLogService.ts';
 import { GuildService } from './guildService.ts';
-import type { Application } from '@/types/application.ts';
+
+type ApplicationWithBot = Prisma.ApplicationGetPayload<{ include: { bot: true } }>;
+type SanitizedBot = Omit<NonNullable<ApplicationWithBot['bot']>, 'public' | 'require_code_grant' | 'token'>;
+type OAuthApplication = Omit<ApplicationWithBot, 'bot'> & {
+    bot: SanitizedBot | null;
+    redirect_uris: string[];
+    rpc_application_state: number;
+    rpc_origins: string[];
+    bot_public?: boolean;
+    bot_require_code_grant?: boolean;
+};
 
 export const OAuthService = {
     async createApplication(ownerId: string, name: string) {
@@ -33,7 +46,7 @@ export const OAuthService = {
         ]);
     },
 
-    formatApplication(app: any) {
+    formatApplication(app: ApplicationWithBot) {
         if (app.bot) {
             const { public: is_public, require_code_grant, ...botData } = app.bot;
 
@@ -47,7 +60,7 @@ export const OAuthService = {
         return app;
     },
 
-    async createBot(application: any) {
+    async createBot(application: Pick<Application, 'id' | 'name'>) {
         const salt = await genSalt(10);
         const pwHash = await hash(generateString(30), salt);
         const discriminator = Math.floor(1000 + Math.random() * 9000).toString();
@@ -71,10 +84,13 @@ export const OAuthService = {
         });
 
         if (!dbApplication) {
-            throw { status: 404, error: errors.response_404.UNKNOWN_APPLICATION };
+            throw new ApiError({
+                status: 404,
+                message: errors.response_404.UNKNOWN_APPLICATION
+            }, 404);
         }
 
-        const application: any = {
+        const application: OAuthApplication = {
             ...dbApplication,
             redirect_uris: [],
             rpc_application_state: 0,
@@ -84,13 +100,13 @@ export const OAuthService = {
         if (scope.includes('bot')) {
             const bot = dbApplication.bot;
 
-            if (!bot) throw { status: 404, error: errors.response_404.UNKNOWN_APPLICATION };
+            if (!bot) return { status: 404, error: errors.response_404.UNKNOWN_APPLICATION };
 
             if (!bot.public && dbApplication.owner_id !== account_id) {
-                throw { status: 404, error: errors.response_404.UNKNOWN_APPLICATION };
+                return { status: 404, error: errors.response_404.UNKNOWN_APPLICATION };
             }
 
-            const { public: is_public, require_code_grant, token, ...botData } = bot;
+            const { public: is_public, require_code_grant, token: _token, ...botData } = bot;
 
             application.bot = botData;
             application.bot_public = is_public;
@@ -113,11 +129,12 @@ export const OAuthService = {
             }
         });
 
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition, @typescript-eslint/no-misused-promises
         const authorizedGuilds = guilds.filter(guild => {
             const isOwner = guild.owner_id === account_id;
             const isStaffOverride = isStaff && staffPrivilege >= 3;
             
-            return isOwner || isStaffOverride || permissions.hasGuildPermissionTo(guild.id, account_id, 'ADMINISTRATOR', null) || permissions.hasGuildPermissionTo(guild.id, account_id, 'MANAGE_GUILD');
+            return isOwner || isStaffOverride || permissions.hasGuildPermissionTo(guild.id, account_id, 'ADMINISTRATOR') || permissions.hasGuildPermissionTo(guild.id, account_id, 'MANAGE_GUILD');
         }).map(guild => ({
             id: guild.id,
             icon: guild.icon,
@@ -129,7 +146,7 @@ export const OAuthService = {
         return {
             authorized: false,
             application,
-            bot: application.bot || null,
+            bot: application.bot ?? null,
             user: account,
             guilds: authorizedGuilds,
             redirect_uri: null
@@ -174,13 +191,13 @@ export const OAuthService = {
         }
 
         const authorizingUser = guild.members.find(m => m.user_id === userId);
-        const botAlreadyThere = guild.members.find(m => m.user_id === application.bot!.id);
+        const botAlreadyThere = guild.members.find(m => m.user_id === application.bot?.id);
 
         if (!authorizingUser || botAlreadyThere || guild.bans.length > 0) {
             return { status: 403, error: errors.response_403.MISSING_PERMISSIONS };
         }
 
-        const hasPermission = guild.owner_id === userId || permissions.hasGuildPermissionTo(guildId, userId, 'MANAGE_GUILD');
+        const hasPermission = guild.owner_id === userId || await permissions.hasGuildPermissionTo(guildId, userId, 'MANAGE_GUILD');
 
         if (!hasPermission) {
             return { status: 403, error: errors.response_403.MISSING_PERMISSIONS };
@@ -224,9 +241,9 @@ export const OAuthService = {
 
             return {
                 id: app.id,
-                name: app.name ?? 'My Application',
+                name: app.name,
                 icon: app.icon,
-                description: app.description ?? '',
+                description: app.description,
                 redirect_uris: [],
                 rpc_application_state: 0,
                 rpc_origins: [],

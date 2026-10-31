@@ -37,7 +37,7 @@ export enum AuditLogActionType {
 
 export interface AuditLogEntry {
     id: string;
-    target_id?: string;
+    target_id?: string | null;
     user_id?: string;
     action_type: AuditLogActionType;
     reason: string | null;

@@ -1,7 +1,7 @@
 import ctx from '../context.ts';
 import { prisma } from '../prisma.ts';
 import type { Account } from '../types/account.ts';
-import type { Channel, ChannelType, PermissionOverwrite } from '../types/channel.ts';
+import type { Channel, PermissionOverwrite } from '../types/channel.ts';
 import type { Guild } from '../types/guild.ts';
 import type { Presence } from '../types/presence.ts';
 import type { Session } from '../types/session.ts';
@@ -224,7 +224,7 @@ const dispatcher = {
             // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-assignment
             ...dbChannel,
             // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-assignment
-            type: dbChannel.type as ChannelType,
+            type: dbChannel.type,
             topic: dbChannel.topic ?? undefined,
             name: dbChannel.name ?? undefined,
             position: dbChannel.position ?? undefined,

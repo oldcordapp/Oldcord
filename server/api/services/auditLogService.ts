@@ -1,9 +1,22 @@
+import type { JsonValue } from "@prisma/client/runtime/client";
+
 import dispatcher from "../../helpers/dispatcher.ts";
 import globalUtils from "../../helpers/globalutils.ts";
 import Snowflake from "../../helpers/snowflake.ts";
 import { prisma } from "../../prisma.ts";
 import { type AuditLogChange, type AuditLogEntry, type AuditLogOptions } from "../../types/auditlog.ts";
+import type { Bot } from "../../types/bot.ts";
+import type { User } from "../../types/user.ts";
 import { AccountService } from "./accountService.ts";
+
+interface AuditLogWhereClause {
+    guild_id: string;
+    action_type?: number;
+    id?: {
+        lt: string;
+    };
+    user_id?: string;
+};
 
 export const AuditLogService = {
     async insertEntry(guildId: string, userId: string, targetId: string | null, actionType: number, reason: string | null, changes: AuditLogChange[], options: AuditLogOptions): Promise<AuditLogEntry> {
@@ -16,9 +29,9 @@ export const AuditLogService = {
                 user_id: userId,
                 target_id: targetId,
                 action_type: actionType,
-                changes: changes as any,
+                changes: changes as unknown as JsonValue[],
                 reason: reason,
-                options: options as any
+                options: options as unknown as JsonValue[]
             }
         });
 
@@ -26,9 +39,9 @@ export const AuditLogService = {
             action_type: actionType,
             changes: changes,
             id: entryId,
-            user_id: userId ?? undefined,
+            user_id: userId,
             target_id: targetId ?? undefined,
-            options: options ?? undefined,
+            options: options,
             reason: reason ?? null,
         };
 
@@ -39,6 +52,7 @@ export const AuditLogService = {
 
         await dispatcher.dispatchEventToAllPerms(guildId, null, "VIEW_AUDIT_LOG", "GUILD_AUDIT_LOG_ENTRY_CREATE", entrySend);
 
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-assignment
         return entry;
     },
 
@@ -66,8 +80,8 @@ export const AuditLogService = {
 
         if (!entry) return;
 
-        const currentOptions = (entry.options as any) || {};
-        const newCount = (parseInt(currentOptions.count || "1") + 1).toString();
+        const currentOptions = entry.options as unknown as AuditLogOptions;
+        const newCount = (parseInt(currentOptions.count ?? "1") + 1).toString();
 
         await prisma.auditLog.update({
             where: { id: entryId },
@@ -81,15 +95,16 @@ export const AuditLogService = {
     },
 
     async getAuditLogEntries(guildId: string, limit: number, action_type?: number, before_id?: string, user_id?: string, date?: Date): Promise<{
-        audit_log_entries: any[],
-        users: any[],
-        webhooks: any[],
-        integrations: any[]
+        audit_log_entries: AuditLogEntry[],
+        users: User[],
+        webhooks: Bot[],
+        integrations: []
     }> {
         const clampedLimit = Math.max(1, Math.min(limit || 50, 50));
 
-        const whereClause: any = {
+        const whereClause: AuditLogWhereClause = {
             guild_id: guildId,
+            action_type: undefined,
         };
 
         if (action_type !== undefined && !isNaN(action_type)) {
@@ -129,14 +144,15 @@ export const AuditLogService = {
         const webhooksResponse = allObjects.filter(o => 'webhook' in o);
 
         return {
+            // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-assignment
             audit_log_entries: entries.map(e => ({
                 id: e.id,
-                target_id: e.target_id ?? undefined,
-                user_id: e.user_id ?? undefined,
+                target_id: e.target_id,
+                user_id: e.user_id,
                 action_type: e.action_type,
-                reason: e.reason ?? undefined,
-                changes: e.changes ?? [],
-                options: e.options ?? undefined
+                reason: e.reason,
+                changes: e.changes as unknown as AuditLogChange[],
+                options: e.options as unknown as AuditLogOptions
             })),
             users: usersResponse.map(u => globalUtils.miniUserObject(u)),
             webhooks: webhooksResponse,

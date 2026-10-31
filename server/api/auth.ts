@@ -160,14 +160,14 @@ router.post(
 
       const token = await AuthService.register(req.body);
 
+      if (token.status !== 200) {
+        return res.status(token.status).json(token.error);
+      }
+
       return res.status(200).json({
         token: token
       });
     } catch (error: any) {
-      if (error.status) {
-        return res.status(error.status).json(error.error);
-      }
-
       logText(error, 'error');
 
       return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);

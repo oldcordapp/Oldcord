@@ -5,7 +5,7 @@ import { ZodError, ZodType } from 'zod';
 
 import { AccountService } from '../api/services/accountService.ts';
 import { ChannelService } from '../api/services/channelService.ts';
-import { GuildService } from '../api/services/guildService.ts';
+import { guildInclude, GuildService } from '../api/services/guildService.ts';
 import { InviteService } from '../api/services/inviteService.ts';
 import { MessageService } from '../api/services/messageService.ts';
 import { OAuthService } from '../api/services/oauthService.ts';
@@ -727,25 +727,34 @@ async function recipientMiddleware(req: Request, res: Response, next: NextFuncti
 async function messageMiddleware(req: Request, res: Response, next: NextFunction) {
   const { messageid } = req.params;
 
-  if (messageid) {
-    const rawMessage = await MessageService.getMessageById(messageid as string);
-
-    if (!rawMessage) {
-      return res.status(404).json(errors.response_404.UNKNOWN_MESSAGE);
-    }
-
-    req.message = MessageService.formatMessage(
-      rawMessage,
-      rawMessage.author,
-      rawMessage.mentions,
-      rawMessage.mention_roles,
-      rawMessage.reactions,
-      rawMessage.author.webhook ?? false,
-    );
+  if (typeof messageid !== 'string') {
+    next();
+    return;
   }
 
-  next();
-  return;
+  try {
+        const rawMessage = await prisma.message.findUnique({
+            where: { message_id: messageid },
+            include: { author: true, attachments: true }
+        });
+
+        if (!rawMessage) {
+            return res.status(404).json(errors.response_404.UNKNOWN_MESSAGE);
+        }
+
+        const [message] = await MessageService._formatMessageBatch(
+            [rawMessage],
+            req.account.id
+        );
+
+        req.message = message;
+
+        next();
+        return;
+    } catch (error) {
+        logText(error, 'error');
+        return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+    }
 }
 
 async function webhookMiddleware(req: Request, res: Response, next: NextFunction) {
@@ -775,16 +784,7 @@ async function channelMiddleware(req: Request, res: Response, next: NextFunction
           id: channelid as string,
         },
         include: {
-          guild: {
-            include: {
-              members: {
-                include: {
-                  user: true,
-                },
-              },
-              roles: true,
-            },
-          },
+          guild: { include: guildInclude },
         },
       });
 
@@ -1041,8 +1041,6 @@ function channelPermissionsMiddleware(permission: string) {
       }
 
       const guild = memberData.guild;
-
-      guild.verification_level ??= 0;
 
       const hasRoles = Array.isArray(memberData.roles) && memberData.roles.length > 0;
       const isOwner = guild.owner_id === sender.id;

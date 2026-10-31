@@ -89,8 +89,8 @@ const lazyRequest = {
       roles: m.roles as string[],
       user: {
         ...m.user,
-        username: m.user.username ?? 'Deleted User',
-        discriminator: m.user.discriminator ?? '0000',
+        username: m.user.username,
+        discriminator: m.user.discriminator,
         avatar: m.user.avatar ?? null,
         bot: !!m.user.bot
       }
@@ -260,8 +260,8 @@ const lazyRequest = {
       roles: m.roles as string[],
       user: {
         ...m.user,
-        username: m.user.username ?? "Deleted User",
-        discriminator: m.user.discriminator ?? '0000',
+        username: m.user.username,
+        discriminator: m.user.discriminator,
         avatar: m.user.avatar ?? null,
         bot: !!m.user.bot
       }
@@ -445,7 +445,9 @@ const lazyRequest = {
     await dispatcher.dispatchEventInGuildToThoseSubscribedTo(
       guild_id,
       'LIST_RELOAD',
-      async function (otherSession: Session) {
+      async function (this: Session) {
+        // eslint-disable-next-line @typescript-eslint/no-this-alias
+        const otherSession = this;
         const guildSubs: GuildSubscriptions | undefined = otherSession.subscriptions[guild_id];
         
         const everyoneRole = await prisma.role.findUnique({

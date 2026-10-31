@@ -37,7 +37,14 @@ export const RoleService = {
         }
     },
 
-    async updateRole(role_id: string, data: any) {
+    async updateRole(role_id: string, data: {
+        name: string,
+        permissions: number,
+        position: number,
+        color: number,
+        hoist: boolean,
+        mentionable: boolean
+    }) {
         try {
             const updated = await prisma.role.update({
                 where: { role_id: role_id },

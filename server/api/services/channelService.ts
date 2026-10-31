@@ -1,3 +1,10 @@
+/* eslint-disable @typescript-eslint/no-unnecessary-condition */
+/* eslint-disable @typescript-eslint/no-unsafe-enum-assignment */
+/* eslint-disable @typescript-eslint/no-unsafe-enum-comparison */
+
+import type { InputJsonValue } from "@prisma/client/runtime/client";
+
+import type { Channel as PrismaChannel } from "../../generated/prisma/client/client.ts";
 import globalUtils from "../../helpers/globalutils.ts";
 import { logText } from "../../helpers/logger.ts";
 import { generate } from "../../helpers/snowflake.ts";
@@ -9,8 +16,9 @@ import { AccountService } from "./accountService.ts";
 import { InviteService } from "./inviteService.ts";
 import { UploadService } from "./uploadService.ts";
 
+
 export const ChannelService = {
-    async _formatChannelObject(channel: any): Promise<Channel> {
+    async _formatChannelObject(channel: PrismaChannel): Promise<Channel> {
         if (channel.guild_id === null) {
             const privChannel: Channel = {
                 id: channel.id,
@@ -24,7 +32,7 @@ export const ChannelService = {
                 });
 
                 if (dmInfo) {
-                    const recipientIds = [dmInfo.user1, dmInfo.user2].filter(Boolean) as string[];
+                    const recipientIds = [dmInfo.user1, dmInfo.user2].filter(Boolean);
                     const rawAccounts = await AccountService.getByIds(recipientIds);
 
                     privChannel.recipients = rawAccounts.map(u => globalUtils.miniUserObject(u));
@@ -38,10 +46,10 @@ export const ChannelService = {
 
                 if (groupInfo) {
                     const recipientIds = Array.isArray(groupInfo.recipients) ? groupInfo.recipients as string[] : JSON.parse(groupInfo.recipients as string);
-                    const rawAccounts = await AccountService.getByIds(recipientIds);
+                    const rawAccounts = await AccountService.getByIds(recipientIds as string[]);
 
                     privChannel.icon = groupInfo.icon;
-                    privChannel.name = groupInfo.name!;
+                    privChannel.name = groupInfo.name;
                     privChannel.owner_id = groupInfo.owner_id;
                     privChannel.recipients = rawAccounts.map(u => globalUtils.miniUserObject(u));
                 }
@@ -50,14 +58,14 @@ export const ChannelService = {
             return privChannel;
         }
 
-        const overwrites = (channel.permission_overwrites as any[]) || [];
+        const overwrites = channel.permission_overwrites;
 
         return {
             id: channel.id,
-            name: channel.name,
+            name: channel.name ?? "Channel " + channel.id, //This is for DM channels, but rarely this would ever be blank like wtf. This also isn't returned on dm channel api requests.
             type: channel.type,
-            position: channel.position,
-            permission_overwrites: overwrites,
+            position: channel.position ?? 0,
+            permission_overwrites: overwrites as unknown as PermissionOverwrite[],
             ...([ChannelType.TEXT, ChannelType.VOICE, ChannelType.NEWS, ChannelType.CATEGORY].includes(channel.type || ChannelType.TEXT) && {
                 guild_id: channel.guild_id
             }),
@@ -73,18 +81,21 @@ export const ChannelService = {
                 user_limit: channel.user_limit,
                 parent_id: channel.parent_id,
             }),
+            bitrate: channel.bitrate ?? 0,
+            user_limit: channel.user_limit ?? 0,
+            rate_limit_per_user: channel.rate_limit_per_user ?? 0
         };
     },
 
-    _formatChannelObjectSimple(channel: any): Channel {
-        const overwrites = (channel.permission_overwrites as any[]) || [];
+    _formatChannelObjectSimple(channel: PrismaChannel): Channel {
+        const overwrites = channel.permission_overwrites;
 
         return {
             id: channel.id,
-            name: channel.name,
+            name: channel.name ?? "Channel " + channel.id,
             type: channel.type,
-            position: channel.position,
-            permission_overwrites: overwrites,
+            position: channel.position ?? 0,
+            permission_overwrites: overwrites as unknown as PermissionOverwrite[],
             ...([ChannelType.TEXT, ChannelType.VOICE, ChannelType.NEWS, ChannelType.CATEGORY].includes(channel.type || ChannelType.TEXT) && {
                 guild_id: channel.guild_id
             }),
@@ -100,6 +111,9 @@ export const ChannelService = {
                 user_limit: channel.user_limit,
                 parent_id: channel.parent_id,
             }),
+            bitrate: channel.bitrate ?? 0,
+            user_limit: channel.user_limit ?? 0,
+            rate_limit_per_user: channel.rate_limit_per_user ?? 0
         };
     },
     async _getRecipientObjects(recipients: User[] | string[]): Promise<User[]> {
@@ -122,9 +136,9 @@ export const ChannelService = {
         return recipientUsers;
     },
 
-    async updateChannel(channelId: string, channelData: any, groupOwnerPassOver = false) {
+    async updateChannel(channelId: string, channelData: Channel, groupOwnerPassOver = false) {
         try {
-            const type = parseInt(channelData.type);
+            const type = parseInt(channelData.type.toString());
 
             if ([ChannelType.TEXT, ChannelType.VOICE, ChannelType.CATEGORY, ChannelType.NEWS].includes(type)) {
                 const outputChannel = await prisma.channel.update({
@@ -132,11 +146,11 @@ export const ChannelService = {
                     data: {
                         name: channelData.name ?? undefined,
                         parent_id: channelData.parent_id !== undefined ? channelData.parent_id : undefined,
-                        position: channelData.position !== undefined ? channelData.position : undefined,
-                        permission_overwrites: channelData.permission_overwrites ?? undefined,
+                        position: channelData.position ?? undefined,
+                        permission_overwrites: channelData.permission_overwrites as unknown as InputJsonValue,
                         topic: type === ChannelType.TEXT ? channelData.topic : undefined,
                         nsfw: type === ChannelType.TEXT ? !!channelData.nsfw : undefined,
-                        last_message_id: type === ChannelType.TEXT ? channelData.last_message_id : undefined,
+                        last_message_id: type === ChannelType.TEXT ? (channelData.last_message_id ?? undefined) : undefined,
                         rate_limit_per_user: type === ChannelType.TEXT ? channelData.rate_limit_per_user : undefined,
                         bitrate: type === ChannelType.VOICE ? channelData.bitrate : undefined,
                         user_limit: type === ChannelType.VOICE ? channelData.user_limit : undefined,
@@ -158,13 +172,21 @@ export const ChannelService = {
                     data: {
                         name: channelData.name ?? '',
                         icon: iconHash,
-                        owner_id: groupOwnerPassOver ? channelData.owner_id : undefined
+                        owner_id: groupOwnerPassOver && channelData.owner_id ? channelData.owner_id : undefined
                     }
                 });
 
+                const recipientIds = Array.isArray(updatedGroup.recipients) ? (updatedGroup.recipients as string[]) : JSON.parse((updatedGroup.recipients as string) || '[]');
+                const recipientUsers = await this._getRecipientObjects(recipientIds as string[]);
+
                 return {
-                    ...this._formatChannelObject(updatedGroup),
-                    type: ChannelType.GROUPDM
+                    id: updatedGroup.id,
+                    type: ChannelType.GROUPDM,
+                    name: updatedGroup.name,
+                    icon: updatedGroup.icon,
+                    owner_id: updatedGroup.owner_id,
+                    recipients: recipientUsers,
+                    last_message_id: '0',
                 };
             }
 
@@ -183,7 +205,7 @@ export const ChannelService = {
 
             if (!channel) return null;
 
-            return this._formatChannelObject(channel);
+            return await this._formatChannelObject(channel);
         } catch (error) {
             logText(error, `error`);
             return null;
@@ -226,7 +248,7 @@ export const ChannelService = {
         try {
             await prisma.channel.update({
                 where: { id: channelId },
-                data: { permission_overwrites: overwrites as any }
+                data: { permission_overwrites: overwrites as unknown as InputJsonValue }
             });
 
             return true;
@@ -260,7 +282,7 @@ export const ChannelService = {
         recipient_ids: string[] = [],
         owner_id: string | null = null,
         parent_id: string | null = null,
-        permission_overwrites: any[] | [] = []
+        permission_overwrites: PermissionOverwrite[] | [] = []
     ): Promise<Channel | null> {
         try {
             const channel_id = generate();
@@ -275,7 +297,7 @@ export const ChannelService = {
                     name: isPrivate ? null : name,
                     position: position || 0,
                     last_message_id: '0',
-                    permission_overwrites: permission_overwrites,
+                    permission_overwrites: permission_overwrites as unknown as InputJsonValue,
                 }
             });
 
@@ -302,6 +324,8 @@ export const ChannelService = {
                     };
                 } else if (type === ChannelType.GROUPDM) {
                     // Group DM
+                    if (!owner_id) return null;
+
                     await prisma.groupChannel.create({
                         data: {
                             id: channel_id,
@@ -315,7 +339,7 @@ export const ChannelService = {
                     return {
                         id: channel_id,
                         guild_id: null,
-                        type: type,
+                        type: type as ChannelType,
                         last_message_id: '0',
                         recipients: recipientUsers,
                         name: '',
@@ -383,7 +407,7 @@ export const ChannelService = {
                 ? user.private_channels 
                 : JSON.parse(user.private_channels as string);
 
-            return channels ?? [];
+            return channels as string[] ?? [];
         } catch (error) {
             logText(error, 'error');
             return [];
