@@ -2,21 +2,30 @@ import { type Request, type Response,Router } from 'express';
 
 import type { Prisma } from '../generated/prisma/client/client.ts';
 import { logText } from '../helpers/logger.ts';
-import { staffAccessMiddleware, userMiddleware } from '../helpers/middlewares.ts';
+import { missingField, staffAccessMiddleware, userMiddleware, validateBody } from '../helpers/middlewares.ts';
+
 const router = Router({ mergeParams: true });
+
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import ctx from '../context.ts';
+import type { InputJsonValue } from '../generated/prisma/client/internal/prismaNamespace.ts';
 import dispatcher from '../helpers/dispatcher.ts';
 import errors from '../helpers/errors.ts';
 import globalUtils from '../helpers/globalutils.ts';
 import { deconstruct, generate } from '../helpers/snowflake.ts';
 import { prisma } from '../prisma.ts';
 import type { Account } from '../types/account.ts';
-import { type StaffAuditLogEntry,StaffPrivilegeLevel } from '../types/staff.ts';
+import type { Message } from '../types/message.ts';
+import { AdminDeleteUserRequest } from '../types/requests/adminDeleteRequest.ts';
+import { AdminDisableUserRequest } from '../types/requests/adminDisableUserRequest.ts';
+import { AdminReportUpdateRequest } from '../types/requests/adminReportUpdateRequest.ts';
+import { AdminSettingsUpdateRequest } from '../types/requests/adminSettingsUpdateRequest.ts';
+import { StaffCreateRequest, StaffUpdateRequest } from '../types/requests/staffCreateRequest.ts';
+import { type StaffAuditLogEntry } from '../types/staff.ts';
 import type { User } from '../types/user.ts';
-import { GuildService } from './services/guildService.ts';
+import { guildInclude, GuildService } from './services/guildService.ts';
 
 /**
  * GET /users/:userid
@@ -88,10 +97,10 @@ router.get('/users/:userid', staffAccessMiddleware(3), async (req: Request, res:
       public: bot.public,
       require_code_grant: bot.require_code_grant,
       application: {
-        id: bot.application?.id,
-        name: bot.application?.name,
-        icon: bot.application?.icon,
-        description: bot.application?.description,
+        id: bot.application.id,
+        name: bot.application.name,
+        icon: bot.application.icon,
+        description: bot.application.description,
         redirect_uris: [],
         rpc_application_state: 0,
         rpc_origins: [],
@@ -99,19 +108,13 @@ router.get('/users/:userid', staffAccessMiddleware(3), async (req: Request, res:
       },
     }));
 
-    const { ...userWithoutSettings } = userRet as any;
-
-    delete userWithoutSettings.settings;
+    const { ...userWithoutSettings } = userRet;
 
     const userRetTotal = {
       ...userWithoutSettings,
       guilds,
       formattedBots,
     };
-
-    const fieldsToRemove = ['settings', 'token', 'password', 'disabled_until', 'disabled_reason'];
-
-    fieldsToRemove.forEach(field => delete userRetTotal[field]);
 
     return res.status(200).json(userRetTotal);
   } catch (error) {
@@ -189,10 +192,6 @@ router.get('/bots/:userid', staffAccessMiddleware(3), async (req: Request, res: 
       return res.status(404).json(errors.response_404.UNKNOWN_APPLICATION);
     }
 
-    if (userRet.owner != null) {
-     // userRet.owner = globalUtils.miniUserObject(userRet.owner as User);
-    }
-
     const userWithGuilds = {
       ...userRet,
       guilds,
@@ -215,7 +214,8 @@ router.get('/guilds/:guildid', staffAccessMiddleware(3), async (req: Request, re
       include: {
         owner: {
           select: { id: true, username: true, discriminator: true, avatar: true, bot: true }
-        }
+        },
+        ...guildInclude
       }
     });
 
@@ -223,7 +223,7 @@ router.get('/guilds/:guildid', staffAccessMiddleware(3), async (req: Request, re
 
     return res.status(200).json({
       ...GuildService._formatResponse(guild),
-      owner: guild.owner ? globalUtils.miniUserObject(guild.owner as User) : null
+      owner: globalUtils.miniUserObject(guild.owner as User)
     });
   } catch (error) {
     logText(error, 'error');
@@ -242,12 +242,12 @@ function toPublicAccount(account: Account, staffDetails: unknown, needsMfa: bool
   };
 }
 
-router.get('/@me', staffAccessMiddleware(1), async (req: Request, res: Response): Promise<Response> => {
+router.get('/@me', staffAccessMiddleware(1), (req: Request, res: Response): Response => {
   try {
     const flags = ctx.config?.instance.flags;
 
     if (!flags) {
-        throw 'Failed to get configured instance flags';
+        return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
     }
 
     const mfa_required_flag = flags.includes("MFA_REQUIRED_FOR_ADMIN");
@@ -281,7 +281,7 @@ router.get('/reports', staffAccessMiddleware(1), async (_req: Request, res: Resp
   }
 });
 
-router.patch('/reports/:reportid', staffAccessMiddleware(1), async (req: Request, res: Response) => {
+router.patch('/reports/:reportid', staffAccessMiddleware(1), missingField('action'), validateBody(AdminReportUpdateRequest), async (req: Request, res: Response) => {
   try {
     const reportid = req.params.reportid;
 
@@ -289,22 +289,10 @@ router.patch('/reports/:reportid', staffAccessMiddleware(1), async (req: Request
       return res.status(404).json(errors.response_404.UNKNOWN_REPORT); // make our own error codes for these
     }
 
-    const action = req.body.action;
+    const body = req.body as AdminReportUpdateRequest;
+    const action = body.action;
 
-    if (!action) {
-      return res.status(400).json({
-        ...errors.response_400.INVALID_FORM_BODY,
-        missing_field: 'action',
-      });
-    }
-
-    const valid_states = ['approved', 'discarded'];
-
-    if (!valid_states.includes(action.toLowerCase())) {
-      return res.status(400).json(errors.response_400.INVALID_ACTION_STATE);
-    }
-
-    const tryUpdateReport = await prisma.instanceReport.update({
+    await prisma.instanceReport.update({
       where: {
         id: reportid as string
       },
@@ -312,10 +300,6 @@ router.patch('/reports/:reportid', staffAccessMiddleware(1), async (req: Request
         action: action.toUpperCase()
       }
     });
-
-    if (!tryUpdateReport) {
-      return res.status(404).json(errors.response_404.UNKNOWN_REPORT);
-    }
 
     return res.status(204).send();
   } catch (error) {
@@ -355,23 +339,16 @@ router.delete('/guilds/:guildid', staffAccessMiddleware(3), async (req: Request,
     });
 
     return res.status(204).send();
-  } catch (error: any) {
-    if (error.code && error.code === 'P2025') {
-      return res.status(404).json(errors.response_404.UNKNOWN_GUILD);
-    }
-
+  } catch (error) {
     logText(error, 'error');
     return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
   }
 });
 
-router.post('/users/:userid/moderate/disable', staffAccessMiddleware(3), userMiddleware, async (req: Request, res: Response) => {
+router.post('/users/:userid/moderate/disable', staffAccessMiddleware(3), userMiddleware, missingField('disabled_until', 'internal_reason'), validateBody(AdminDisableUserRequest), async (req: Request, res: Response) => {
   try {
     const user = req.user;
-
-    if (!user) {
-      return res.status(404).json(errors.response_404.UNKNOWN_USER);
-    }
+    const body = req.body as AdminDisableUserRequest;
 
     if (user.id === req.account.id || req.is_user_staff) {
       //Should we allow them to disable other staff members?
@@ -386,7 +363,7 @@ router.post('/users/:userid/moderate/disable', staffAccessMiddleware(3), userMid
         .json(user.bot ? errors.response_403.BOT_DISABLED : errors.response_403.ACCOUNT_DISABLED);
     }
 
-    const until = req.body.disabled_until;
+    const until = body.disabled_until;
 
     if (!until) {
       return res.status(400).json({
@@ -395,7 +372,7 @@ router.post('/users/:userid/moderate/disable', staffAccessMiddleware(3), userMid
       });
     }
 
-    const audit_log_reason = req.body.internal_reason;
+    const audit_log_reason = body.internal_reason;
 
     if (!audit_log_reason) {
       return res.status(400).json({
@@ -409,8 +386,9 @@ router.post('/users/:userid/moderate/disable', staffAccessMiddleware(3), userMid
         return false;
       } // Safety net
 
-      const disabled_until = until ?? 'FOREVER';
-      const disabled_reason = req.body.disabled_reason || audit_log_reason;
+      const disabled_until = until;
+      const audit_log_reason = body.internal_reason;
+      const disabled_reason = body.disabled_reason ?? audit_log_reason;
 
       await prisma.user.update({
         where: {
@@ -424,12 +402,10 @@ router.post('/users/:userid/moderate/disable', staffAccessMiddleware(3), userMid
 
       const audit_log = req.staff_details.audit_log;
       const moderation_id = generate();
-      const deconstructed =  deconstruct(moderation_id);
-      const timestamp = deconstructed.date.toISOString();
 
       const audit_entry = {
         moderation_id: moderation_id,
-        timestamp: timestamp,
+        timestamp: deconstruct(moderation_id).date.toISOString(),
         action: 'disable_user',
         moderated: {
           id: req.params.userid,
@@ -446,11 +422,11 @@ router.post('/users/:userid/moderate/disable', staffAccessMiddleware(3), userMid
           user_id: req.staff_details.user_id
         },
         data: {
-          audit_log: audit_log as any
+          audit_log: audit_log as unknown as InputJsonValue
         }
       })
 
-      await dispatcher.dispatchLogoutTo(req.params.userid as string);
+      dispatcher.dispatchLogoutTo(req.params.userid as string);
 
       return res.status(200).json(audit_entry);
     } catch (error) {
@@ -521,7 +497,7 @@ router.get('/staff/audit-logs', staffAccessMiddleware(4), async (_req: Request, 
     });
 
     return res.status(200).json(staffWithLogs.flatMap((staff) => {
-      const entries = (staff.audit_log as unknown as StaffAuditLogEntry[]) ?? [];
+      const entries = staff.audit_log as unknown as StaffAuditLogEntry[];
 
       return entries.map((logEntry) => ({
         ...logEntry,
@@ -539,9 +515,9 @@ router.get('/staff/audit-logs', staffAccessMiddleware(4), async (_req: Request, 
   }
 });
 
-router.post('/staff', staffAccessMiddleware(4), async (req: Request, res: Response) => {
+router.post('/staff', staffAccessMiddleware(4), missingField('user_id', 'privilege'), validateBody(StaffCreateRequest, { privilege: errors.response_400.INVALID_PRIVILEGE }), async (req: Request, res: Response) => {
   try {
-    const { user_id, privilege } = req.body;
+    const { user_id, privilege } = req.body as StaffCreateRequest;
 
     if (!user_id || !privilege) {
       return res.status(400).json({
@@ -563,7 +539,7 @@ router.post('/staff', staffAccessMiddleware(4), async (req: Request, res: Respon
       return res.status(404).json(errors.response_404.UNKNOWN_USER);
     }
 
-    const isAlreadyStaff = (Number(targetUser.flags || 0) & 1) !== 0;
+    const isAlreadyStaff = ((targetUser.flags || 0) & 1) !== 0;
 
     if (isAlreadyStaff) {
       return res.status(400).json({
@@ -615,21 +591,13 @@ router.post('/staff', staffAccessMiddleware(4), async (req: Request, res: Respon
   }
 });
 
-router.post('/staff/:userid', staffAccessMiddleware(4), async (req: Request, res: Response) => {
+router.post('/staff/:userid', staffAccessMiddleware(4), userMiddleware, validateBody(StaffUpdateRequest, { privilege: errors.response_400.INVALID_PRIVILEGE }), async (req: Request, res: Response) => {
   try {
     const { user, account, is_user_staff } = req;
-    const { privilege } = req.body;
-
-    if (!user) {
-      return res.status(404).json(errors.response_404.UNKNOWN_USER);
-    }
+    const { privilege } = req.body as StaffUpdateRequest;
 
     if (user.id === account.id || !is_user_staff) {
       return res.status(404).json(errors.response_404.UNKNOWN_USER);
-    }
-
-    if (!privilege || privilege > StaffPrivilegeLevel.ADMIN || privilege <= 0) {
-      return res.status(400).json(errors.response_400.INVALID_PRIVILEGE);
     }
 
     const updatedStaff = await prisma.staff.update({
@@ -662,11 +630,7 @@ router.post('/staff/:userid', staffAccessMiddleware(4), async (req: Request, res
       },
     });
 
-  } catch (error: any) {
-    if (error.code === 'P2025') {
-      return res.status(404).json(errors.response_404.UNKNOWN_USER);
-    }
-
+  } catch (error) {
     logText(error, 'error');
     return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
   }
@@ -687,17 +651,13 @@ router.delete('/staff/:userid', staffAccessMiddleware(4), userMiddleware, async 
       prisma.user.update({
         where: { id: user.id },
         data: {
-          flags: (Number(user.flags || 0) & ~1)
+          flags: ((user.flags ?? 0) & ~1)
         }
       })
     ]);
 
     return res.status(204).send();
-  } catch (error: any) {
-    if (error.code === 'P2025') {
-       return res.status(404).json(errors.response_404.UNKNOWN_USER);
-    }
-
+  } catch (error) {
     logText(error, 'error');
 
     return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
@@ -746,7 +706,8 @@ router.get('/messages', staffAccessMiddleware(2), async (req: Request, res: Resp
 
     channelId = normalizeParam(channelId);
     messageId = normalizeParam(messageId);
-    context = normalizeParam(context);
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    context = normalizeParam(context); //to-do figure out context
     cdnLink = normalizeParam(cdnLink);
 
     if (!channelId && !messageId && !cdnLink) {
@@ -789,9 +750,7 @@ router.get('/messages', staffAccessMiddleware(2), async (req: Request, res: Resp
         return res.status(404).json(errors.response_404.UNKNOWN_MESSAGE);
       }
 
-      if (!channelId) {
-        channelId = message.channel_id;
-      }
+      channelId ??= message.channel_id;
     }
 
     if (!channelId) {
@@ -811,8 +770,8 @@ router.get('/messages', staffAccessMiddleware(2), async (req: Request, res: Resp
       return res.status(404).json(errors.response_404.UNKNOWN_CHANNEL);
     }
 
-    const retMessages: any = [];
-    const targetMessageId = messageId || null;
+    const retMessages: Message[] = [];
+    const targetMessageId = messageId;
     const messagesBefore = await globalUtils.getChannelMessages(
       channelId,
       '',
@@ -825,7 +784,7 @@ router.get('/messages', staffAccessMiddleware(2), async (req: Request, res: Resp
     retMessages.push(...messagesBefore);
 
     if (message != null) {
-      retMessages.push(message);
+      retMessages.push(message as unknown as Message);
     }
 
     const messagesAfter = await globalUtils.getChannelMessages(
@@ -839,7 +798,7 @@ router.get('/messages', staffAccessMiddleware(2), async (req: Request, res: Resp
 
     retMessages.push(...messagesAfter);
 
-    const uniqueMessagesMap = new Map();
+    const uniqueMessagesMap = new Map<string, Message>();
 
     for (const msg of retMessages) {
       uniqueMessagesMap.set(msg.id, msg);
@@ -898,26 +857,16 @@ router.delete('/messages/:messageid', staffAccessMiddleware(2), async (req: Requ
     });
 
     return res.status(204).send();
-  } catch (error: any) {
-    if (error.code === 'P2025') {
-      return res.status(404).json(errors.response_404.UNKNOWN_MESSAGE);
-    }
-
+  } catch (error) {
     logText(error, 'error');
 
     return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
   }
 });
 
-router.post('/users/:userid/moderate/delete', staffAccessMiddleware(3), userMiddleware, async (req: Request, res: Response) => {
+router.post('/users/:userid/moderate/delete', staffAccessMiddleware(3), userMiddleware, missingField('internal_reason'), validateBody(AdminDeleteUserRequest), async (req: Request, res: Response) => {
   try {
     const user = req.user as User;
-
-    if (!user) {
-      return res
-        .status(404)
-        .json(errors.response_404.UNKNOWN_USER);
-    }
 
     if (user.id === req.account.id || req.is_user_staff) {
       return res
@@ -925,7 +874,7 @@ router.post('/users/:userid/moderate/delete', staffAccessMiddleware(3), userMidd
         .json(user.bot ? errors.response_404.UNKNOWN_BOT : errors.response_404.UNKNOWN_USER);
     }
 
-    const audit_log_reason = req.body.internal_reason;
+    const { internal_reason: audit_log_reason } = req.body as AdminDeleteUserRequest;
 
     if (!audit_log_reason) {
       return res
@@ -939,13 +888,13 @@ router.post('/users/:userid/moderate/delete', staffAccessMiddleware(3), userMidd
         prisma.application.delete({ where: { id: req.params.userid as string } })
       ]);
 
-      await dispatcher.dispatchLogoutTo(req.params.userid as string);
+      dispatcher.dispatchLogoutTo(req.params.userid as string);
 
       return res.status(204).send();
     }
 
     try {
-      if (req.params.userid === req.staff_details?.user_id || req.params.userid === '643945264868098049') {
+      if (req.params.userid === req.staff_details.user_id || req.params.userid === '643945264868098049') {
         return false;
       } // Safety net
 
@@ -955,7 +904,7 @@ router.post('/users/:userid/moderate/delete', staffAccessMiddleware(3), userMidd
         }
       }); //figure out messages
 
-      const audit_log = req.staff_details?.audit_log;
+      const audit_log = req.staff_details.audit_log;
       const moderation_id = generate();
       const deconstructed = deconstruct(moderation_id);
       const timestamp = deconstructed.date.toISOString();
@@ -977,18 +926,14 @@ router.post('/users/:userid/moderate/delete', staffAccessMiddleware(3), userMidd
           user_id: req.staff_details.user_id
         },
         data: {
-          audit_log: audit_log as any
+          audit_log: audit_log as unknown as InputJsonValue
         }
       })
 
-      await dispatcher.dispatchLogoutTo(req.params.userid as string);
+      dispatcher.dispatchLogoutTo(req.params.userid as string);
 
       return res.status(200).json(audit_entry);
-    } catch (error: any) {
-      if (error.code === 'P2025') {
-        return res.status(404).json(errors.response_404.UNKNOWN_MESSAGE);
-      }
-
+    } catch (error) {
       logText(error, 'error');
 
       return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
@@ -1001,7 +946,7 @@ router.post('/users/:userid/moderate/delete', staffAccessMiddleware(3), userMidd
   }
 });
 
-router.get('/settings', staffAccessMiddleware(4), async (_req: Request, res: Response) => {
+router.get('/settings', staffAccessMiddleware(4), (_req: Request, res: Response) => {
   try {
     const configFile = readFileSync(join(process.cwd(), 'config.json'), {
       encoding: 'utf-8',
@@ -1017,24 +962,23 @@ router.get('/settings', staffAccessMiddleware(4), async (_req: Request, res: Res
   }
 });
 
-router.post('/settings', staffAccessMiddleware(4), async (req: Request, res: Response) => {
+router.post('/settings', staffAccessMiddleware(4), validateBody(AdminSettingsUpdateRequest), (req: Request, res: Response) => {
   try {
-    const settingsToChange = req.body;
-
+    const isPlainObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+    const changes = req.body as AdminSettingsUpdateRequest;
     const configFile = join(process.cwd(), 'config.json');
+    const configJson = JSON.parse(readFileSync(configFile, { encoding: 'utf-8' })) as Record<string, unknown>;
 
-    const configJson = JSON.parse(readFileSync(configFile, { encoding: 'utf-8' }));
+    for (const [key, value] of Object.entries(changes)) {
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+      if (value === undefined) continue;
 
-    for (const key in settingsToChange) {
-      if (settingsToChange.hasOwnProperty(key)) {
-        configJson[key] = settingsToChange[key];
-      }
+      const current = configJson[key];
+
+      configJson[key] = isPlainObject(value) && isPlainObject(current) ? { ...current, ...value } : value;
     }
 
-    writeFileSync(configFile, JSON.stringify(configJson, null, 2), {
-      encoding: 'utf-8',
-      flag: 'w',
-    });
+    writeFileSync(configFile, JSON.stringify(configJson, null, 2), { encoding: 'utf-8', flag: 'w' });
 
     return res.status(204).send();
   } catch (error) {

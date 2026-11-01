@@ -6,6 +6,7 @@ import { config,generateString, generateToken } from "../../helpers/globalutils.
 import { logText } from "../../helpers/logger.ts";
 import { generate } from "../../helpers/snowflake.ts";
 import { prisma } from "../../prisma.ts";
+import type { LoginRequest } from "../../types/requests/accountLoginRequest.ts";
 import type { AccountRegisterPayload } from "../../types/requests/accountRegisterPayload.ts";
 import type { LoginMFARequiredResponse } from "../../types/responses/loginMFARequiredResponse.ts";
 import type { LoginSuccessResponse } from "../../types/responses/loginSuccessResponse.ts";
@@ -118,6 +119,29 @@ export const AuthService = {
         }
     },
 
+    async changePassword(id: string, new_password: string): Promise<string | null> {
+        try {
+            const salt = await genSalt(10);
+            const newPwHash = await hash(new_password, salt);
+            const token = generateToken(id, newPwHash);
+
+            await prisma.user.update({
+                where: { id },
+                data: {
+                    verified: true,
+                    password: newPwHash,
+                    token,
+                },
+            });
+
+            return token;
+        } catch (error) {
+            logText(error, 'error');
+
+            return null;
+        }
+    },
+    
     async registerSingleClick(): Promise<{
         token: string;
         login: string;
@@ -221,11 +245,7 @@ export const AuthService = {
         }
     },
 
-    async login(data: {
-        email: string;
-        login?: string;
-        password: string;
-    }, referer?: string): Promise<LoginSuccessResponse | LoginMFARequiredResponse> {
+    async login(data: LoginRequest, referer?: string): Promise<LoginSuccessResponse | LoginMFARequiredResponse> {
         const email = data.login ?? data.email;
 
         if (!email || !data.password) {

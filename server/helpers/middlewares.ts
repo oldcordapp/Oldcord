@@ -80,6 +80,23 @@ function validateBody(schema: ZodType, fieldErrors: Record<string, unknown> = {}
   };
 }
 
+function missingField(...fields: string[]) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const body = req.body as Record<string, unknown> | undefined;
+
+    for (const field of fields) {
+      const value = body?.[field];
+
+      if (value === undefined || value === null || value === '') {
+        res.status(400).json({ ...errors.response_400.INVALID_FORM_BODY, missing_field: field });
+        return;
+      }
+    }
+
+    next();
+  };
+}
+
 /**
  * Returns a valid api version on the routes via an easy to use middleware.. just makes sure it's not being passed some incorrect value.
  */
@@ -1127,6 +1144,7 @@ export {
   inviteMiddleware,
   memberMiddleware,
   messageMiddleware,
+  missingField,
   rateLimitMiddleware,
   recipientMiddleware,
   roleMiddleware,
