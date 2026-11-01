@@ -1,6 +1,6 @@
-import { z } from "zod";
+import { z } from 'zod';
 
-import { captchaKey } from "./accountRegisterrequest.ts";
+import { captchaKey } from './accountRegisterRequest.ts';
 
 export const VerifyEmailRequest = (captchaEnabled: boolean) =>
   z.object({
@@ -10,6 +10,6 @@ export const VerifyEmailRequest = (captchaEnabled: boolean) =>
       .min(1, 'This field is required.')
       .max(128, 'Invalid email verification token.'),
     captcha_key: captchaKey(captchaEnabled),
-});
+  });
 
 export type VerifyEmailRequest = z.infer<ReturnType<typeof VerifyEmailRequest>>;
