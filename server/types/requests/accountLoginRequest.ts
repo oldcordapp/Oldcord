@@ -17,8 +17,6 @@ export const LoginRequest = z.preprocess(
       .min(1, 'This field is required')
       .max(256, 'Invalid password.'),
     captcha_key: z.string().nullish(),
-    undelete: z.boolean().nullish(),
-    login_source: z.string().max(32).nullish(),
   }),
 );
 

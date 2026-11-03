@@ -1,7 +1,9 @@
-import { type Request, type Response,Router } from 'express';
-import type { WebSocket } from "ws";
+import type { NextFunction, Request, Response } from 'express';
+import { Router } from 'express';
+import type { ZodType } from 'zod';
 
 import ctx from '../context.ts';
+import type { Prisma } from '../generated/prisma/client/client.ts';
 import dispatcher from '../helpers/dispatcher.ts';
 import errors from '../helpers/errors.ts';
 import globalUtils from '../helpers/globalutils.ts';
@@ -14,11 +16,31 @@ import {
   instanceMiddleware,
   rateLimitMiddleware,
   subscriptionMiddleware,
+  validateBody,
 } from '../helpers/middlewares.ts';
 import permissions from '../helpers/permissions.ts';
 import { prisma } from '../prisma.ts';
-import { AuditLogActionType } from '../types/auditlog.ts';
-import { ChannelType } from '../types/channel.ts';
+import { AuditLogActionType, type AuditLogChange } from '../types/auditlog.ts';
+import { ChannelType, type PermissionOverwrite } from '../types/channel.ts';
+import type { Guild } from '../types/guild.ts';
+import {
+  buildChannelCreateRequest,
+  buildGuildCreateRequest,
+  buildGuildUpdateRequest,
+  type ChannelCreateRequest,
+  ChannelPositionsUpdateRequest as ChannelPositionsSchema,
+  type ChannelPositionsUpdateRequest,
+  type GuildCreateRequest,
+  type GuildDeleteRequest,
+  GuildDeleteRequest as GuildDeleteSchema,
+  type GuildUpdateRequest,
+  GuildWidgetUpdateRequest as GuildWidgetSchema,
+  type GuildWidgetUpdateRequest,
+  PruneDays,
+  VanityUrlUpdateRequest as VanityUrlSchema,
+  type VanityUrlUpdateRequest,
+} from '../types/requests/guildRequests.ts';
+import type { Session } from '../types/session.ts';
 import type { User } from '../types/user.ts';
 import bans from './bans.ts';
 import emojis from './emojis.ts';
@@ -29,164 +51,141 @@ import { AuditLogService } from './services/auditLogService.ts';
 import { ChannelService } from './services/channelService.ts';
 import { GuildService } from './services/guildService.ts';
 
-const router = Router({
-  mergeParams: true
-});
+const router = Router({ mergeParams: true });
 
-router.get('/:guildid', guildMiddleware, cacheForMiddleware(60 * 10, "private", false), (req: Request, res: Response) => {
-  return res.status(200).json(req.guild);
-});
+interface Limit {
+  min: number;
+  max: number;
+}
+
+const auditReason = (req: Request) =>
+  (req.headers['x-audit-log-reason'] as string | undefined) ?? null;
+const badPayload = { code: 400, message: 'Bad payload' };
+
+const validateWithLimit =
+  (key: 'guild_name' | 'channel_name', build: (limit: Limit) => ZodType) =>
+  (req: Request, res: Response, next: NextFunction): void => {
+    const limit = ctx.config?.limits[key];
+
+    if (!limit) {
+      logText(`Failed to get configured limits for ${key}`, 'error');
+      res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+      return;
+    }
+
+    validateBody(build(limit))(req, res, next);
+  };
+
+// 2016 clients get feature exclusions depending on the month
+function regionExclusions(region: string, date: Date): string[] {
+  const month = date.getMonth();
+
+  if (region !== '2016' || date.getFullYear() !== 2016) return [];
+
+  if (month > 3 && month <= 10) {
+    return ['system_messages', 'custom_emoji', 'mention_indicators', 'reactions', 'categories'];
+  }
+
+  if (month > 10) return ['reactions', 'categories'];
+
+  return [];
+}
+
+router.get(
+  '/:guildid',
+  guildMiddleware,
+  cacheForMiddleware(60 * 10, 'private', false),
+  (req: Request, res: Response) => {
+    return res.status(200).json(req.guild);
+  },
+);
 
 router.post(
   '/',
   instanceMiddleware('NO_GUILD_CREATION'),
-  rateLimitMiddleware(
-    "createGuild",
-  ),
+  rateLimitMiddleware('createGuild'),
+  validateWithLimit('guild_name', buildGuildCreateRequest),
   async (req: Request, res: Response) => {
     try {
-      if (!req.body.name || req.body.name == '') {
-        return res.status(400).json({
-          name: 'This field is required.',
-        });
-      }
-
-      const client_date = req.client_build_date;
-      const limits = ctx.config?.limits;
-
-      if (!limits?.guild_name) {
-          throw 'Failed to get configured min-max limits for guild_name length'
-      }
-
-      const guildLimits = limits.guild_name;
-
-      if (
-        req.body.name.length < guildLimits.min ||
-        req.body.name.length >= guildLimits.max
-      ) {
-        return res.status(400).json({
-          name: `Must be between ${guildLimits.min} and ${guildLimits.max} in length.`,
-        });
-      }
-
       const creator = req.account;
-
-      if (!req.body.region) {
-        req.body.region = 'everything'; // default to everything bc of third party clients / mobile
-      }
+      const client_date = req.client_build_date;
+      const body = req.body as GuildCreateRequest;
 
       if (
-        req.body.region != 'everything' &&
-        !globalUtils.canUseServer(client_date.getFullYear(), req.body.region)
+        body.region !== 'everything' &&
+        !globalUtils.canUseServer(client_date.getFullYear(), body.region)
       ) {
         return res.status(400).json({
           name: 'Year must be your current client build year or pick everything.',
         });
       }
 
-      
-      let selected_region = req.body.region;
-      const exclusions: string[] = [];
-
-      const month = client_date.getMonth();
-      const year = client_date.getFullYear();
-
-      if (selected_region == '2016') {
-        if (month > 3 && month <= 10 && year == 2016) {
-          exclusions.push(
-            ...['system_messages', 'custom_emoji', 'mention_indicators', 'reactions', 'categories'],
-          ); // 10 = september, 11 = october, 12 = november, 13 = december
-        } else if (month > 9 && month <= 13 && year == 2016) {
-          exclusions.push(...['reactions', 'categories']);
-        } else if (year != 2016) selected_region = 'everything';
-      }
-
       const guild = await GuildService.createGuild(
         creator.id,
-        req.body.icon,
-        req.body.name,
-        req.body.region,
-        exclusions,
+        body.icon ?? null,
+        body.name,
+        body.region,
+        regionExclusions(body.region, client_date),
         client_date,
       );
 
-      if (guild == null) {
+      if (!guild) {
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
-      } else {
-        if (!req.channel_types_are_ints) {
-          guild.channels![0].type = 'text';
-        }
-
-        const presence = guild.presences![0];
-        const isOnline = presence.status !== 'offline';
-
-        const onlineCount = isOnline ? 1 : 0;
-        const offlineCount = isOnline ? 0 : 1;
-
-        const listItems: any[] = [];
-
-        listItems.push({ group: { id: 'online', count: onlineCount } });
-
-        const joined_at = new Date().toISOString();
-
-        if (isOnline && guild.members) {
-          listItems.push({
-            member: {
-              user: globalUtils.miniUserObject(guild.members[0]?.user),
-              roles: [],
-              presence: {
-                user: globalUtils.miniUserObject(guild.members[0]?.user),
-                status: presence.status,
-                activities: [],
-                game: null
-              },
-              joined_at: joined_at,
-              mute: false,
-              deaf: false,
-            },
-          });
-        }
-
-        listItems.push({ group: { id: 'offline', count: offlineCount } });
-
-        if (!isOnline && guild.members) {
-          listItems.push({
-            member: {
-              user: globalUtils.miniUserObject(guild.members[0]?.user),
-              roles: [],
-              presence: {
-                user: globalUtils.miniUserObject(guild.members[0]?.user),
-                status: 'offline',
-                activities: [],
-                game: null
-              },
-              joined_at: joined_at,
-              mute: false,
-              deaf: false,
-            },
-          });
-        }
-
-        await dispatcher.dispatchEventTo(creator.id, 'GUILD_CREATE', guild);
-        await dispatcher.dispatchEventTo(creator.id, 'GUILD_MEMBER_LIST_UPDATE', {
-          id: 'everyone',
-          guild_id: guild.id,
-          member_count: 1,
-          groups: [
-            { id: 'online', count: onlineCount },
-            { id: 'offline', count: offlineCount },
-          ],
-          ops: [
-            {
-              op: 'SYNC',
-              range: [0, 99],
-              items: listItems,
-            },
-          ],
-        });
-
-        return res.status(200).json(guild);
       }
+
+      const firstChannel = guild.channels[0];
+
+      if (!req.channel_types_are_ints) {
+        firstChannel.type = 'text';
+      }
+
+      const status = guild.presences?.[0]?.status ?? 'offline';
+      const isOnline = status !== 'offline';
+      const owner = guild.members[0]?.user;
+      const joined_at = new Date().toISOString();
+
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+      const memberItem = owner
+        ? {
+            member: {
+              user: globalUtils.miniUserObject(owner),
+              roles: [],
+              presence: {
+                user: globalUtils.miniUserObject(owner),
+                status,
+                activities: [],
+                game: null,
+              },
+              joined_at,
+              mute: false,
+              deaf: false,
+            },
+          }
+        : null;
+
+      const onlineCount = isOnline ? 1 : 0;
+      const offlineCount = isOnline ? 0 : 1;
+
+      const items = [
+        { group: { id: 'online', count: onlineCount } },
+        ...(isOnline && memberItem ? [memberItem] : []),
+        { group: { id: 'offline', count: offlineCount } },
+        ...(!isOnline && memberItem ? [memberItem] : []),
+      ];
+
+      await dispatcher.dispatchEventTo(creator.id, 'GUILD_CREATE', guild);
+      await dispatcher.dispatchEventTo(creator.id, 'GUILD_MEMBER_LIST_UPDATE', {
+        id: 'everyone',
+        guild_id: guild.id,
+        member_count: 1,
+        groups: [
+          { id: 'online', count: onlineCount },
+          { id: 'offline', count: offlineCount },
+        ],
+        ops: [{ op: 'SYNC', range: [0, 99], items }],
+      });
+
+      return res.status(200).json(guild);
     } catch (error) {
       logText(error, 'error');
 
@@ -199,50 +198,39 @@ async function guildDeleteRequest(req: Request, res: Response) {
   try {
     const user = req.account;
     const guild = req.guild;
+    const { code } = req.body as GuildDeleteRequest;
 
-    if (guild.owner_id == user.id) {
-      const code = req.body.code;
-
+    if (guild.owner_id === user.id) {
       if (code) {
         const valid = await AccountService.validateTotpCode(user.id, code);
 
         if (!valid) {
           return res.status(400).json(errors.response_400.INVALID_TWOFA_CODE);
-        } //Is there a response for this? Yes.
+        }
       }
 
-      await dispatcher.dispatchEventInGuild(guild.id, 'GUILD_DELETE', {
-        id: req.params.guildid,
-      });
+      await dispatcher.dispatchEventInGuild(guild.id, 'GUILD_DELETE', { id: guild.id });
 
-      const del = await GuildService.delete(guild.id);
-
-      if (!del) {
+      if (!(await GuildService.delete(guild.id))) {
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
       }
-
-      return res.status(204).send();
-    } else {
-      const leave = await GuildService.leave(user.id, guild.id);
-
-      if (!leave) {
-        return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
-      }
-
-      await dispatcher.dispatchEventTo(user.id, 'GUILD_DELETE', {
-        id: req.params.guildid,
-      });
-
-      await dispatcher.dispatchEventInGuild(req.guild.id, 'GUILD_MEMBER_REMOVE', {
-        type: 'leave',
-        user: globalUtils.miniUserObject(user),
-        guild_id: String(req.params.guildid),
-      });
-
-      await lazyRequest.syncMemberList(req.guild.id, user.id);
 
       return res.status(204).send();
     }
+
+    if (!(await GuildService.leave(user.id, guild.id))) {
+      return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+    }
+
+    await dispatcher.dispatchEventTo(user.id, 'GUILD_DELETE', { id: guild.id });
+    await dispatcher.dispatchEventInGuild(guild.id, 'GUILD_MEMBER_REMOVE', {
+      type: 'leave',
+      user: globalUtils.miniUserObject(user),
+      guild_id: guild.id,
+    });
+    await lazyRequest.syncMemberList(guild.id, user.id);
+
+    return res.status(204).send();
   } catch (error) {
     logText(error, 'error');
 
@@ -250,23 +238,23 @@ async function guildDeleteRequest(req: Request, res: Response) {
   }
 }
 
+const deleteCodeErrors = { code: errors.response_400.INVALID_TWOFA_CODE };
+
 //later 2016 guild deletion support - why the fuck do they do it like this?
 router.post(
   '/:guildid/delete',
-  rateLimitMiddleware(
-    "deleteGuild",
-  ),
+  rateLimitMiddleware('deleteGuild'),
   guildMiddleware,
+  validateBody(GuildDeleteSchema, deleteCodeErrors),
   guildDeleteRequest,
 );
 
 router.delete(
   '/:guildid',
-  rateLimitMiddleware(
-     "deleteGuild",
-  ),
+  rateLimitMiddleware('deleteGuild'),
   guildMiddleware,
-  guildDeleteRequest
+  validateBody(GuildDeleteSchema, deleteCodeErrors),
+  guildDeleteRequest,
 );
 
 // UNFORTUNAAAATELY to keep the data fresh it is best advised that we dont cache the response at all.
@@ -275,82 +263,68 @@ router.get(
   '/:guildid/messages/search',
   guildMiddleware,
   guildPermissionsMiddleware('READ_MESSAGE_HISTORY'),
-  rateLimitMiddleware(
-    "messageSearching"
-  ),
+  rateLimitMiddleware('messageSearching'),
   async (req: Request, res: Response) => {
     try {
       const account = req.account;
       const guild = req.guild;
-      const channelsMap = new Map();
+      const channelsMap = new Map(guild.channels.map((c) => [c.id, c]));
 
-      for (const channel of guild.channels!) {
-        channelsMap.set(channel.id, channel);
-      }
+      const str = (v: unknown) => (typeof v === 'string' && v !== '' ? v : undefined);
 
-      const content = req.query.content;
-      const channel_id = req.query.channel_id;
+      const content = str(req.query.content);
+      const channel_id = str(req.query.channel_id);
 
-      if (channel_id && !channelsMap.get(channel_id)) {
+      if (channel_id && !channelsMap.has(channel_id)) {
         return res.status(404).json(errors.response_404.UNKNOWN_CHANNEL);
       }
 
-      const offset = parseInt(req.query.offset as string) || 0;
-      const limit_query = req.query.limit as string ?? "50";
-      const limit_calc = parseInt(limit_query);
+      const offset = Math.max(parseInt(str(req.query.offset) ?? '0', 10) || 0, 0);
+      const limit_calc = parseInt(str(req.query.limit) ?? '50', 10);
       const limit = limit_calc > 0 && limit_calc <= 50 ? limit_calc : 50;
-      const author_id = req.query.author_id as string;
-      const before_id = req.query.max_id as string;
-      const after_id = req.query.min_id as string;
-      const mentions = req.query.mentions as string; //user_id
-      const has = req.query.has as string[];
-      const include_nsfw = req.query.include_nsfw && req.query.include_nsfw === 'true';
-      //const has = req.query.has; //fuck this i cant be fucked today
-      //need to do during too
+      const has = [req.query.has].flat().filter((x): x is string => typeof x === 'string');
+      const include_nsfw = req.query.include_nsfw === 'true';
 
       const results = await GuildService.getGuildMessages(
         guild.id,
-        author_id,
-        content as string,
-        channel_id as string,
-        mentions,
-        include_nsfw as boolean,
-        before_id,
-        after_id,
+        str(req.query.author_id),
+        content,
+        channel_id,
+        str(req.query.mentions), //user_id
+        include_nsfw,
+        str(req.query.max_id),
+        str(req.query.min_id),
         limit,
         offset,
-        has
+        has,
       );
 
-      const ret_results: any[] = [];
+      const hits: unknown[][] = [];
       let minus = 0;
 
       for (const result of results.messages) {
-        const chan_id = result.channel_id;
-        const channel = channelsMap.get(chan_id);
+        const channel = channelsMap.get(result.channel_id);
 
-        if (!channel) {
-          continue;
-        }
+        if (!channel) continue;
 
-        const canReadChannel = await permissions.hasChannelPermissionTo(
+        const canRead = await permissions.hasChannelPermissionTo(
           channel.id,
           guild.id,
           account.id,
           'READ_MESSAGES',
         );
 
-        if (canReadChannel) {
-          delete result.reactions;
+        if (canRead) {
+          const { reactions: _reactions, ...rest } = result;
 
-          (result as any).hit = true;
-
-          ret_results.push([result]);
-        } else minus++;
+          hits.push([{ ...rest, hit: true }]);
+        } else {
+          minus++;
+        }
       }
 
       return res.status(200).json({
-        messages: ret_results,
+        messages: hits,
         analytics_id: null,
         total_results: results.totalCount - minus,
         doing_deep_historical_index: false,
@@ -364,93 +338,56 @@ router.get(
   },
 );
 
+const AUDITED_GUILD_FIELDS = [
+  'name',
+  'afk_channel_id',
+  'afk_timeout',
+  'icon',
+  'splash',
+  'banner',
+  'default_message_notifications',
+  'verification_level',
+  'explicit_content_filter',
+  'system_channel_id',
+] as const;
+
 router.patch(
   '/:guildid',
   guildMiddleware,
   guildPermissionsMiddleware('MANAGE_GUILD'),
-  rateLimitMiddleware(
-    "updateGuild"
-  ),
+  rateLimitMiddleware('updateGuild'),
+  validateWithLimit('guild_name', buildGuildUpdateRequest),
   async (req: Request, res: Response) => {
     try {
       const sender = req.account;
-      let guild = req.guild;
+      const guild = req.guild;
+      const body = req.body as GuildUpdateRequest;
 
-      const limits = ctx.config?.limits;
-
-      if (!limits?.guild_name) {
-          throw 'Failed to get configured min-max limits for guild_name length'
-      }
-
-      const guildLimits = limits.guild_name;
-
-      if (
-        req.body.name &&
-        (req.body.name.length < guildLimits.min ||
-          req.body.name.length >=  guildLimits.max)
-      ) {
-        return res.status(400).json({
-          name: `Must be between ${guildLimits.min} and ${guildLimits.max} in length.`,
-        });
-      }
-
-      if (req.body.region && req.body.region != guild.region && req.body.region != 'everything') {
+      if (body.region && body.region !== guild.region && body.region !== 'everything') {
         return res.status(400).json({
           region:
             'Cannot change the oldcord year region for this server at this time. Try again later.',
         });
       }
 
-      if (
-        req.body.default_message_notifications &&
-        (req.body.default_message_notifications < 0 || req.body.default_message_notifications > 3)
-      ) {
-        return res.status(400).json({
-          code: 400,
-          message: 'Default Message Notifications must be less or equal than 3 but greater than 0.',
-        });
-      }
+      // ---------- Ownership transfer (nothing else is applied when owner_id is sent) ----------
+      if (body.owner_id) {
+        if (guild.owner_id !== sender.id) {
+          return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
+        }
 
-      if (
-        req.body.verification_level &&
-        (req.body.verification_level < 0 || req.body.verification_level > 4)
-      ) {
-        return res.status(400).json({
-          code: 400,
-          message: 'Verification level must be less or equal to 4 but greater than 0.',
-        });
-      }
-
-      if (
-        req.body.explicit_content_filter &&
-        (req.body.explicit_content_filter < 0 || req.body.explicit_content_filter > 2)
-      ) {
-        return res.status(400).json({
-          code: 400,
-          message: 'Explicit content filter must be less or equal to 2 but greater than 0.',
-        });
-      }
-
-      if (req.body.owner_id) {
-        if (req.body.owner_id == sender.id) {
+        if (body.owner_id === sender.id) {
           return res.status(400).json({
             code: 400,
             message: 'Cannot change the new owner to the current owner',
           });
-        } //Response??
+        }
 
-        const new_owner = guild.members?.find((x) => x.user.id == req.body.owner_id);
-
-        if (!new_owner) {
+        if (!guild.members.some((x) => x.user.id === body.owner_id)) {
           return res.status(404).json(errors.response_404.UNKNOWN_MEMBER);
         }
 
-        const tryTransferOwner = await GuildService.transferGuildOwnership(
-          guild.id,
-          req.body.owner_id,
-        );
-
-        if (!tryTransferOwner) {
+        if (!(await GuildService.transferGuildOwnership(guild.id, body.owner_id))) {
           return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
         }
 
@@ -460,58 +397,53 @@ router.patch(
           guild.id,
           AuditLogActionType.GUILD_UPDATE,
           null,
-          [{ key: 'owner_id', old_value: guild.owner_id, new_value: req.body.owner_id }],
-          {}
+          [{ key: 'owner_id', old_value: guild.owner_id, new_value: body.owner_id }],
+          {},
         );
 
-        guild = await GuildService.getById(req.params.guildid as string);
+        const transferred = await GuildService.getById(guild.id);
 
-        if (guild == null) {
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+        if (!transferred) {
           return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
         }
 
-        await dispatcher.dispatchEventInGuild(req.guild.id, 'GUILD_UPDATE', guild);
+        await dispatcher.dispatchEventInGuild(guild.id, 'GUILD_UPDATE', transferred);
 
-        return res.status(200).json(guild);
+        return res.status(200).json(transferred);
       }
 
-      const fieldMap: Record<string, string> = {
-        name: 'name',
-        afk_channel_id: 'afk_channel_id',
-        afk_timeout: 'afk_timeout',
-        icon: 'icon',
-        splash: 'splash',
-        banner: 'banner',
-        default_message_notifications: 'default_message_notifications',
-        verification_level: 'verification_level',
-        explicit_content_filter: 'explicit_content_filter',
-        system_channel_id: 'system_channel_id',
-      };
+      const channelIds = new Set(guild.channels.map((c) => c.id));
 
-      const auditChanges: any[] = [];
+      for (const id of [body.afk_channel_id, body.system_channel_id]) {
+        if (id && !channelIds.has(id)) {
+          return res.status(404).json(errors.response_404.UNKNOWN_CHANNEL);
+        }
+      }
 
-      for (const [bodyKey, auditKey] of Object.entries(fieldMap)) {
-        if (req.body[bodyKey] !== undefined && req.body[bodyKey] !== (guild as any)[bodyKey]) {
-          auditChanges.push({
-            key: auditKey,
-            old_value: (guild as any)[bodyKey],
-            new_value: req.body[bodyKey],
-          });
+      const current = guild as unknown as Record<string, unknown>;
+      const auditChanges: AuditLogChange[] = [];
+
+      for (const key of AUDITED_GUILD_FIELDS) {
+        const newValue = body[key];
+
+        if (newValue !== undefined && newValue !== current[key]) {
+          auditChanges.push({ key, old_value: current[key], new_value: newValue });
         }
       }
 
       const update = await GuildService.updateGuild(
-        req.params.guildid as string,
-        req.body.afk_channel_id,
-        req.body.afk_timeout,
-        req.body.icon,
-        req.body.splash,
-        req.body.banner,
-        req.body.name,
-        req.body.default_message_notifications,
-        req.body.verification_level,
-        req.body.explicit_content_filter,
-        req.body.system_channel_id,
+        guild.id,
+        body.afk_channel_id ?? null,
+        body.afk_timeout ?? 300,
+        body.icon ?? null,
+        body.splash ?? null,
+        body.banner ?? null,
+        body.name ?? '',
+        body.default_message_notifications ?? 0,
+        body.verification_level ?? 0,
+        body.explicit_content_filter ?? 0,
+        body.system_channel_id ?? null,
       );
 
       if (!update) {
@@ -520,25 +452,26 @@ router.patch(
 
       if (auditChanges.length > 0) {
         await AuditLogService.insertEntry(
-          req.params.guildid as string,
-          req.account.id,
-          req.guild.id,
+          guild.id,
+          sender.id,
+          guild.id,
           AuditLogActionType.GUILD_UPDATE,
-          req.headers['x-audit-log-reason'] as string ?? null,
+          auditReason(req),
           auditChanges,
-          {}
+          {},
         );
       }
 
-      guild = await GuildService.getById(req.params.guildid as string);
+      const updated = await GuildService.getById(guild.id);
 
-      if (guild == null) {
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+      if (!updated) {
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
       }
 
-      await dispatcher.dispatchEventInGuild(req.guild.id, 'GUILD_UPDATE', guild);
+      await dispatcher.dispatchEventInGuild(guild.id, 'GUILD_UPDATE', updated);
 
-      return res.status(200).json(guild);
+      return res.status(200).json(updated);
     } catch (error) {
       logText(error, 'error');
 
@@ -547,31 +480,33 @@ router.patch(
   },
 );
 
+// members with no roles who haven't been seen for `days` days, never the owner
+const pruneWhere = (guild: Guild, days: number): Prisma.MemberWhereInput => ({
+  guild_id: guild.id,
+  user_id: { not: guild.owner_id },
+  roles: { equals: [] },
+  user: { last_seen_at: { lt: new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString() } },
+});
+
+const parseDays = (req: Request) =>
+  PruneDays.safeParse(req.query.days ?? (req.body as { days?: unknown } | undefined)?.days ?? 7);
+
 router.get(
   '/:guildid/prune',
   guildMiddleware,
   guildPermissionsMiddleware('KICK_MEMBERS'),
   async (req: Request, res: Response) => {
     try {
-      const days = parseInt(req.query.days as string) || 7;
-      const prune = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
-      const count = await prisma.member.count({
-        where: {
-          guild_id: req.params.guildid as string,
-          roles: {
-            equals: []
-          },
-          user: {
-            last_seen_at: {
-              lt: prune
-            }
-          }
-        }
-      });
+      const days = PruneDays.safeParse(req.query.days ?? 7);
+
+      if (!days.success) {
+        return res.status(400).json({ code: 400, days: 'Must be between 1 and 30.' });
+      }
+
+      const count = await prisma.member.count({ where: pruneWhere(req.guild, days.data) });
 
       return res.status(200).json({ pruned: count });
-    }
-    catch (error) {
+    } catch (error) {
       logText(error, 'error');
 
       return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
@@ -585,76 +520,55 @@ router.post(
   guildPermissionsMiddleware('MANAGE_GUILD'),
   async (req: Request, res: Response) => {
     try {
-      const days = parseInt((req.query?.days ?? req.body?.days ?? 7) as string);
-      const prune = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
-      const guildId = req.params.guildid as string;
-      const members = await prisma.member.findMany({
-        where: {
-          guild_id: guildId,
-          roles: {
-            equals: []
-          },
-          user: {
-            last_seen_at: {
-              lt: prune
-            }
-          }
-        },
+      const guild = req.guild;
+      const parsed = parseDays(req);
+
+      if (!parsed.success) {
+        return res.status(400).json({ code: 400, days: 'Must be between 1 and 30.' });
+      }
+
+      const days = parsed.data;
+
+      const toPrune = await prisma.member.findMany({
+        where: pruneWhere(guild, days),
         select: {
           user_id: true,
           user: {
-            select: {
-              username: true,
-              discriminator: true,
-              avatar: true,
-              bot: true,
-              id: true
-            }
-          }
-        }
+            select: { username: true, discriminator: true, avatar: true, bot: true, id: true },
+          },
+        },
       });
 
-      const membersFuckingDestroyed = members.length;
-
-      if (membersFuckingDestroyed > 0) {
+      if (toPrune.length > 0) {
         await prisma.member.deleteMany({
-          where: {
-            guild_id: guildId,
-            user_id: {
-              in: members.map(m => m.user_id)
-            },
-          },
+          where: { guild_id: guild.id, user_id: { in: toPrune.map((m) => m.user_id) } },
         });
 
-        for (const member of members) {
-          await dispatcher.dispatchEventInGuild(guildId, "GUILD_MEMBER_REMOVE", {
+        for (const member of toPrune) {
+          await dispatcher.dispatchEventInGuild(guild.id, 'GUILD_MEMBER_REMOVE', {
             type: 'prune',
             user: globalUtils.miniUserObject(member.user as User),
-            guild_id: String(req.params.guildid),
+            guild_id: guild.id,
           });
         }
-  
+
         await AuditLogService.insertEntry(
-          guildId,
+          guild.id,
           req.account.id,
           null,
           AuditLogActionType.MEMBER_PRUNE,
-          req.headers['x-audit-log-reason'] as string ?? null,
+          auditReason(req),
           [],
-          {
-            delete_member_days: days.toString(),
-            members_removed: membersFuckingDestroyed.toString()
-          }
+          { delete_member_days: days.toString(), members_removed: toPrune.length.toString() },
         );
       }
 
-      await lazyRequest.syncMemberList(req.guild.id, req.account.id);
+      await lazyRequest.syncMemberList(guild.id, req.account.id);
 
-      return res.status(200).json({ pruned: membersFuckingDestroyed });
-    }
-    catch (error) {
+      return res.status(200).json({ pruned: toPrune.length });
+    } catch (error) {
       logText(error, 'error');
-      
+
       return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
     }
   },
@@ -663,20 +577,27 @@ router.post(
 router.put(
   '/:guildid/premium/subscriptions',
   guildMiddleware,
-  rateLimitMiddleware(
-    "subscriptions"
-  ),
+  rateLimitMiddleware('subscriptions'),
   async (req: Request, res: Response) => {
-    const tryBoostServer = await GuildService.createGuildSubscription(req.account.id, req.guild.id);
+    try {
+      const tryBoostServer = await GuildService.createGuildSubscription(
+        req.account.id,
+        req.guild.id,
+      );
 
-    if (!tryBoostServer) {
-      return res.status(400).json({
-        code: 400,
-        message: 'Failed to boost. Please try again.', //find the actual fail msg??
-      });
+      if (!tryBoostServer) {
+        return res.status(400).json({
+          code: 400,
+          message: 'Failed to boost. Please try again.', //find the actual fail msg??
+        });
+      }
+
+      return res.status(200).json(tryBoostServer);
+    } catch (error) {
+      logText(error, 'error');
+
+      return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
     }
-
-    return res.status(200).json(tryBoostServer);
   },
 );
 
@@ -684,20 +605,14 @@ router.delete(
   '/:guildid/premium/subscriptions/:subscriptionid',
   guildMiddleware,
   subscriptionMiddleware,
-  rateLimitMiddleware(
-    "subscriptions"
-  ),
+  rateLimitMiddleware('subscriptions'),
   async (req: Request, res: Response) => {
     try {
-      if (!req.subscription) {
-        return res.status(404).json(errors.response_404.UNKNOWN_SUBSCRIPTION_PLAN); //only error i can rlly find related
-      }
-
       await GuildService.removeSubscription(req.subscription);
 
       return res.status(204).send();
     } catch (error) {
-      console.error(error);
+      logText(error, 'error');
 
       return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
     }
@@ -707,24 +622,31 @@ router.delete(
 router.get(
   '/:guildid/premium/subscriptions',
   guildMiddleware,
-  cacheForMiddleware(60 * 5, "private", false),
+  cacheForMiddleware(60 * 5, 'private', false),
   async (req: Request, res: Response) => {
-    const guild_subscriptions = await GuildService.getGuildSubscriptions(req.guild.id);
+    try {
+      return res.status(200).json(await GuildService.getGuildSubscriptions(req.guild.id));
+    } catch (error) {
+      logText(error, 'error');
 
-    return res.status(200).json(guild_subscriptions);
+      return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+    }
   },
 );
 
 router.get(
   '/:guildid/embed',
   guildMiddleware,
-  cacheForMiddleware(60 * 30, "private", false),
+  cacheForMiddleware(60 * 30, 'private', false),
   async (req: Request, res: Response) => {
     try {
-      const widget = await GuildService.getGuildWidget(req.params.guildid as string);
+      const widget = await GuildService.getGuildWidget(req.guild.id);
 
-      if (widget == null) {
-        return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+      if (!widget) {
+        return res.status(200).json({
+          enabled: false,
+          channel_id: null,
+        });
       }
 
       return res.status(200).json(widget);
@@ -740,12 +662,20 @@ router.patch(
   '/:guildid/embed',
   guildMiddleware,
   guildPermissionsMiddleware('MANAGE_GUILD'),
+  validateBody(GuildWidgetSchema),
   async (req: Request, res: Response) => {
     try {
+      const guild = req.guild;
+      const { channel_id, enabled } = req.body as GuildWidgetUpdateRequest;
+
+      if (channel_id && !guild.channels.some((c) => c.id === channel_id)) {
+        return res.status(404).json(errors.response_404.UNKNOWN_CHANNEL);
+      }
+
       const update = await GuildService.updateGuildWidget(
-        req.params.guildid as string,
-        req.body.channel_id,
-        req.body.enabled,
+        guild.id,
+        channel_id ?? '',
+        enabled ?? false,
       );
 
       if (!update) {
@@ -765,20 +695,20 @@ router.get(
   '/:guildid/audit-logs',
   guildMiddleware,
   guildPermissionsMiddleware('VIEW_AUDIT_LOG'),
-  cacheForMiddleware(60 * 5, "private", false),
+  cacheForMiddleware(60 * 5, 'private', false),
   async (req: Request, res: Response) => {
     try {
-      const limit = parseInt(req.query.limit as string) || 50;
-      const action_type = req.query.action_type ? parseInt(req.query.action_type as string) : undefined;
-      const before = (req.query.before as string) || undefined;
-      const user_id = (req.query.user_id as string) || undefined;
+      const str = (v: unknown) => (typeof v === 'string' && v !== '' ? v : undefined);
+      const limit = Math.min(Math.max(parseInt(str(req.query.limit) ?? '50', 10) || 50, 1), 100);
+      const actionRaw = parseInt(str(req.query.action_type) ?? '', 10);
+
       const entries = await AuditLogService.getAuditLogEntries(
-        req.params.guildid as string, 
-        limit, 
-        action_type, 
-        before,
-        user_id,
-        req.client_build_date
+        req.guild.id,
+        limit,
+        Number.isNaN(actionRaw) ? undefined : actionRaw,
+        str(req.query.before),
+        str(req.query.user_id),
+        req.client_build_date,
       );
 
       return res.status(200).json(entries);
@@ -794,12 +724,9 @@ router.get(
   '/:guildid/invites',
   guildMiddleware,
   guildPermissionsMiddleware('MANAGE_GUILD'),
-  cacheForMiddleware(60 * 5, "private", false),
   async (req: Request, res: Response) => {
     try {
-      const invites = await GuildService.getGuildInvites(req.params.guildid as string);
-
-      return res.status(200).json(invites);
+      return res.status(200).json(await GuildService.getGuildInvites(req.guild.id));
     } catch (error) {
       logText(error, 'error');
 
@@ -812,116 +739,90 @@ router.post(
   '/:guildid/channels',
   guildMiddleware,
   guildPermissionsMiddleware('MANAGE_CHANNELS'),
-  rateLimitMiddleware(
-    "createChannel"
-  ),
+  rateLimitMiddleware('createChannel'),
+  validateWithLimit('channel_name', buildChannelCreateRequest),
   async (req: Request, res: Response) => {
     try {
       const guild = req.guild;
+      const body = req.body as ChannelCreateRequest;
 
-      const limits = ctx.config?.limits;
+      const perGuildLimit = ctx.config?.limits.channels_per_guild;
 
-      if (!limits?.channel_name || !limits.channels_per_guild) {
-          throw 'Failed to get configured limits for createChannel route'
+      if (!perGuildLimit) {
+        return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
       }
 
-      const channels = guild.channels ?? [];
-      const channelNameLimit = limits.channel_name;
-      const channelsPerGuildLimit = limits.channels_per_guild;
+      const channels = guild.channels;
 
-      if (channels.length >= channelsPerGuildLimit.max) {
+      if (channels.length >= perGuildLimit.max) {
         return res.status(400).json({
           code: 400,
-          message: `Maximum number of channels per guild exceeded (${channelsPerGuildLimit.max})`,
+          message: `Maximum number of channels per guild exceeded (${perGuildLimit.max.toString()})`,
         });
       }
 
-      if (!req.body.name) {
-        return res.status(400).json({
-          code: 400,
-          message: `This field is required.`,
-        });
-      }
+      const numberType =
+        typeof body.type === 'string'
+          ? body.type === 'text'
+            ? ChannelType.TEXT
+            : ChannelType.VOICE
+          : body.type;
 
-      if (
-        req.body.name.length < channelNameLimit.min ||
-        req.body.name.length >= channelNameLimit.max
-      ) {
-        return res.status(400).json({
-          code: 400,
-          name: `Must be between ${channelNameLimit.min} and ${channelNameLimit.max} characters.`,
-        });
-      }
+      let parent_id: string | null = null;
 
-      req.body.name = req.body.name.replace(/ /g, '-');
-
-      const permission_overwrites = req.body.permission_overwrites ?? [];
-      let number_type = ChannelType.TEXT;
-
-      if (typeof req.body.type === 'string') {
-        number_type = req.body.type == 'text' ? ChannelType.TEXT : ChannelType.VOICE;
-      } else number_type = req.body.type;
-
-      //Guild Text, Guild Voice, Guild Category, Guild News
-      if (![ChannelType.TEXT, ChannelType.VOICE, ChannelType.CATEGORY, ChannelType.NEWS].includes(number_type)) {
-        return res.status(400).json({
-          code: 400,
-          message: 'Invalid channel type (Must be one of 0, 2, 4, 5)',
-        });
-      }
-
-      let send_parent_id = null;
-
-      if (req.body.parent_id) {
-        if (!guild.channels!.find((x) => x.id === req.body.parent_id && x.type === ChannelType.CATEGORY)) {
+      if (body.parent_id) {
+        if (!channels.some((x) => x.id === body.parent_id && x.type === ChannelType.CATEGORY)) {
           return res.status(404).json(errors.response_404.UNKNOWN_CHANNEL);
         }
 
-        if (number_type !== ChannelType.TEXT && number_type !== ChannelType.VOICE && number_type != ChannelType.NEWS) {
+        if (
+          numberType !== ChannelType.TEXT &&
+          numberType !== ChannelType.VOICE &&
+          numberType !== ChannelType.NEWS
+        ) {
           return res.status(400).json({
             code: 400,
             message: "You're a wizard harry, how the bloody hell did you manage to do that?",
           });
         }
 
-        send_parent_id = req.body.parent_id;
+        parent_id = body.parent_id;
       }
 
       const channel = await ChannelService.createChannel(
-        req.params.guildid as string,
-        req.body.name,
-        number_type,
+        guild.id,
+        body.name,
+        numberType,
         channels.length + 1,
         [],
         null,
-        send_parent_id,
-        permission_overwrites
+        parent_id,
+        body.permission_overwrites as PermissionOverwrite[],
       );
 
-      if (channel == null) {
+      if (!channel) {
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
       }
 
-      channel.type = typeof req.body.type === 'string' ? req.body.type : number_type;
-
-      const auditChanges = [
-        { key: 'name', new_value: req.body.name },
-        { key: 'type', new_value: number_type },
-        { key: 'parent_id', new_value: send_parent_id }
-      ];
+      // clients that sent 'text' or 'voice' get that style back
+      channel.type = typeof body.type === 'string' ? body.type : numberType;
 
       await AuditLogService.insertEntry(
         guild.id,
         req.account.id,
         channel.id,
         AuditLogActionType.CHANNEL_CREATE,
-        req.headers['x-audit-log-reason'] as string ?? null,
-        auditChanges,
-        {}
+        auditReason(req),
+        [
+          { key: 'name', new_value: body.name },
+          { key: 'type', new_value: numberType },
+          { key: 'parent_id', new_value: parent_id },
+        ],
+        {},
       );
 
-      await dispatcher.dispatchEventInGuild(req.guild.id, 'CHANNEL_CREATE', function (socket: WebSocket) {
-        return globalUtils.personalizeChannelObject(socket, channel);
+      await dispatcher.dispatchEventInGuild(guild.id, 'CHANNEL_CREATE', function (this: Session) {
+        return globalUtils.personalizeChannelObject(this.socket, channel);
       });
 
       return res.status(200).json(channel);
@@ -937,87 +838,86 @@ router.patch(
   '/:guildid/channels',
   guildMiddleware,
   guildPermissionsMiddleware('MANAGE_CHANNELS'),
-  rateLimitMiddleware(
-    "updateChannel"
-  ),
+  rateLimitMiddleware('updateChannel'),
+  validateBody(ChannelPositionsSchema, { '': badPayload }),
   async (req: Request, res: Response) => {
     try {
-      const ret: any[] = []; //to-do: fix
       const guild = req.guild;
+      const items = req.body as ChannelPositionsUpdateRequest;
+      const channels = guild.channels;
 
-      for (const shit of req.body) {
-        var channel_id = shit.id;
-        const position = shit.position;
-        var parent_id = shit.parent_id;
+      // every channel must exist before anything is changed
+      if (!items.every((i) => channels.some((c) => c.id === i.id))) {
+        return res.status(404).json(errors.response_404.UNKNOWN_CHANNEL);
+      }
 
-        const channel = guild.channels!.find((x) => x.id === channel_id);
+      const ret = [];
 
-        if (channel == null) {
-          return res.status(404).json(errors.response_404.UNKNOWN_CHANNEL);
-        }
+      for (const item of items) {
+        const channel = channels.find((x) => x.id === item.id);
 
-        const auditChanges: any[] = [];
+        if (!channel) continue;
 
-        if (position !== undefined && channel.position !== position) {
+        const auditChanges: AuditLogChange[] = [];
+
+        if (item.position !== undefined && channel.position !== item.position) {
           auditChanges.push({
             key: 'position',
             old_value: channel.position,
-            new_value: position,
+            new_value: item.position,
           });
         }
 
-        if (parent_id !== undefined && channel.parent_id !== parent_id) {
+        if (item.parent_id !== undefined && channel.parent_id !== item.parent_id) {
           auditChanges.push({
             key: 'parent_id',
             old_value: channel.parent_id,
-            new_value: parent_id,
+            new_value: item.parent_id,
           });
+        }
+
+        // a copy, so the cached channel isn't changed before the DB write succeeds
+        const updated = { ...channel };
+
+        if (item.position !== undefined) updated.position = item.position;
+
+        if (item.parent_id === null) {
+          updated.parent_id = null;
+        } else if (
+          item.parent_id &&
+          channels.some((x) => x.id === item.parent_id && x.type === ChannelType.CATEGORY)
+        ) {
+          updated.parent_id = item.parent_id;
+        }
+
+        if (!(await ChannelService.updateChannel(updated.id, updated))) {
+          return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
         }
 
         if (auditChanges.length > 0) {
           await AuditLogService.insertEntry(
             guild.id,
             req.account.id,
-            channel.id,
+            updated.id,
             AuditLogActionType.CHANNEL_UPDATE,
-            req.headers['x-audit-log-reason'] as string ?? null,
+            auditReason(req),
             auditChanges,
-            {}
+            {},
           );
         }
 
-        if (position !== undefined) {
-            channel.position = position;
-        }
-
-        if (parent_id !== undefined) {
-          if (parent_id === null) {
-            channel.parent_id = null;
-          } else {
-            if (guild.channels!.find((x) => x.id === parent_id && x.type === 4)) {
-                channel.parent_id = parent_id;
-            }
-          }
-        }
-
-        const outcome = await ChannelService.updateChannel(channel_id, channel);
-
-        if (!outcome) {
-          return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
-        }
-
         if (!req.channel_types_are_ints) {
-          channel.type = channel.type == ChannelType.VOICE ? 'voice' : 'text';
+          updated.type = updated.type === ChannelType.VOICE ? 'voice' : 'text';
         }
 
-        ret.push(channel);
+        ret.push(updated);
 
         await dispatcher.dispatchEventToAllPerms(
-          channel.guild_id!,
-          channel.id,
+          guild.id,
+          updated.id,
           'READ_MESSAGES',
           'CHANNEL_UPDATE',
-          channel,
+          updated,
         );
       }
 
@@ -1030,13 +930,13 @@ router.patch(
   },
 );
 
-router.post('/:guildid/ack', async (_req: Request, res: Response) => {
+router.post('/:guildid/ack', (_req: Request, res: Response) => {
   return res.status(204).send(); //to-do
 });
 
 router.use('/:guildid/roles', guildMiddleware, roles);
 router.use('/:guildid/members', guildMiddleware, members);
-router.use('/:guildid/bans',  guildMiddleware, bans);
+router.use('/:guildid/bans', guildMiddleware, bans);
 router.use('/:guildid/emojis', guildMiddleware, emojis);
 
 //too little to make a route for it,
@@ -1044,25 +944,17 @@ router.use('/:guildid/emojis', guildMiddleware, emojis);
 router.get(
   '/:guildid/webhooks',
   guildMiddleware,
-  cacheForMiddleware(60 * 5, "private", false),
-  async (req: Request, res: Response) => {
-    try {
-      const guild = req.guild;
-      const webhooks = guild.webhooks;
-
-      return res.status(200).json(webhooks);
-    } catch (error) {
-      logText(error, 'error');
-
-      return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
-    }
+  guildPermissionsMiddleware('MANAGE_WEBHOOKS'),
+  cacheForMiddleware(60 * 5, 'private', false),
+  (req: Request, res: Response) => {
+    return res.status(200).json(req.guild.webhooks);
   },
 );
 
 router.get(
   '/:guildid/regions',
   guildMiddleware,
-  cacheForMiddleware(60 * 60 * 5, "private", false),
+  cacheForMiddleware(60 * 60 * 5, 'private', false),
   (_req: Request, res: Response) => {
     return res.status(200).json(globalUtils.getRegions());
   },
@@ -1072,7 +964,7 @@ router.get(
   '/:guildid/integrations',
   guildMiddleware,
   guildPermissionsMiddleware('MANAGE_GUILD'),
-  async (_, res) => {
+  (_req: Request, res: Response) => {
     return res.status(200).json([]);
   },
 ); //Stubbed for now
@@ -1081,17 +973,9 @@ router.get(
   '/:guildid/vanity-url',
   guildMiddleware,
   guildPermissionsMiddleware('ADMINISTRATOR'),
-  cacheForMiddleware(60 * 10, "private", false),
-  async (req: Request, res: Response) => {
-    try {
-      return res.status(200).json({
-        code: req.guild.vanity_url_code,
-      });
-    } catch (error) {
-      logText(error, 'error');
-
-      return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
-    }
+  cacheForMiddleware(60 * 10, 'private', false),
+  (req: Request, res: Response) => {
+    return res.status(200).json({ code: req.guild.vanity_url_code });
   },
 );
 
@@ -1099,18 +983,17 @@ router.patch(
   '/:guildid/vanity-url',
   guildMiddleware,
   guildPermissionsMiddleware('ADMINISTRATOR'),
+  validateBody(VanityUrlSchema, {
+    code: { code: 400, message: 'Vanity URL is taken or invalid.' },
+  }),
   async (req: Request, res: Response) => {
     try {
-      let code = req.body.code;
-
-      if (!code || code === '') {
-        code = null;
-      }
+      const code = (req.body as VanityUrlUpdateRequest).code ?? null;
 
       const result = await GuildService.updateGuildVanity(req.guild.id, code);
 
       if (result.error === 'VANITY_ALREADY_EXISTS') {
-        return res.status(400).json({ code: 400, message: "Vanity URL is taken or invalid." });
+        return res.status(400).json({ code: 400, message: 'Vanity URL is taken or invalid.' });
       }
 
       if (!result.success) {
@@ -1128,7 +1011,7 @@ router.patch(
   },
 );
 
-router.get('/:guildid/application-command-index', async (_req: Request, res: Response) => {
+router.get('/:guildid/application-command-index', (_req: Request, res: Response) => {
   return res.status(403).json({
     code: 403,
     message:

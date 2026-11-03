@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { type RawData,WebSocket } from "ws";
+import { type RawData, WebSocket } from 'ws';
 
 import ctx from './context.ts';
 import { mrHandlers, OPCODES } from './handlers/mr.ts';
@@ -147,10 +147,10 @@ export class MediaRelayServer extends EventEmitter {
     };
 
     socket.on('close', () => {
-       this.handleClientClose(socket)
+      this.handleClientClose(socket);
     });
     socket.on('message', (data: RawData) => {
-      void this.handleClientMessage(socket, data)
+      void this.handleClientMessage(socket, data);
     });
   }
 
@@ -175,7 +175,10 @@ export class MediaRelayServer extends EventEmitter {
 
       const handler = mrHandlers[packet.op];
 
-      await handler(socket, packet as never);
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+      if (handler) {
+        await handler(socket, packet as never);
+      }
     } catch (error) {
       logText(error, 'error');
 

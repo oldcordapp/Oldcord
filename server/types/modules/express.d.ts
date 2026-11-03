@@ -23,13 +23,14 @@ declare global {
       account: Account;
       member: Member;
       role: Role;
+      instance_invite?: string;
       application: BotApplication;
       fingerprint: string;
       is_staff: boolean;
       apiVersion: number;
       subscription: GuildSubscription;
       invite: Invite;
-      staff_details: StaffDetails; 
+      staff_details: StaffDetails;
       user_staff_details: StaffDetails;
       channel_types_are_ints: boolean;
       cannot_pass: boolean;
@@ -46,7 +47,7 @@ declare global {
       plural_recipients: User[];
     }
     interface Response {
-      json: (body: unknown) => Response; 
+      json: (body: unknown) => Response;
     }
   }
 }

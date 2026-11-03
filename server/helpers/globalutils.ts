@@ -43,6 +43,34 @@ export const UpdateAccountResult = {
   Error: -1,
 } as const;
 
+export const CHANNEL_TYPE_BY_LABEL: Record<string, number> = {
+  text: ChannelType.TEXT,
+  dm: ChannelType.DM,
+  voice: ChannelType.VOICE,
+  group_dm: ChannelType.GROUPDM,
+  category: ChannelType.CATEGORY,
+  news: ChannelType.NEWS,
+};
+
+export function normalizeChannelType(type: unknown): number {
+  if (typeof type === 'number') {
+    return Number.isNaN(type) ? ChannelType.TEXT : type;
+  }
+
+  if (typeof type === 'string') {
+    const byLabel = CHANNEL_TYPE_BY_LABEL[type.toLowerCase()];
+
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+    if (byLabel !== undefined) return byLabel;
+
+    const n = Number.parseInt(type, 10);
+
+    if (!Number.isNaN(n)) return n;
+  }
+
+  return ChannelType.TEXT;
+}
+
 export type UpdateAccountResult = (typeof UpdateAccountResult)[keyof typeof UpdateAccountResult];
 
 const configPath = './config.json';
@@ -497,7 +525,7 @@ const globalUtils = {
     const { guildId, name, type, position = 0, recipientIds = [], ownerId, parentId } = params;
     const channel_id = generate();
 
-    return void prisma.$transaction(async (tx) => {
+    return prisma.$transaction(async (tx) => {
       const dbChannel = await tx.channel.create({
         data: {
           id: channel_id,
@@ -547,7 +575,9 @@ const globalUtils = {
 
       if (type === 1 || type === 3) {
         baseResponse.guild_id = null;
-        baseResponse.recipients = dbChannel.recipients as User[];
+        baseResponse.recipients = dbChannel.recipients.map((recipient) => {
+          return globalUtils.miniUserObject(recipient as User);
+        });
 
         if (type === 3) {
           baseResponse.name = dbChannel.name ?? '';
@@ -1010,7 +1040,10 @@ const globalUtils = {
     channel: Channel,
     user?: User | null,
   ): Channel | null => {
-    if (!req.plural_recipients && !channel.guild_id && channel.type === ChannelType.GROUPDM) {
+    const parsedType = normalizeChannelType(channel.type);
+
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-comparison
+    if (!req.plural_recipients && !channel.guild_id && parsedType === ChannelType.GROUPDM) {
       return null;
     }
 
@@ -1031,17 +1064,12 @@ const globalUtils = {
     }
 
     const useInts = req.channel_types_are_ints ?? true;
-    const parsedType = Number.parseInt(channel.type as string, 10);
 
     if (!useInts) {
       clone.type = globalUtils.channelTypeToString(parsedType);
     } else {
-      if (parsedType in ChannelType) {
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-assignment
-        clone.type = parsedType;
-      } else {
-        clone.type = ChannelType.TEXT;
-      }
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-assignment
+      clone.type = parsedType in ChannelType ? parsedType : ChannelType.TEXT;
     }
 
     return clone;
@@ -1161,7 +1189,10 @@ const globalUtils = {
           }
 
           const { mentions: mentionIds, mention_roles } = parseMentions(msg.content);
-          const mentions = mentionIds.map((id) => userMap.get(id)).filter(Boolean).filter(x => x !== undefined);
+          const mentions = mentionIds
+            .map((id) => userMap.get(id))
+            .filter(Boolean)
+            .filter((x) => x !== undefined);
 
           let reactions: Reaction[] = [];
           if (typeof msg.reactions === 'string') {

@@ -1,10 +1,15 @@
-import type { Request, Response } from "express";
+import type { Request, Response } from 'express';
 import { Router } from 'express';
 
 import ctx from '../context.ts';
 import errors from '../helpers/errors.ts';
 import { logText } from '../helpers/logger.ts';
-import { cacheForMiddleware, instanceMiddleware, inviteMiddleware,rateLimitMiddleware } from '../helpers/middlewares.ts';
+import {
+  cacheForMiddleware,
+  instanceMiddleware,
+  inviteMiddleware,
+  rateLimitMiddleware,
+} from '../helpers/middlewares.ts';
 import permissions from '../helpers/permissions.ts';
 import { prisma } from '../prisma.ts';
 import { AuditLogActionType } from '../types/auditlog.ts';
@@ -14,28 +19,31 @@ import { InviteService } from './services/inviteService.ts';
 const router = Router({ mergeParams: true });
 
 //We wont cache stuff like this for everyone because if theyre banned we want the invite to be invalid only for them.
-router.get('/:code', inviteMiddleware, cacheForMiddleware(60 * 30, "private", false), (req: Request, res: Response) => {
-  try {
-    const invite = req.invite;
+router.get(
+  '/:code',
+  inviteMiddleware,
+  cacheForMiddleware(60 * 30, 'private', false),
+  (req: Request, res: Response) => {
+    try {
+      const invite = req.invite;
 
-    if (!invite.code) {
-      return res.status(404).json(errors.response_404.UNKNOWN_INVITE);
+      if (!invite.code) {
+        return res.status(404).json(errors.response_404.UNKNOWN_INVITE);
+      }
+
+      return res.status(200).json(invite);
+    } catch (error) {
+      logText(error, 'error');
+
+      return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
     }
-
-    return res.status(200).json(invite);
-  } catch (error) {
-    logText(error, 'error');
-
-    return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
-  }
-});
+  },
+);
 
 router.delete(
   '/:code',
   inviteMiddleware,
-  rateLimitMiddleware(
-   "deleteInvite"
-  ),
+  rateLimitMiddleware('deleteInvite'),
   async (req: Request, res: Response) => {
     try {
       const sender = req.account;
@@ -57,23 +65,23 @@ router.delete(
         { key: 'channel_id', old_value: invite.channel.id },
         { key: 'inviter_id', old_value: invite.inviter?.id },
         { key: 'max_uses', old_value: invite.max_uses },
-        { key: 'uses', old_value: invite.uses }
+        { key: 'uses', old_value: invite.uses },
       ];
 
       await AuditLogService.insertEntry(
         invite.guild.id,
         req.account.id,
-        invite.code, 
+        invite.code,
         AuditLogActionType.INVITE_DELETE,
-        req.headers['x-audit-log-reason'] as string || null,
+        (req.headers['x-audit-log-reason'] as string) || null,
         auditChanges,
-        {}
+        {},
       );
 
       await prisma.invite.delete({
         where: {
-          code: req.params.code as string
-        }
+          code: invite.code,
+        },
       });
 
       return res.status(204).send();
@@ -89,9 +97,7 @@ router.post(
   '/:code',
   instanceMiddleware('NO_INVITE_USE'),
   inviteMiddleware,
-  rateLimitMiddleware(
-    "useInvite"
-  ),
+  rateLimitMiddleware('useInvite'),
   async (req: Request, res: Response) => {
     try {
       const sender = req.account;
@@ -106,10 +112,10 @@ router.post(
         where: {
           members: {
             some: {
-              user_id: sender.id
-            }
-          }
-        }
+              user_id: sender.id,
+            },
+          },
+        },
       });
 
       const limits = ctx.config?.limits;
@@ -117,12 +123,12 @@ router.post(
       if (!limits?.guilds_per_account) {
         return res.status(400).json({
           code: 400,
-          message: 'Failed to get configured limits for useInvite route'
-        })
+          message: 'Failed to get configured limits for useInvite route',
+        });
       }
 
       const guildsPerAccountLimit = limits.guilds_per_account;
-      
+
       if (usersGuild >= guildsPerAccountLimit.max) {
         return res.status(404).json({
           code: 404,
@@ -133,10 +139,10 @@ router.post(
       const result = await InviteService.useInvite(invite.code, sender.id);
 
       if ('status' in result) {
-         return res.status(result.status).json({
+        return res.status(result.status).json({
           code: result.status,
-          message: result.error
-         });
+          message: result.error,
+        });
       }
 
       delete invite.uses;

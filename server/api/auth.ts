@@ -2,7 +2,7 @@ import { Router } from 'express';
 
 const router = Router();
 
-import type { NextFunction, Request, Response } from "express";
+import type { NextFunction, Request, Response } from 'express';
 import { totp } from 'speakeasy';
 
 import ctx from '../context.ts';
@@ -15,9 +15,15 @@ import { prisma } from '../prisma.ts';
 import { ForgotPasswordRequest } from '../types/requests/accountForgotPasswordRequest.ts';
 import { LoginRequest } from '../types/requests/accountLoginRequest.ts';
 import { MfaTotpLoginRequest } from '../types/requests/accountMfaTotpLoginRequest.ts';
-import { buildPasswordResetRequest, type PasswordResetRequest } from '../types/requests/accountPasswordResetRequest.ts';
+import {
+  buildPasswordResetRequest,
+  type PasswordResetRequest,
+} from '../types/requests/accountPasswordResetRequest.ts';
 import type { AccountRegisterPayload } from '../types/requests/accountRegisterPayload.ts';
-import { buildRegisterRequest, type RegisterRequest } from '../types/requests/accountRegisterRequest.ts';
+import {
+  buildRegisterRequest,
+  type RegisterRequest,
+} from '../types/requests/accountRegisterRequest.ts';
 import { SingleClickLoginRequest } from '../types/requests/accountSingleClickLoginRequest.ts';
 import { VerifyEmailRequest } from '../types/requests/accountVerifyEmailRequest.ts';
 import { ApiError } from './errors/apiError.ts';
@@ -45,29 +51,34 @@ function validateRegister(req: Request, res: Response, next: NextFunction): void
   )(req, res, next);
 }
 
-const validateVerify = (req: Request, res: Response, next: NextFunction) => { validateBody(VerifyEmailRequest(!!ctx.config?.captcha_config.enabled))(req, res, next); };
+const validateVerify = (req: Request, res: Response, next: NextFunction) => {
+  validateBody(VerifyEmailRequest(!!ctx.config?.captcha_config.enabled))(req, res, next);
+};
 
-router.post("/register/single-click", instanceMiddleware("NO_REGISTRATION"), rateLimitMiddleware("registration"), async (_req: Request, res: Response) => {
-  try {
-    const result = await AuthService.registerSingleClick();
+router.post(
+  '/register/single-click',
+  instanceMiddleware('NO_REGISTRATION'),
+  rateLimitMiddleware('registration'),
+  async (_req: Request, res: Response) => {
+    try {
+      const result = await AuthService.registerSingleClick();
 
-    return res.status(200).json({
-      token: result.token,
-      login: result.login
-    });
-  } catch (error) {
-    logText(error, 'error');
+      return res.status(200).json({
+        token: result.token,
+        login: result.login,
+      });
+    } catch (error) {
+      logText(error, 'error');
 
-    return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
-  }
-});
+      return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+    }
+  },
+);
 
 router.post(
   '/register',
   instanceMiddleware('NO_REGISTRATION'),
-  rateLimitMiddleware(
-    "registration"
-  ),
+  rateLimitMiddleware('registration'),
   validateRegister,
   async (req: Request, res: Response) => {
     try {
@@ -99,13 +110,28 @@ router.post(
         return res.status(400).json({ captcha_key: 'Invalid captcha response.' });
       }
 
+      if (req.instance_invite) {
+        const deletionResult = await prisma.instanceInvite.deleteMany({
+          where: {
+            code: req.instance_invite,
+          },
+        });
+
+        if (deletionResult.count === 0) {
+          return res.status(400).json({
+            code: 400,
+            message: 'An instance invite is required to register on this instance.',
+          });
+        }
+      }
+
       const token = await AuthService.register(body as AccountRegisterPayload);
 
       if (token.status !== 200) {
         return res.status(token.status).json(token.error);
       }
 
-      return res.status(200).json({ token: token });
+      return res.status(200).json({ token: token.token });
     } catch (error) {
       logText(error, 'error');
 
@@ -116,9 +142,7 @@ router.post(
 
 router.post(
   '/login',
-  rateLimitMiddleware(
-    "registration"
-  ),
+  rateLimitMiddleware('registration'),
   validateBody(LoginRequest),
   async (req: Request, res: Response) => {
     try {
@@ -143,24 +167,29 @@ router.post(
   },
 );
 
-router.post("/login/single-click", rateLimitMiddleware("registration"), validateBody(SingleClickLoginRequest), async (req: Request, res: Response) => {
-  try {
-    const { login } = req.body as SingleClickLoginRequest;
-    const result = await AuthService.loginSingleClick(login);
+router.post(
+  '/login/single-click',
+  rateLimitMiddleware('registration'),
+  validateBody(SingleClickLoginRequest),
+  async (req: Request, res: Response) => {
+    try {
+      const { login } = req.body as SingleClickLoginRequest;
+      const result = await AuthService.loginSingleClick(login);
 
-    return res.status(200).json({
-      token: result.token
-    });
-  } catch (error: unknown) {
-    if (error instanceof ApiError) {
-      return res.status(error.status).json(error.msg.message);
+      return res.status(200).json({
+        token: result.token,
+      });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        return res.status(error.msg.status).json(error.msg.message);
+      }
+
+      logText(error, 'error');
+
+      return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
     }
-
-    logText(error, 'error');
-
-    return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
-  }
-});
+  },
+);
 
 const mfaFieldErrors = {
   code: errors.response_400.INVALID_TWOFA_CODE,
@@ -169,9 +198,7 @@ const mfaFieldErrors = {
 
 router.post(
   '/mfa/totp',
-  rateLimitMiddleware(
-    "registration"
-  ),
+  rateLimitMiddleware('registration'),
   validateBody(MfaTotpLoginRequest, mfaFieldErrors),
   async (req: Request, res: Response) => {
     try {
@@ -179,7 +206,7 @@ router.post(
 
       const ticketData = await prisma.mfaLoginTicket.findUnique({
         where: { mfa_ticket: ticket },
-        include: { user: true }
+        include: { user: true },
       });
 
       if (!ticketData?.user) {
@@ -203,7 +230,7 @@ router.post(
       }
 
       await prisma.mfaLoginTicket.delete({
-        where: { mfa_ticket: ticket }
+        where: { mfa_ticket: ticket },
       });
 
       return res.status(200).json({
@@ -217,21 +244,13 @@ router.post(
   },
 );
 
-router.post(
-  '/logout',
-  rateLimitMiddleware(
-    "registration"
-  ),
-  (_req: Request, res: Response) => {
-    return res.status(204).send();
-  },
-);
+router.post('/logout', rateLimitMiddleware('registration'), (_req: Request, res: Response) => {
+  return res.status(204).send();
+});
 
 router.post(
   '/forgot',
-  rateLimitMiddleware(
-    "registration"
-  ),
+  rateLimitMiddleware('registration'),
   validateBody(ForgotPasswordRequest),
   async (req: Request, res: Response) => {
     try {
@@ -239,8 +258,8 @@ router.post(
 
       const account = await prisma.user.findUnique({
         where: {
-          email: email
-        }
+          email: email,
+        },
       });
 
       if (!account) {
@@ -265,11 +284,11 @@ router.post(
 
         await prisma.user.update({
           where: {
-            id: account.id
+            id: account.id,
           },
           data: {
-            email_token: emailToken
-          }
+            email_token: emailToken,
+          },
         });
       }
 
@@ -282,48 +301,54 @@ router.post(
   },
 );
 
-const validatePasswordReset = (req: Request, res: Response, next: NextFunction) => { validateBody(buildPasswordResetRequest(ctx.config?.limits.password))(req, res, next); };
+const validatePasswordReset = (req: Request, res: Response, next: NextFunction) => {
+  validateBody(buildPasswordResetRequest(ctx.config?.limits.password))(req, res, next);
+};
 
-router.post("/reset", rateLimitMiddleware(
-  "registration" //to-do; make it have its own ratelimit
-), validatePasswordReset, async (req: Request, res: Response) => {
-  try {
-    const { token, password } = req.body as PasswordResetRequest;
+router.post(
+  '/reset',
+  rateLimitMiddleware(
+    'registration', //to-do; make it have its own ratelimit
+  ),
+  validatePasswordReset,
+  async (req: Request, res: Response) => {
+    try {
+      const { token, password } = req.body as PasswordResetRequest;
 
-    const account = await prisma.user.findFirst({
-      where: {
-        email_token: token
-      }
-    });
-
-    if (!account) {
-      return res.status(400).json({
-        code: 400,
-        message: 'Invalid password reset token.',
+      const account = await prisma.user.findFirst({
+        where: {
+          email_token: token,
+        },
       });
-    } //to-do: figure out this error msg from 2017
 
-    const newToken = await AuthService.changePassword(account.id, password);
+      if (!account) {
+        return res.status(400).json({
+          code: 400,
+          message: 'Invalid password reset token.',
+        });
+      } //to-do: figure out this error msg from 2017
 
-    if (!newToken) {
+      const newToken = await AuthService.changePassword(account.id, password);
+
+      if (!newToken) {
+        return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+      }
+
+      await prisma.user.update({
+        where: { id: account.id },
+        data: { email_token: null },
+      });
+
+      return res.status(200).json({
+        token: newToken,
+      });
+    } catch (error) {
+      logText(error, 'error');
+
       return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
     }
-
-    await prisma.user.update({
-      where: { id: account.id },
-      data: { email_token: null },
-    });
-
-    return res.status(200).json({
-      token: newToken
-    });
-  }
-  catch (error) {
-    logText(error, 'error');
-
-    return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
-  }
-});
+  },
+);
 
 router.post('/fingerprint', (_req: Request, res: Response) => {
   return res.status(200).json({
@@ -333,9 +358,7 @@ router.post('/fingerprint', (_req: Request, res: Response) => {
 
 router.post(
   '/verify',
-  rateLimitMiddleware(
-    "registration"
-  ),
+  rateLimitMiddleware('registration'),
   validateVerify,
   async (req: Request, res: Response) => {
     try {
@@ -349,8 +372,8 @@ router.post(
 
       const account = await prisma.user.findUnique({
         where: {
-          token: auth_token
-        }
+          token: auth_token,
+        },
       });
 
       if (!account) {
@@ -371,18 +394,18 @@ router.post(
       const tryUseEmailToken = await prisma.user.updateMany({
         where: {
           id: account.id,
-          email_token: token
+          email_token: token,
         },
         data: {
           email_token: null,
-          verified: true
-        }
-      })
+          verified: true,
+        },
+      });
 
       if (tryUseEmailToken.count == 0) {
         return res.status(400).json({
           token: 'Invalid email verification token.',
-        }); //Figure out this error 
+        }); //Figure out this error
       }
 
       return res.status(200).json({
@@ -398,9 +421,7 @@ router.post(
 
 router.post(
   '/verify/resend',
-  rateLimitMiddleware(
-    "registration",
-  ),
+  rateLimitMiddleware('registration'),
   async (req: Request, res: Response) => {
     try {
       const auth_token = req.headers.authorization;
@@ -411,7 +432,7 @@ router.post(
 
       const account = await prisma.user.findUnique({
         where: {
-          token: auth_token
+          token: auth_token,
         },
         select: {
           id: true,
@@ -419,8 +440,8 @@ router.post(
           discriminator: true,
           verified: true,
           email_token: true,
-          email: true
-        }
+          email: true,
+        },
       });
 
       if (!account) {
@@ -449,7 +470,7 @@ router.post(
         emailToken,
         {
           username: account.username,
-          discriminator: account.discriminator
+          discriminator: account.discriminator,
         },
       );
 
@@ -460,12 +481,12 @@ router.post(
       if (newEmailToken) {
         const tryUpdate = await prisma.user.updateMany({
           where: {
-            id: account.id
+            id: account.id,
           },
           data: {
             email_token: emailToken,
-          }
-        })
+          },
+        });
 
         if (tryUpdate.count == 0) {
           return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);

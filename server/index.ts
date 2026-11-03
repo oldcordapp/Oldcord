@@ -1,6 +1,11 @@
 import Snowflake from './helpers/snowflake.js';
 
-type JsonReviver = (this: unknown, key: string, value: unknown, context?: { source: string }) => unknown;
+type JsonReviver = (
+  this: unknown,
+  key: string,
+  value: unknown,
+  context?: { source: string },
+) => unknown;
 
 // this is needed because of discord kotlin sending in id as Number and not string, and it messes precision
 const originalJsonParse = JSON.parse;
@@ -9,27 +14,30 @@ const originalJsonParse = JSON.parse;
   if (typeof text !== 'string') return text;
 
   try {
-    return originalJsonParse(text, function (this: unknown, key: string, value: unknown, context?: { source: string }) {
-      let result: unknown = value;
+    return originalJsonParse(
+      text,
+      function (this: unknown, key: string, value: unknown, context?: { source: string }) {
+        let result: unknown = value;
 
-      if (typeof value === 'number' && context?.source) {
-        const rawValue = context.source;
+        if (typeof value === 'number' && context?.source) {
+          const rawValue = context.source;
 
-       if (
-          !Number.isSafeInteger(value) &&
-          !rawValue.includes('.') &&
-          !rawValue.toLowerCase().includes('e') &&
-          Snowflake.isValid(rawValue)
-        ) {
-          result = rawValue;
+          if (
+            !Number.isSafeInteger(value) &&
+            !rawValue.includes('.') &&
+            !rawValue.toLowerCase().includes('e') &&
+            Snowflake.isValid(rawValue)
+          ) {
+            result = rawValue;
+          }
         }
-      }
 
-      if (reviver) {
-        return reviver.call(this, key, result, context);
-      }
-      return result;
-    });
+        if (reviver) {
+          return reviver.call(this, key, result, context);
+        }
+        return result;
+      },
+    );
   } catch (e) {
     console.error(e);
     return originalJsonParse(text, reviver);
@@ -37,8 +45,8 @@ const originalJsonParse = JSON.parse;
 };
 
 import cookieParser from 'cookie-parser';
-import type { Request, Response } from 'express';
-import express from "express"
+import type { NextFunction, Request, Response } from 'express';
+import express from 'express';
 import fs, { existsSync, readFileSync } from 'fs';
 import { createServer, Server } from 'http';
 import https from 'https';
@@ -65,6 +73,7 @@ import { DatabaseService } from './api/services/databaseService.ts';
 import ctx from './context.ts';
 import emailer from './helpers/emailer.js';
 import mrServer from './mrserver.ts';
+//import { prisma } from './prisma.ts';
 import type { Config } from './types/config.ts';
 import type { Session } from './types/session.ts';
 import udpServer from './udpserver.ts';
@@ -80,7 +89,7 @@ if (!existsSync(configPath)) {
   process.exit(1);
 }
 
-const configRead = readFileSync(configPath, "utf8");
+const configRead = readFileSync(configPath, 'utf8');
 
 ctx.config ??= JSON.parse(configRead) as Config;
 
@@ -99,9 +108,7 @@ ctx.udpServer = udpServer;
 ctx.using_media_relay = globalUtils.config.mr_server.enabled;
 
 if (globalUtils.config.email_config.enabled) {
-  ctx.emailer = new emailer(
-    globalUtils.config.email_config
-  );
+  ctx.emailer = new emailer(globalUtils.config.email_config);
 }
 
 ctx.sessions = new Map<string, Session>();
@@ -133,8 +140,7 @@ let httpServer: Server | null = null;
 
 if (certificates) {
   httpServer = https.createServer(certificates);
-}
-else {
+} else {
   httpServer = createServer();
 }
 
@@ -147,9 +153,8 @@ if (config.port == config.ws_port) {
   //Prepare a separate HTTP server for the gateway
   if (certificates) {
     gatewayServer = https.createServer(certificates);
-  }
-  else {
-     gatewayServer = createServer();
+  } else {
+    gatewayServer = createServer();
   }
 
   gatewayServer.listen(config.ws_port, () => {
@@ -177,7 +182,7 @@ app.use(express.text({ limit: '10mb' }));
 app.use(express.urlencoded({ limit: '10mb', extended: true }));
 app.use(cookieParser());
 
-app.use((err: Error, _req: Request, res: Response) => {
+app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
   if (err instanceof SyntaxError && err.status === 400 && 'body' in err) {
     logText(`Body Parsing Error: ${err.message}`, 'error');
 
@@ -187,7 +192,7 @@ app.use((err: Error, _req: Request, res: Response) => {
     });
   } //find the error for this
 
-  logText(`Unhandled Error: ${err.stack?.toString() ?? ""}`, 'error');
+  logText(`Unhandled Error: ${err.stack?.toString() ?? ''}`, 'error');
 
   return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
 });
@@ -233,13 +238,8 @@ app.get('/proxy/:url', async (req: Request, res: Response) => {
       return;
     }
 
-    const contentType = (response.headers.get('content-type')?.toLowerCase() ?? 'image/jpeg') as 
-    | "image/png" 
-    | "image/jpeg" 
-    | "image/gif" 
-    | "image/bmp" 
-    | "image/tiff" 
-    | "image/x-ms-bmp";
+    const contentType = (response.headers.get('content-type')?.toLowerCase() ?? 'image/jpeg') as
+      'image/png' | 'image/jpeg' | 'image/gif' | 'image/bmp' | 'image/tiff' | 'image/x-ms-bmp';
 
     if (!contentType.startsWith('image/')) {
       res.status(400).send('Only images are supported via this route. Try harder.');
@@ -260,8 +260,11 @@ app.get('/proxy/:url', async (req: Request, res: Response) => {
         image = await Jimp.read(imageBuffer);
       } catch (err: unknown) {
         const errorMessage = err instanceof Error ? err.message : String(err);
-        
-        logText(`Failed to read image with Jimp for resizing: ${requestUrl}: ${errorMessage}`, 'error');
+
+        logText(
+          `Failed to read image with Jimp for resizing: ${requestUrl}: ${errorMessage}`,
+          'error',
+        );
 
         res.status(400).send('Only images are supported via this route. Try harder.');
         return;
@@ -408,7 +411,12 @@ app.get('/attachments/:guildid/:channelid/:filename', async (req: Request, res: 
 //No one can upload to these other than the instance owner so no real risk here until we allow them to
 app.get('/icons/:serverid/:file', (req: Request, res: Response) => {
   try {
-    const directoryPath = path.join(process.cwd(), 'www_dynamic', 'icons', req.params.serverid as string);
+    const directoryPath = path.join(
+      process.cwd(),
+      'www_dynamic',
+      'icons',
+      req.params.serverid as string,
+    );
 
     if (!fs.existsSync(directoryPath)) {
       return res.status(404).send('File not found');
@@ -494,35 +502,38 @@ app.get('/game-assets/:applicationid/:file', (req: Request, res: Response) => {
   }
 });
 
-app.get('/store-directory-assets/applications/:applicationId/:file', (req: Request, res: Response) => {
-  try {
-    const directoryPath = path.join(process.cwd(), 'www_dynamic', 'app_assets');
+app.get(
+  '/store-directory-assets/applications/:applicationId/:file',
+  (req: Request, res: Response) => {
+    try {
+      const directoryPath = path.join(process.cwd(), 'www_dynamic', 'app_assets');
 
-    if (!fs.existsSync(directoryPath)) {
-      return res.status(404).send('File not found');
+      if (!fs.existsSync(directoryPath)) {
+        return res.status(404).send('File not found');
+      }
+
+      const files = fs.readdirSync(directoryPath);
+      let matchedFile: string | null = null;
+
+      if (req.params.file.includes('.mp4')) {
+        matchedFile = files[1];
+      } else matchedFile = files[0];
+
+      if (!matchedFile) {
+        return res.status(404).send('File not found');
+      }
+
+      const filePath = path.join(directoryPath, matchedFile);
+
+      res.status(200).sendFile(filePath);
+      return;
+    } catch (error) {
+      logText(error, 'error');
+
+      return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
     }
-
-    const files = fs.readdirSync(directoryPath);
-    let matchedFile: string | null = null;
-
-    if (req.params.file.includes('.mp4')) {
-      matchedFile = files[1];
-    } else matchedFile = files[0];
-
-    if (!matchedFile) {
-      return res.status(404).send('File not found');
-    }
-
-    const filePath = path.join(directoryPath, matchedFile);
-
-    res.status(200).sendFile(filePath);
-    return;
-  } catch (error) {
-    logText(error, 'error');
-
-    return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
-  }
-});
+  },
+);
 
 app.get('/channel-icons/:channelid/:file', (req: Request, res: Response) => {
   try {
@@ -592,7 +603,12 @@ app.get('/app-icons/:applicationid/:file', (req: Request, res: Response) => {
 
 app.get('/splashes/:serverid/:file', (req: Request, res: Response) => {
   try {
-    const directoryPath = path.join(process.cwd(), 'www_dynamic', 'splashes', req.params.serverid as string);
+    const directoryPath = path.join(
+      process.cwd(),
+      'www_dynamic',
+      'splashes',
+      req.params.serverid as string,
+    );
 
     if (!fs.existsSync(directoryPath)) {
       return res.status(404).send('File not found');
@@ -620,7 +636,12 @@ app.get('/splashes/:serverid/:file', (req: Request, res: Response) => {
 
 app.get('/banners/:serverid/:file', (req: Request, res: Response) => {
   try {
-    const directoryPath = path.join(process.cwd(), 'www_dynamic', 'banners', req.params.serverid as string);
+    const directoryPath = path.join(
+      process.cwd(),
+      'www_dynamic',
+      'banners',
+      req.params.serverid as string,
+    );
 
     if (!fs.existsSync(directoryPath)) {
       return res.status(404).send('File not found');
@@ -714,11 +735,13 @@ app.use('/assets', express.static(path.join(process.cwd(), 'www_dynamic', 'asset
 
 app.use('/assets/:asset', assetsMiddleware);
 
+/*
 if (ctx.config.serveDesktopClient) {
   const desktop = await import('./api/desktop.js');
 
   app.use(desktop.default);
 }
+*/ //disabled. for now.
 
 app.use(clientMiddleware);
 
@@ -736,7 +759,8 @@ app.get('/api/users/:userid/avatars/:file', (req: Request, res: Response) => {
       return res.status(404).send('File not found');
     }
 
-    res.status(200).sendFile(filePath); return;
+    res.status(200).sendFile(filePath);
+    return;
   } catch (error) {
     logText(error, 'error');
 
@@ -746,73 +770,68 @@ app.get('/api/users/:userid/avatars/:file', (req: Request, res: Response) => {
 
 app.use('/api', apiVersionMiddleware, router);
 
-app.get(
-  '/.well-known/spacebar', (req: Request, res: Response) => {
-    return res.json({
-      api: `${req.protocol}://${req.get('host') ?? 'localhost'}/api`,
-    });
-  },
-);
+app.get('/.well-known/spacebar', (req: Request, res: Response) => {
+  return res.json({
+    api: `${req.protocol}://${req.get('host') ?? 'localhost'}/api`,
+  });
+});
 
 if (config.serve_selector) {
   app.get('/selector', (req: Request, res: Response) => {
-      res.cookie('default_client_build', config.default_client_build || 'october_5_2017', {
-        maxAge: 100 * 365 * 24 * 60 * 60 * 1000,
-      });
-
-      if (!config.require_release_date_cookie && !req.cookies.release_date) {
-        res.cookie('release_date', config.default_client_build || 'october_5_2017', {
-          maxAge: 100 * 365 * 24 * 60 * 60 * 1000,
-        });
-      }
-
-      return res.send(fs.readFileSync(`./www_static/assets/selector/index.html`, 'utf8'));
-    },
-  );
-}
-
-app.get('/launch', (req: Request, res: Response) => {
-    if (!req.query.release_date && config.require_release_date_cookie) {
-      res.redirect('/selector');
-      return;
-    }
-
-    if (!config.require_release_date_cookie && !req.query.release_date) {
-      req.query.release_date = config.default_client_build || 'october_5_2017';
-    }
-
-    res.cookie('release_date', req.query.release_date, {
-      maxAge: 100 * 365 * 24 * 60 * 60 * 1000,
-    });
-
     res.cookie('default_client_build', config.default_client_build || 'october_5_2017', {
       maxAge: 100 * 365 * 24 * 60 * 60 * 1000,
     });
 
-    res.redirect('/');
-  },
-);
+    if (!config.require_release_date_cookie && !req.cookies.release_date) {
+      res.cookie('release_date', config.default_client_build || 'october_5_2017', {
+        maxAge: 100 * 365 * 24 * 60 * 60 * 1000,
+      });
+    }
+
+    return res.send(fs.readFileSync(`./www_static/assets/selector/index.html`, 'utf8'));
+  });
+}
+
+app.get('/launch', (req: Request, res: Response) => {
+  if (!req.query.release_date && config.require_release_date_cookie) {
+    res.redirect('/selector');
+    return;
+  }
+
+  if (!config.require_release_date_cookie && !req.query.release_date) {
+    req.query.release_date = config.default_client_build || 'october_5_2017';
+  }
+
+  res.cookie('release_date', req.query.release_date, {
+    maxAge: 100 * 365 * 24 * 60 * 60 * 1000,
+  });
+
+  res.cookie('default_client_build', config.default_client_build || 'october_5_2017', {
+    maxAge: 100 * 365 * 24 * 60 * 60 * 1000,
+  });
+
+  res.redirect('/');
+});
 
 app.get('/channels/:guildid/:channelid', (_req: Request, res: Response) => {
   res.redirect('/');
 });
 
 app.get('/instance', (req: Request, res: Response) => {
-    const portAppend = globalUtils.nonStandardPort ? ':' + config.port.toString() : '';
-    const base_url = config.base_url + portAppend;
+  const portAppend = globalUtils.nonStandardPort ? ':' + config.port.toString() : '';
+  const base_url = config.base_url + portAppend;
 
-    res.json({
-      instance: config.instance,
-      custom_invite_url:
-        config.custom_invite_url == '' ? base_url + '/invite' : config.custom_invite_url,
-      gateway: globalUtils.generateGatewayURL(req),
-      captcha_options: config.captcha_config.enabled
-        ? { ...config.captcha_config, secret_key: undefined }
-        : {},
-      assets_cdn_url: config.assets_cdn_url || 'https://cdn.oldcordapp.com',
-    });
-  },
-);
+  res.json({
+    instance: config.instance,
+    custom_invite_url:
+      config.custom_invite_url == '' ? base_url + '/invite' : config.custom_invite_url,
+    gateway: globalUtils.generateGatewayURL(req),
+    captcha_options: config.captcha_config.enabled
+      ? { ...config.captcha_config, secret_key: undefined }
+      : {},
+    assets_cdn_url: config.assets_cdn_url || 'https://cdn.oldcordapp.com',
+  });
+});
 
 app.get(/\/admin*/, (_req: Request, res: Response) => {
   return res.send(fs.readFileSync(`./www_static/assets/admin/index.html`, 'utf8'));
@@ -825,10 +844,14 @@ app.get(/.*/, (req: Request, res: Response) => {
     }
 
     if (!req.client_build && config.require_release_date_cookie) {
-      res.redirect('/selector'); return;
+      res.redirect('/selector');
+      return;
     }
 
-    if (!req.cookies.default_client_build || req.cookies.default_client_build !== (config.default_client_build || 'october_5_2017')) {
+    if (
+      !req.cookies.default_client_build ||
+      req.cookies.default_client_build !== (config.default_client_build || 'october_5_2017')
+    ) {
       res.cookie('default_client_build', config.default_client_build || 'october_5_2017', {
         maxAge: 100 * 365 * 24 * 60 * 60 * 1000,
       });
@@ -837,6 +860,7 @@ app.get(/.*/, (req: Request, res: Response) => {
     res.sendFile(path.join(process.cwd(), 'www_static/assets/bootloader/index.html'));
   } catch (error) {
     logText(error, 'error');
-    res.redirect('/selector'); return;
+    res.redirect('/selector');
+    return;
   }
 });

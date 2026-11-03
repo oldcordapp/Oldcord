@@ -1,3 +1,4 @@
+/*
 import contentDisposition from 'content-disposition';
 import type { Request, Response } from "express";
 import { Router, static as expressStatic } from 'express';
@@ -46,8 +47,10 @@ function setDownloadHeaders(res: Response, downloadPath: string) {
 }
 
 // tar.br files need to be application/octet-stream
-function setPatchedHeaders(res: Response, downloadPath: string, stat: any) {
-  res.header('X-Content-Length', stat.size);
+function setPatchedHeaders(res: Response, downloadPath: string, stat: {
+  size: number
+}) {
+  res.header('X-Content-Length', stat.size.toString());
   if (downloadPath.includes('.distro')) {
     res.header('content-type', 'application/octet-stream');
   }
@@ -71,7 +74,7 @@ router.use(
 );
 
 router.get('/api/updates/windows/distributions/app/manifests/latest', async (req: Request, res: Response) => {
-  let updateInfo: any; 
+  let updateInfo: null = null; 
   let moduleVersions: any;
   
   const rawUpdateInfo = readFileSync(windowsCacheFile, { encoding: 'utf-8' });
@@ -145,16 +148,17 @@ router.get('/api/updates/windows/distributions/app/manifests/latest', async (req
   return res.status(200).json(updateInfo);
 });
 
-router.get('/api/updates/stable', async (_req: Request, res: Response) => {
+router.get('/api/updates/stable', (_req: Request, res: Response) => {
   return res.status(204).send();
 });
 
-router.get('/api/modules/stable/versions.json', async (_req: Request, res: Response) => {
+router.get('/api/modules/stable/versions.json', (_req: Request, res: Response) => {
   return res.status(204).send();
 });
 
 router.get('/api/download', function (req: Request, res: Response) {
-  let pathToDownload;
+  let pathToDownload = "";
+
   switch (req.query.platform) {
     case 'win': {
       pathToDownload = setupNames.windows;
@@ -162,11 +166,13 @@ router.get('/api/download', function (req: Request, res: Response) {
     }
   }
 
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
   if (!isUsingObjectStorage) {
-    res.redirect(`../../download/setup/${req.query.platform}/${pathToDownload}`);
+    res.redirect(`../../download/setup/${(req.query.platform as string)}/${pathToDownload}`);
   } else {
     res.redirect(pathToDownload);
   }
 });
 
 export default router;
+*/

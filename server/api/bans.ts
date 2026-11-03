@@ -3,9 +3,14 @@ import { Router } from 'express';
 import dispatcher from '../helpers/dispatcher.ts';
 import globalUtils from '../helpers/globalutils.ts';
 import { logText } from '../helpers/logger.ts';
-import { cacheForMiddleware, guildPermissionsMiddleware, memberMiddleware, rateLimitMiddleware } from '../helpers/middlewares.ts';
+import {
+  cacheForMiddleware,
+  guildPermissionsMiddleware,
+  memberMiddleware,
+  rateLimitMiddleware,
+} from '../helpers/middlewares.ts';
 const router = Router({ mergeParams: true });
-import type { Request, Response } from "express";
+import type { Request, Response } from 'express';
 
 import errors from '../helpers/errors.ts';
 import lazyRequest from '../helpers/lazyRequest.ts';
@@ -19,7 +24,7 @@ import { AuditLogService } from './services/auditLogService.ts';
 router.get(
   '/',
   guildPermissionsMiddleware('BAN_MEMBERS'),
-  cacheForMiddleware(60 * 5, "private", false),
+  cacheForMiddleware(60 * 5, 'private', false),
   async (req: Request, res: Response) => {
     try {
       const bans = await prisma.ban.findMany({
@@ -38,7 +43,7 @@ router.get(
           discriminator: ban.user.discriminator,
           avatar: ban.user.avatar,
           bot: ban.user.bot,
-        }
+        },
       }));
 
       return res.status(200).json(formattedBans);
@@ -54,9 +59,7 @@ router.put(
   '/:memberid',
   memberMiddleware,
   guildPermissionsMiddleware('BAN_MEMBERS'),
-  rateLimitMiddleware(
-     "bans"
-  ),
+  rateLimitMiddleware('bans'),
   async (req: Request, res: Response) => {
     try {
       const sender = req.account;
@@ -65,61 +68,38 @@ router.put(
         return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
       }
 
-      let member = req.member;
-
-      const userInGuild = member != null;
-
-      if (!userInGuild) {
-        member = {
-          id: req.params.memberid as string,
-          user: {
-            id: req.params.memberid as string
-          }
-        } as any //mmhmm.. need to move this to use partial member object
-      }
-
-      if (userInGuild) {
-        await prisma.member.delete({
-          where: {
-            guild_id_user_id: {
-              user_id: member?.user.id,
-              guild_id: req.params.guildid as string
-            }
-          }
-        });
-      }
+      const member = req.member;
 
       await prisma.ban.create({
         data: {
           guild_id: req.params.guildid as string,
-          user_id: member?.user.id
-        }
+          user_id: member.user.id,
+        },
       });
 
       await AuditLogService.insertEntry(
         req.params.guildid as string,
         sender.id,
-        member?.user.id,
+        member.user.id,
         AuditLogActionType.MEMBER_BAN_ADD,
-        req.headers['x-audit-log-reason'] as string ?? req.body?.reason ?? null,
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+        (req.headers['x-audit-log-reason'] as string) ?? (req.query.reason as string),
         [],
-        {}
+        {},
       );
 
-      if (userInGuild) {
-        await dispatcher.dispatchEventTo(member?.user.id, 'GUILD_DELETE', {
-          id: req.params.guildid,
-        });
+      await dispatcher.dispatchEventTo(member.user.id, 'GUILD_DELETE', {
+        id: req.params.guildid,
+      });
 
-        await dispatcher.dispatchEventInGuild(req.guild.id, 'GUILD_MEMBER_REMOVE', {
-          type: 'ban',
-          moderator: globalUtils.miniUserObject(sender),
-          user: globalUtils.miniUserObject(member?.user),
-          guild_id: String(req.params.guildid),
-        });
+      await dispatcher.dispatchEventInGuild(req.guild.id, 'GUILD_MEMBER_REMOVE', {
+        type: 'ban',
+        moderator: globalUtils.miniUserObject(sender),
+        user: globalUtils.miniUserObject(member.user),
+        guild_id: String(req.params.guildid),
+      });
 
-         await lazyRequest.syncMemberList(req.guild.id, sender.id);
-      }
+      await lazyRequest.syncMemberList(req.guild.id, sender.id);
 
       if (req.query['delete-message-days']) {
         let deleteMessageDays = parseInt(req.query['delete-message-days'] as string);
@@ -136,23 +116,25 @@ router.put(
           const messages = await prisma.message.findMany({
             where: {
               guild_id: req.params.guildid as string,
-              author_id: member?.user.id,
+              author_id: member.user.id,
               timestamp: {
-                gte: cutoffDate.toString()
-              }
-            }
+                gte: cutoffDate.toString(),
+              },
+            },
           });
 
           if (messages.length > 0) {
             for (const message of messages) {
-              const deleteResult = await prisma.message.delete({
-                where: { message_id: message.message_id }
-              }).catch(() => null);
+              const deleteResult = await prisma.message
+                .delete({
+                  where: { message_id: message.message_id },
+                })
+                .catch(() => null);
 
               if (deleteResult) {
                 await dispatcher.dispatchEventInChannel(
                   req.guild.id,
-                  message.channel_id!,
+                  message.channel_id,
                   'MESSAGE_DELETE',
                   {
                     id: message.message_id,
@@ -166,10 +148,16 @@ router.put(
         }
       }
 
-      await dispatcher.dispatchEventToAllPerms(req.params.guildid as string, null, "BAN_MEMBERS", "GUILD_BAN_ADD", {
-        guild_id: req.params.guildid,
-        user: globalUtils.miniUserObject(member?.user),
-      });
+      await dispatcher.dispatchEventToAllPerms(
+        req.params.guildid as string,
+        null,
+        'BAN_MEMBERS',
+        'GUILD_BAN_ADD',
+        {
+          guild_id: req.params.guildid,
+          user: globalUtils.miniUserObject(member.user),
+        },
+      );
 
       return res.status(204).send();
     } catch (error) {
@@ -183,9 +171,7 @@ router.put(
 router.delete(
   '/:memberid',
   guildPermissionsMiddleware('BAN_MEMBERS'),
-  rateLimitMiddleware(
-    "bans"
-  ),
+  rateLimitMiddleware('bans'),
   async (req: Request, res: Response) => {
     try {
       const sender = req.account;
@@ -196,11 +182,11 @@ router.delete(
 
       const bans = await prisma.ban.findMany({
         where: {
-          guild_id: req.params.guildid as string
+          guild_id: req.params.guildid as string,
         },
         include: {
-          user: true
-        }
+          user: true,
+        },
       });
 
       const ban = bans.find((x) => x.user.id == req.params.memberid);
@@ -217,8 +203,8 @@ router.delete(
           },
         },
         include: {
-          user: true
-        }
+          user: true,
+        },
       });
 
       await AuditLogService.insertEntry(
@@ -226,22 +212,25 @@ router.delete(
         sender.id,
         req.params.memberid as string,
         AuditLogActionType.MEMBER_BAN_REMOVE,
-        req.headers['x-audit-log-reason'] as string ?? req.body?.reason ?? null,
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+        (req.headers['x-audit-log-reason'] as string) ?? null,
         [],
-        {}
+        {},
       );
 
-      await dispatcher.dispatchEventToAllPerms(req.params.guildid as string, null, "BAN_MEMBERS", "GUILD_BAN_REMOVE", {
-        guild_id: req.params.guildid,
-        user: globalUtils.miniUserObject(deletedBan.user as User),
-      });
+      await dispatcher.dispatchEventToAllPerms(
+        req.params.guildid as string,
+        null,
+        'BAN_MEMBERS',
+        'GUILD_BAN_REMOVE',
+        {
+          guild_id: req.params.guildid,
+          user: globalUtils.miniUserObject(deletedBan.user as User),
+        },
+      );
 
       return res.status(204).send();
-    } catch (error: any) {
-      if (error.code === 'P2025') {
-        return res.status(404).json(errors.response_404.UNKNOWN_BAN); 
-      }
-  
+    } catch (error) {
       logText(error, 'error');
 
       return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);

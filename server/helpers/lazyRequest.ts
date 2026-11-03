@@ -64,7 +64,7 @@ const lazyRequest = {
   getSortedList: async (guild_id: string): Promise<Member[]> => {
     const guild_members = await prisma.member.findMany({
       where: {
-        guild_id: guild_id
+        guild_id: guild_id,
       },
       select: {
         nick: true,
@@ -75,16 +75,16 @@ const lazyRequest = {
         deaf: true,
         mute: true,
         user: {
-          select: PUBLIC_USER_SELECT
-        }
-      }
+          select: PUBLIC_USER_SELECT,
+        },
+      },
     });
 
     if (!guild_members.length) {
       return [];
     }
 
-    const members: Member[] = guild_members.map(m => ({
+    const members: Member[] = guild_members.map((m) => ({
       ...m,
       roles: m.roles as string[],
       user: {
@@ -92,10 +92,10 @@ const lazyRequest = {
         username: m.user.username,
         discriminator: m.user.discriminator,
         avatar: m.user.avatar ?? null,
-        bot: !!m.user.bot
-      }
+        bot: !!m.user.bot,
+      },
     }));
- 
+
     return [...members].sort((a, b) => {
       const pA = globalUtils.getUserPresence(a);
       const pB = globalUtils.getUserPresence(b);
@@ -107,14 +107,17 @@ const lazyRequest = {
     });
   },
   getListId: (session: Session, guild_id: string, channel: Channel, everyoneRole: Role): string => {
-    if (!channel.id) {
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+    if (!channel) {
       session.subscriptions[guild_id] = {};
 
       return murmur3('', 0).toString();
     }
 
     const READ_MESSAGES = permissions.toObject().READ_MESSAGES;
-    const everyoneOverwrite = channel.permission_overwrites?.find((ov) => ov.id === everyoneRole.id);
+    const everyoneOverwrite = channel.permission_overwrites?.find(
+      (ov) => ov.id === everyoneRole.id,
+    );
 
     let everyoneCanView: number | boolean = everyoneRole.permissions & READ_MESSAGES;
 
@@ -146,17 +149,22 @@ const lazyRequest = {
 
     return murmur3(perms.sort().join(','), 0).toString();
   },
-  computePermissionsSync: (member: Member, guild: Guild, channel: Channel, roles: Role[]): bigint => {
+  computePermissionsSync: (
+    member: Member,
+    guild: Guild,
+    channel: Channel,
+    roles: Role[],
+  ): bigint => {
     if (guild.owner_id === member.user.id) return BigInt(8) | BigInt(104193089);
 
-    const everyoneRole = roles.find(r => r.id === guild.id);
+    const everyoneRole = roles.find((r) => r.id === guild.id);
 
     let perms = BigInt(everyoneRole?.permissions ?? 0);
 
     const memberRoleIds = member.roles;
 
     for (const roleId of memberRoleIds) {
-      const role = roles.find(r => r.id === roleId);
+      const role = roles.find((r) => r.id === roleId);
 
       if (role) perms |= BigInt(role.permissions);
     }
@@ -165,8 +173,8 @@ const lazyRequest = {
 
     if ((perms & ADMIN_BIT) === ADMIN_BIT) return perms;
 
-    const overwrites = (channel.permission_overwrites) ?? [];
-    const everyoneOverwrite = overwrites.find(o => o.id === guild.id);
+    const overwrites = channel.permission_overwrites ?? [];
+    const everyoneOverwrite = overwrites.find((o) => o.id === guild.id);
 
     if (everyoneOverwrite) {
       perms &= ~BigInt(everyoneOverwrite.deny);
@@ -177,7 +185,7 @@ const lazyRequest = {
     let roleDeny = BigInt(0);
 
     for (const roleId of memberRoleIds) {
-      const overwrite = overwrites.find(o => o.id === roleId);
+      const overwrite = overwrites.find((o) => o.id === roleId);
 
       if (overwrite) {
         roleAllow |= BigInt(overwrite.allow);
@@ -188,7 +196,7 @@ const lazyRequest = {
     perms &= ~roleDeny;
     perms |= roleAllow;
 
-    const memberOverwrite = overwrites.find(o => o.id === member.user.id);
+    const memberOverwrite = overwrites.find((o) => o.id === member.user.id);
 
     if (memberOverwrite) {
       perms &= ~BigInt(memberOverwrite.deny);
@@ -197,8 +205,12 @@ const lazyRequest = {
 
     return perms;
   },
-  computeMemberList: async (guild_id: string, channel_id: string, ranges: [number, number][], bypassPerms = false): Promise<MemberListResult> => {
-
+  computeMemberList: async (
+    guild_id: string,
+    channel_id: string,
+    ranges: [number, number][],
+    bypassPerms = false,
+  ): Promise<MemberListResult> => {
     function arrayPartition<T>(array: T[], callback: (elem: T) => boolean): [T[], T[]] {
       return array.reduce<[T[], T[]]>(
         ([pass, fail], elem): [T[], T[]] => {
@@ -215,26 +227,31 @@ const lazyRequest = {
         p.status = forcedStatus;
       }
 
-       return {
+      return {
         member: {
-          ...member,
+          nick: member.nick,
+          roles: member.roles,
+          joined_at: member.joined_at,
+          deaf: member.deaf,
+          mute: member.mute,
+          user: member.user,
           presence: p,
         },
       };
     }
 
-   const guildData = await prisma.guild.findUnique({
+    const guildData = await prisma.guild.findUnique({
       where: { id: guild_id },
       include: {
         roles: true,
         members: {
           include: {
-            user: { select: PUBLIC_USER_SELECT }
-          }
+            user: { select: PUBLIC_USER_SELECT },
+          },
         },
         channels: {
-          where: { id: channel_id }
-        }
+          where: { id: channel_id },
+        },
       },
     });
 
@@ -244,28 +261,30 @@ const lazyRequest = {
     const roles = guildData.roles;
     const READ_MESSAGES = BigInt(1 << 10);
 
-    const visibleMembers = guildData.members.filter((m) => {
-      if (bypassPerms) return true;
+    const visibleMembers = guildData.members
+      .filter((m) => {
+        if (bypassPerms) return true;
 
-      const perms = lazyRequest.computePermissionsSync(
-        m as unknown as Member, 
-        guildData as unknown as Guild, 
-        channel as unknown as Channel, 
-        roles as unknown as Role[]
-      );
-      
-      return (perms & READ_MESSAGES) === READ_MESSAGES || (perms & BigInt(8)) === BigInt(8);
-    }).map(m => ({
-      ...m,
-      roles: m.roles as string[],
-      user: {
-        ...m.user,
-        username: m.user.username,
-        discriminator: m.user.discriminator,
-        avatar: m.user.avatar ?? null,
-        bot: !!m.user.bot
-      }
-    })) as Member[];
+        const perms = lazyRequest.computePermissionsSync(
+          m as unknown as Member,
+          guildData as unknown as Guild,
+          channel as unknown as Channel,
+          roles as unknown as Role[],
+        );
+
+        return (perms & READ_MESSAGES) === READ_MESSAGES || (perms & BigInt(8)) === BigInt(8);
+      })
+      .map((m) => ({
+        ...m,
+        roles: m.roles as string[],
+        user: {
+          ...m.user,
+          username: m.user.username,
+          discriminator: m.user.discriminator,
+          avatar: m.user.avatar ?? null,
+          bot: !!m.user.bot,
+        },
+      })) as Member[];
 
     const sortedMembers = [...visibleMembers].sort((a, b) => {
       const pA = globalUtils.getUserPresence(a);
@@ -286,7 +305,7 @@ const lazyRequest = {
 
     let remainingMembers: Member[] = [...sortedMembers];
 
-    const hoistedRoles = (guildData.roles)
+    const hoistedRoles = guildData.roles
       .filter((r) => r.hoist)
       .sort((a, b) => b.position - a.position);
 
@@ -339,7 +358,6 @@ const lazyRequest = {
       allItems.push({ group: { id: 'offline', count: offlineFinal.length } });
 
       offlineFinal.forEach((m) => {
-        
         allItems.push(formatMemberItem(m, 'offline'));
         placedUserIds.add(m.user.id);
       });
@@ -373,17 +391,22 @@ const lazyRequest = {
       }
     }
   },
-  handleMembersSync: async (session: Session, channel: Channel, guild_id: string, subData: MemberListSubscription) => {
+  handleMembersSync: async (
+    session: Session,
+    channel: Channel,
+    guild_id: string,
+    subData: MemberListSubscription,
+  ) => {
     const everyoneRole = await prisma.role.findUnique({
       where: {
         role_id: guild_id,
-        guild_id: guild_id
+        guild_id: guild_id,
       },
       select: {
         guild: {
           select: {
             roles: true,
-          }
+          },
         },
         role_id: true,
         color: true,
@@ -392,29 +415,24 @@ const lazyRequest = {
         mentionable: true,
         name: true,
         position: true,
-        permissions: true
-      }
+        permissions: true,
+      },
     });
 
     if (!everyoneRole) {
       return;
     }
 
-    const list_id = lazyRequest.getListId(
-      session,
-      everyoneRole.guild_id,
-      channel,
-      {
-        id: everyoneRole.role_id,
-        color: everyoneRole.color,
-        guild_id: everyoneRole.guild_id,
-        hoist: everyoneRole.hoist,
-        mentionable: everyoneRole.mentionable,
-        name: everyoneRole.name,
-        position: everyoneRole.position,
-        permissions: everyoneRole.permissions,
-      },
-    );
+    const list_id = lazyRequest.getListId(session, everyoneRole.guild_id, channel, {
+      id: everyoneRole.role_id,
+      color: everyoneRole.color,
+      guild_id: everyoneRole.guild_id,
+      hoist: everyoneRole.hoist,
+      mentionable: everyoneRole.mentionable,
+      name: everyoneRole.name,
+      position: everyoneRole.position,
+      permissions: everyoneRole.permissions,
+    });
 
     const { ops, groups, items, count } = await lazyRequest.computeMemberList(
       everyoneRole.guild_id,
@@ -423,8 +441,11 @@ const lazyRequest = {
     );
 
     const onlineCount = groups
-    .filter((g) => g.id === 'online' || everyoneRole.guild.roles.some((r) => r.role_id === g.id && r.hoist))
-    .reduce((acc, g) => acc + g.count, 0);
+      .filter(
+        (g) =>
+          g.id === 'online' || everyoneRole.guild.roles.some((r) => r.role_id === g.id && r.hoist),
+      )
+      .reduce((acc, g) => acc + g.count, 0);
 
     session.memberListCache[channel.id] = items;
 
@@ -440,20 +461,22 @@ const lazyRequest = {
   syncMemberList: async (guild_id: string, user_id: string) => {
     const guild = await GuildService.getById(guild_id);
 
-    if (!guild.id) return;
-    
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+    if (!guild) return;
+
     await dispatcher.dispatchEventInGuildToThoseSubscribedTo(
       guild_id,
       'LIST_RELOAD',
       async function (this: Session) {
         // eslint-disable-next-line @typescript-eslint/no-this-alias
         const otherSession = this;
-        const guildSubs: GuildSubscriptions | undefined = otherSession.subscriptions[guild_id];
-        
+        const guildSubs: GuildSubscriptions | undefined =
+          otherSession.subscriptions[guild_id] ?? {};
+
         const everyoneRole = await prisma.role.findUnique({
           where: {
             role_id: guild_id,
-            guild_id: guild_id
+            guild_id: guild_id,
           },
           select: {
             role_id: true,
@@ -463,8 +486,8 @@ const lazyRequest = {
             mentionable: true,
             name: true,
             position: true,
-            permissions: true
-          }
+            permissions: true,
+          },
         });
 
         if (!everyoneRole) {
@@ -482,28 +505,23 @@ const lazyRequest = {
             count,
           } = await lazyRequest.computeMemberList(guild_id, channelId, subData.ranges);
 
-          const listId = lazyRequest.getListId(
-            otherSession,
-            guild_id,
-            channel,
-            {
-              id: everyoneRole.role_id,
-              color: everyoneRole.color,
-              guild_id: everyoneRole.guild_id,
-              hoist: everyoneRole.hoist,
-              mentionable: everyoneRole.mentionable,
-              name: everyoneRole.name,
-              position: everyoneRole.position,
-              permissions: everyoneRole.permissions,
-            },
-          );
+          const listId = lazyRequest.getListId(otherSession, guild_id, channel, {
+            id: everyoneRole.role_id,
+            color: everyoneRole.color,
+            guild_id: everyoneRole.guild_id,
+            hoist: everyoneRole.hoist,
+            mentionable: everyoneRole.mentionable,
+            name: everyoneRole.name,
+            position: everyoneRole.position,
+            permissions: everyoneRole.permissions,
+          });
           const totalOnline = groups
-          .filter((g) => g.id !== 'offline')
-          .reduce((acc, g) => acc + g.count, 0);
+            .filter((g) => g.id !== 'offline')
+            .reduce((acc, g) => acc + g.count, 0);
 
           const ops: MemberListOp[] = [];
 
-          if (ctx.config?.instance.flags.includes("SYNC_ONLY")) {
+          if (ctx.config?.instance.flags.includes('SYNC_ONLY')) {
             for (const range of subData.ranges) {
               ops.push({
                 op: 'SYNC',
@@ -512,7 +530,7 @@ const lazyRequest = {
               });
             }
           } else {
-             const oldItems: MemberListItem[] | undefined = otherSession.memberListCache[channelId];
+            const oldItems: MemberListItem[] | undefined = otherSession.memberListCache[channelId];
 
             if (oldItems.length === 0) continue;
 
@@ -526,7 +544,7 @@ const lazyRequest = {
 
               if (oldIndex !== -1) {
                 indicesToDelete.push(oldIndex);
-                
+
                 if (oldIndex > 0 && oldItems[oldIndex - 1].group?.count === 1) {
                   indicesToDelete.push(oldIndex - 1);
                 }
@@ -537,7 +555,7 @@ const lazyRequest = {
                 .forEach((idx: number) => ops.push({ op: 'DELETE', index: idx }));
 
               if (newIndex !== -1) {
-                 if (newIndex > 0 && newItems[newIndex - 1].group?.count === 1) {
+                if (newIndex > 0 && newItems[newIndex - 1].group?.count === 1) {
                   ops.push({ op: 'INSERT', index: newIndex - 1, item: newItems[newIndex - 1] });
                 }
 
@@ -569,7 +587,8 @@ const lazyRequest = {
     );
   },
   fire: async (socket: WebSocket, packet: MemberListSubscribePacket) => {
-    if (!socket.session.id) return;
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+    if (!socket.session) return;
 
     const { guild_id, channels, members: memberIds } = packet.d;
 
@@ -577,8 +596,9 @@ const lazyRequest = {
 
     const guild = await GuildService.getById(guild_id);
 
-    if (!guild.id) {
-       return;
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+    if (!guild) {
+      return;
     }
 
     socket.session.subscriptions[guild_id] = {};

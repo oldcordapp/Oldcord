@@ -21,6 +21,10 @@ export default defineConfig([
     'www_dynamic/**',
     'dist_server/**',
     '**/package-lock.json',
+    '**/frontend',
+    '**/oldplunger',
+    '**/server/prisma',
+    '**/prisma.config.ts',
   ]),
   {
     files: ['**/*.{js,mjs,cjs,ts,mts,cts,jsx,tsx}'],

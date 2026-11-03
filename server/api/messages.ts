@@ -1,51 +1,450 @@
+/* eslint-disable @typescript-eslint/no-unsafe-enum-comparison */
+import type { NextFunction, Request, Response } from 'express';
 import { json, Router } from 'express';
 import ffmpeg from 'fluent-ffmpeg';
 const { ffprobe } = ffmpeg;
-import type { NextFunction, Request, Response } from "express";
-import { mkdir, writeFile } from 'fs/promises';
+import { mkdir, rm, writeFile } from 'fs/promises';
 import { Jimp } from 'jimp';
-import multer from 'multer';
+import multer, { MulterError } from 'multer';
 import { extname, join } from 'path';
+import type { ZodType } from 'zod';
 
 import ctx from '../context.ts';
 import dispatcher from '../helpers/dispatcher.ts';
+import type { EmbedObject } from '../helpers/embedder.ts';
 import errors from '../helpers/errors.ts';
-import globalUtils from '../helpers/globalutils.ts';
+import globalUtils, { normalizeChannelType } from '../helpers/globalutils.ts';
 import { logText } from '../helpers/logger.ts';
 import {
   channelPermissionsMiddleware,
   instanceMiddleware,
   messageMiddleware,
-  rateLimitMiddleware} from '../helpers/middlewares.ts';
+  rateLimitMiddleware,
+  validateBody,
+} from '../helpers/middlewares.ts';
 import permissions from '../helpers/permissions.ts';
 import Snowflake from '../helpers/snowflake.ts';
 import { prisma } from '../prisma.ts';
 import type { Account, AccountSettings } from '../types/account.ts';
+import type { Attachment } from '../types/attachment.ts';
 import { AuditLogActionType, type AuditLogOptions } from '../types/auditlog.ts';
-import { type Channel,ChannelType } from '../types/channel.ts';
+import { type Channel, ChannelType } from '../types/channel.ts';
 import type { Embed } from '../types/embed.ts';
+import type { Guild } from '../types/guild.ts';
 import type { Message } from '../types/message.ts';
 import { RelationshipType } from '../types/relationship.ts';
+import {
+  buildMessageCreateRequest,
+  buildMessageUpdateRequest,
+  type MessageAckRequest,
+  MessageAckRequest as MessageAckSchema,
+  type MessageBulkDeleteRequest,
+  MessageBulkDeleteRequest as MessageBulkDeleteSchema,
+  type MessageCreateRequest,
+  type MessageEmbedInput,
+  type MessageUpdateRequest,
+} from '../types/requests/messageRequests.ts';
+import { HttpError } from './errors/httpError.ts';
 import reactions from './reactions.ts';
 import { AuditLogService } from './services/auditLogService.ts';
+import { ChannelService } from './services/channelService.ts';
 import { GuildService } from './services/guildService.ts';
 import { MessageService } from './services/messageService.ts';
 
-const upload = multer();
 const router = Router({ mergeParams: true });
 
-router.use('/:messageid/reactions', instanceMiddleware('VERIFIED_EMAIL_REQUIRED'), messageMiddleware, reactions);
+interface Limit {
+  min: number;
+  max: number;
+}
 
-function handleJsonAndMultipart(req: Request, res: Response, next: NextFunction) {
-  const contentType = req.headers['content-type'];
-  if (contentType?.startsWith('multipart/form-data')) {
-    upload.any()(req, res, next);
-  } else {
+const MAX_ATTACHMENTS = 10;
+const str = (v: unknown) => (typeof v === 'string' && v !== '' ? v : undefined);
+const isVoiceChannel = (channel: Channel) =>
+  normalizeChannelType(channel.type) === ChannelType.VOICE;
+
+const validateWithMessageLimit =
+  (build: (limit: Limit) => ZodType) =>
+  (req: Request, res: Response, next: NextFunction): void => {
+    const limit = ctx.config?.limits.messages;
+
+    if (!limit) {
+      logText('Failed to get configured limits for message routes', 'error');
+      res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+      return;
+    }
+
+    validateBody(build(limit))(req, res, next);
+  };
+
+function messageInChannelMiddleware(req: Request, res: Response, next: NextFunction): void {
+  if (req.message.channel_id !== req.channel.id) {
+    res.status(404).json(errors.response_404.UNKNOWN_MESSAGE);
+    return;
+  }
+
+  next();
+}
+
+function handleJsonAndMultipart(req: Request, res: Response, next: NextFunction): void {
+  if (!req.headers['content-type']?.startsWith('multipart/form-data')) {
     json()(req, res, next);
+    return;
+  }
+
+  const maxSize = ctx.config?.limits.attachments.max_size;
+
+  if (!maxSize) {
+    logText('Failed to get configured limits for attachments', 'error');
+    res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+    return;
+  }
+
+  const upload = multer({
+    storage: multer.memoryStorage(),
+    limits: {
+      fileSize: maxSize,
+      files: MAX_ATTACHMENTS,
+      fields: 20,
+      fieldSize: 1_000_000,
+      parts: 40,
+    },
+  }).any();
+
+  upload(req, res, (err: unknown) => {
+    if (err instanceof MulterError) {
+      res.status(400).json({
+        code: 400,
+        message:
+          err.code === 'LIMIT_FILE_SIZE'
+            ? `Message attachments cannot be larger than ${maxSize.toString()} bytes.`
+            : 'Invalid upload.',
+      });
+      return;
+    }
+
+    if (err) {
+      next(err);
+      return;
+    }
+
+    next();
+  });
+}
+
+function mergePayloadJson(req: Request, res: Response, next: NextFunction): void {
+  const body = req.body as Record<string, unknown> | undefined;
+  const raw = body?.payload_json;
+
+  if (typeof raw === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+        throw new Error('payload_json must be an object');
+      }
+
+      req.body = { ...body, ...parsed };
+    } catch {
+      res.status(400).json({ message: 'Invalid payload_json format' });
+      return;
+    }
+  }
+
+  next();
+}
+
+type Mentions = ReturnType<typeof globalUtils.parseMentions>;
+
+async function resolveMentions(
+  content: string,
+  channel: Channel,
+  guild: Guild | undefined,
+  accountId: string,
+): Promise<Mentions> {
+  const mentions = globalUtils.parseMentions(content);
+
+  if (channel.recipients || !guild) {
+    mentions.mention_everyone = false;
+    mentions.mention_here = false;
+    mentions.mention_roles = [];
+
+    return mentions;
+  }
+
+  if (mentions.mention_everyone || mentions.mention_here) {
+    const canMentionEveryone = await permissions.hasChannelPermissionTo(
+      channel.id,
+      guild.id,
+      accountId,
+      'MENTION_EVERYONE',
+    );
+
+    if (!canMentionEveryone) {
+      mentions.mention_everyone = false;
+      mentions.mention_here = false;
+    }
+  }
+
+  mentions.mention_roles = mentions.mention_roles.filter(
+    (roleId) => guild.roles.find((r) => r.id === roleId)?.mentionable,
+  );
+
+  return mentions;
+}
+
+async function validateDMRules(account: Account, channel: Channel): Promise<boolean> {
+  try {
+    const recipients = channel.recipients ?? [];
+
+    if (recipients.length !== 2 || normalizeChannelType(channel.type) === ChannelType.GROUPDM) {
+      return true;
+    }
+
+    const recipientID = recipients.find((r) => r.id !== account.id)?.id;
+
+    if (!recipientID) {
+      return false;
+    }
+
+    const relationships = await prisma.relationship.findMany({
+      where: {
+        OR: [
+          { user_id_1: account.id, user_id_2: recipientID },
+          { user_id_1: recipientID, user_id_2: account.id },
+        ],
+      },
+      select: { type: true },
+    });
+
+    if (relationships.some((r) => r.type === RelationshipType.BLOCKED)) {
+      return false;
+    }
+
+    if (relationships.some((r) => r.type === RelationshipType.FRIEND)) {
+      return true;
+    }
+
+    const mutualGuilds = await GuildService.getMutualGuilds(account.id, recipientID);
+
+    if (mutualGuilds.length === 0) {
+      return false;
+    }
+
+    const recipient = await prisma.user.findUnique({
+      where: { id: recipientID },
+      select: { settings: true },
+    });
+
+    const recipientSettings = recipient?.settings as unknown as AccountSettings | null | undefined;
+
+    return mutualGuilds.some((guild) => {
+      const senderAllows = !account.settings.restricted_guilds?.includes(guild.id);
+      const recipientAllows = !recipientSettings?.restricted_guilds?.includes(guild.id);
+
+      return senderAllows && recipientAllows;
+    });
+  } catch (error) {
+    logText(error, 'error');
+
+    return false;
   }
 }
 
-//..We shouldn't cache this
+const proxyUrl = (url?: string | null) => (url ? `/proxy/${encodeURIComponent(url)}` : null);
+const clampDimension = (v?: number | null) => Math.min(Math.max(v ?? 400, 400), 800);
+
+function processEmbeds(input: MessageEmbedInput[]): Embed[] {
+  const max = ctx.config?.max_message_embeds ?? 10;
+
+  return input.slice(0, max).map((embed) => {
+    const embedObj = { type: 'rich', color: embed.color ?? 7506394 } as Embed;
+
+    if (embed.title) embedObj.title = embed.title;
+    if (embed.description) embedObj.description = embed.description;
+    if (embed.url) embedObj.url = embed.url;
+    if (embed.timestamp) embedObj.timestamp = embed.timestamp;
+
+    if (embed.author) {
+      const icon = proxyUrl(embed.author.icon_url);
+
+      embedObj.author = {
+        name: embed.author.name ?? null,
+        url: embed.author.url ?? null,
+        icon_url: icon,
+        proxy_icon_url: icon,
+      };
+    }
+
+    const thumb = proxyUrl(embed.thumbnail?.url);
+
+    if (thumb) {
+      embedObj.thumbnail = {
+        url: thumb,
+        proxy_url: thumb,
+        width: clampDimension(embed.thumbnail?.width),
+        height: clampDimension(embed.thumbnail?.height),
+      };
+    }
+
+    const img = proxyUrl(embed.image?.url);
+
+    if (img) {
+      embedObj.image = {
+        url: img,
+        proxy_url: img,
+        width: clampDimension(embed.image?.width),
+        height: clampDimension(embed.image?.height),
+      };
+    }
+
+    if (embed.footer) {
+      const footerIcon = proxyUrl(embed.footer.icon_url);
+
+      embedObj.footer = {
+        text: embed.footer.text ?? null,
+        icon_url: footerIcon,
+        proxy_icon_url: footerIcon,
+      };
+    }
+
+    if (embed.fields && embed.fields.length > 0) {
+      embedObj.fields = embed.fields.map((f) => ({
+        name: f.name ?? '',
+        value: f.value ?? '',
+        inline: !!f.inline,
+      }));
+    }
+
+    return embedObj;
+  });
+}
+
+const attachmentDir = (channelId: string, fileId: string) =>
+  join('.', 'www_dynamic', 'attachments', channelId, fileId);
+
+const removeAttachments = (channelId: string, ids: string[]) =>
+  Promise.all(ids.map((id) => rm(attachmentDir(channelId, id), { recursive: true, force: true })));
+
+async function getVideoDimensions(
+  filePath: string,
+  folder: string,
+): Promise<{ width: number; height: number }> {
+  return new Promise((resolve) => {
+    ffmpeg(filePath)
+      .on('end', () => {
+        ffprobe(filePath, (_err, metadata) => {
+          const stream = metadata.streams.find((x) => x.codec_type === 'video');
+
+          resolve({ width: stream?.width ?? 500, height: stream?.height ?? 500 });
+        });
+      })
+      .on('error', () => {
+        resolve({ width: 500, height: 500 });
+      })
+      .screenshots({ count: 1, timemarks: ['1'], filename: 'thumbnail.png', folder });
+  });
+}
+
+async function saveAttachment(
+  file: Express.Multer.File,
+  fileId: string,
+  channelId: string,
+  maxSize: number,
+): Promise<Attachment> {
+  if (file.size > maxSize) {
+    throw new HttpError(
+      400,
+      `Message attachments cannot be larger than ${maxSize.toString()} bytes.`,
+    );
+  }
+
+  const sanitizedName = file.originalname
+    .replace(/ /g, '_')
+    .replace(/[^A-Za-z0-9_\-.()[\]]/g, '')
+    .slice(-120);
+
+  if (!sanitizedName || /^\.+$/.test(sanitizedName)) {
+    throw new HttpError(400, 'Invalid filename');
+  }
+
+  const dir = attachmentDir(channelId, fileId);
+  const filePath = join(dir, sanitizedName);
+
+  await mkdir(dir, { recursive: true });
+  await writeFile(filePath, file.buffer);
+
+  const detail: Attachment = {
+    id: fileId,
+    size: file.size,
+    name: sanitizedName,
+    filename: sanitizedName,
+    // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
+    url: `${globalUtils.config.secure ? 'https' : 'http'}://${globalUtils.config.base_url}${globalUtils.nonStandardPort ? `:${ctx.config?.port.toString()}` : ''}/attachments/${channelId}/${fileId}/${sanitizedName}`,
+    // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
+    proxy_url: `${globalUtils.config.secure ? 'https' : 'http'}://${globalUtils.config.base_url}${globalUtils.nonStandardPort ? `:${ctx.config?.port.toString()}` : ''}/attachments/${channelId}/${fileId}/${sanitizedName}`,
+    width: 0,
+    height: 0,
+  };
+
+  const fileExt = extname(sanitizedName).toLowerCase();
+
+  try {
+    if (['.png', '.jpg', '.jpeg', '.bmp', '.tiff', '.gif'].includes(fileExt)) {
+      const image = await Jimp.read(file.buffer);
+
+      detail.width = image.bitmap.width;
+      detail.height = image.bitmap.height;
+    } else if (['.mp4', '.webm'].includes(fileExt)) {
+      const meta = await getVideoDimensions(filePath, dir);
+
+      detail.width = meta.width;
+      detail.height = meta.height;
+    }
+  } catch {
+    logText(`Failed to get metadata for file: ${sanitizedName}`, 'warn');
+
+    detail.width = 500;
+    detail.height = 500;
+  }
+
+  return detail;
+}
+
+async function processAttachments(
+  files: Express.Multer.File[],
+  channelId: string,
+): Promise<Attachment[]> {
+  if (files.length === 0) return [];
+
+  const maxSize = ctx.config?.limits.attachments.max_size;
+
+  if (!maxSize) {
+    throw new Error('Failed to get configured limits for attachments');
+  }
+
+  const prepared = files.map((file) => ({ file, id: Snowflake.generate() }));
+
+  try {
+    return await Promise.all(
+      prepared.map(({ file, id }) => saveAttachment(file, id, channelId, maxSize)),
+    );
+  } catch (error) {
+    await removeAttachments(
+      channelId,
+      prepared.map((p) => p.id),
+    );
+
+    throw error;
+  }
+}
+
+router.use(
+  '/:messageid/reactions',
+  instanceMiddleware('VERIFIED_EMAIL_REQUIRED'),
+  messageMiddleware,
+  reactions,
+);
 
 router.get(
   '/',
@@ -55,59 +454,60 @@ router.get(
       const creator = req.account;
       const channel = req.channel;
 
-      if (channel.type === ChannelType.VOICE) {
+      if (
+        isVoiceChannel(channel) &&
+        !ctx.config?.instance.flags.includes('VOICE_CHANNEL_MESSAGES')
+      ) {
         return res.status(400).json(errors.response_400.INVALID_CHANNEL_TYPE_ACTION);
       }
 
-      const limit = Math.min(parseInt(req.query.limit as string) || 50, 200);
-      const { around, before, after } = req.query as Record<string, string>;
+      const limit = Math.min(Math.max(parseInt(str(req.query.limit) ?? '50', 10) || 50, 1), 200);
+      const around = str(req.query.around);
+      const before = str(req.query.before);
+      const after = str(req.query.after);
 
       let includeReactions = false;
       let guild_name: string | null = null;
 
       if (channel.guild_id) {
         const basic_guild = await prisma.guild.findFirst({
-          where: {
-            id: channel.guild_id
-          },
-          select: {
-            exclusions: true,
-            name: true
-          }
-        })
+          where: { id: channel.guild_id },
+          select: { exclusions: true, name: true },
+        });
 
         if (basic_guild) {
-           includeReactions = (basic_guild.exclusions as string[]).includes('reactions');
-           guild_name = basic_guild.name;
+          includeReactions = (basic_guild.exclusions as string[]).includes('reactions');
+          guild_name = basic_guild.name;
         }
       }
 
-      includeReactions = !includeReactions ? (channel.type === ChannelType.DM || channel.type === ChannelType.GROUPDM) : includeReactions;
-
-      let messages: Message[];
-
-      if (around) {
-        messages = await MessageService.getMessagesAround(channel.id, around, limit);
-      } else {
-        messages = await MessageService.getChannelMessages(
-          channel.id,
-          limit,
-          before,
-          after,
-          creator.id,
-          includeReactions
-        );
+      if (!includeReactions && channel.recipients) {
+        includeReactions = true;
       }
 
+      const messages: Message[] = around
+        ? await MessageService.getMessagesAround(channel.id, around, limit)
+        : await MessageService.getChannelMessages(
+            channel.id,
+            limit,
+            before,
+            after,
+            creator.id,
+            includeReactions,
+          );
+
       const personalized = messages.map((m) => {
-        const formatted = globalUtils.personalizeMessageObject(m, guild_name ?? undefined, req.client_build_date);
+        const formatted = globalUtils.personalizeMessageObject(
+          m,
+          guild_name ?? undefined,
+          req.client_build_date,
+        );
+        const author = formatted.author;
 
-        if (formatted.author && formatted.author.id !== creator.id) {
-          formatted.author.public_flags = globalUtils.toPublicFlags(formatted.author.flags);
+        author.public_flags = globalUtils.toPublicFlags(author.flags ?? 0);
 
-          delete formatted.author.flags; 
-        } else if (formatted.author) {
-          formatted.author.public_flags = globalUtils.toPublicFlags(formatted.author.flags);
+        if (author.id !== creator.id) {
+          delete author.flags;
         }
 
         return formatted;
@@ -122,358 +522,133 @@ router.get(
   },
 );
 
-async function validateDMRules(account: Account, channel: Channel): Promise<boolean> {
-  try {
-    const recipients = channel.recipients!;
-
-    if (channel.type == ChannelType.DM) {
-      const recipientID = recipients[recipients[0].id == account.id ? 1 : 0].id;
-
-      const blockCheck = await prisma.relationship.findFirst({
-        where: {
-          OR: [
-            { user_id_1: account.id, user_id_2: recipientID, type: RelationshipType.BLOCKED },
-            { user_id_1: recipientID, user_id_2: account.id, type: RelationshipType.BLOCKED }
-          ]
-        }
-      });
-
-      if (blockCheck) {
-         return false;
-      }
-
-      const isFriend = await prisma.relationship.findFirst({
-        where: { 
-          user_id_1: account.id, 
-          user_id_2: recipientID, 
-          type: RelationshipType.FRIEND 
-        }
-      });
-
-      if (isFriend) {
-        return true;
-      }
-
-      const mutualGuilds = await GuildService.getMutualGuilds(account.id, recipientID);
-
-      if (mutualGuilds.length === 0) {
-         return false;
-      }
-
-      const recipientSettings = await prisma.user.findUnique({
-        where: { 
-          id: recipientID 
-        },
-        select: { settings: true }
-      });
-
-      const hasAllowedSharedGuild = mutualGuilds.some((guild) => {
-        const senderAllows = !account.settings?.restricted_guilds?.includes(guild.id);
-        const recipientAllows = !(recipientSettings?.settings as AccountSettings)?.restricted_guilds?.includes(guild.id);
-        return senderAllows && recipientAllows;
-      });
-
-      if (!hasAllowedSharedGuild) {
-        return false;
-      }
-    }
-
-    return true;
-  }
-  catch (error) {
-     logText(error, 'error');
-
-     return false;
-  }
-};
-
-function processEmbeds(embeds: Embed[]): Embed[] {
-  try {
-    const MAX_EMBEDS = ctx.config?.max_message_embeds;
-    const proxyUrl = (url: string) => {
-      return url ? `/proxy/${encodeURIComponent(url)}` : null;
-    };
-
-    if (Array.isArray(embeds)) {
-      embeds = embeds.slice(0, MAX_EMBEDS).map((embed: Embed) => {
-        const embedObj = {
-          type: 'rich',
-          color: embed.color ?? 7506394,
-        } as Embed;
-
-        if (embed.title) embedObj.title = embed.title;
-        if (embed.description) embedObj.description = embed.description;
-        if (embed.url) embedObj.url = embed.url;
-        if (embed.timestamp) embedObj.timestamp = embed.timestamp;
-
-        if (embed.author) {
-          const icon = proxyUrl(embed.author.icon_url!);
-
-          embedObj.author = {
-            name: embed.author.name ?? null,
-            url: embed.author.url ?? null,
-            icon_url: icon,
-            proxy_icon_url: icon,
-          };
-        }
-
-        if (embed.thumbnail?.url) {
-          const thumb = proxyUrl(embed.thumbnail.url);
-
-          const raw_width = embed.thumbnail.width ?? 400;
-          const raw_height = embed.thumbnail.height ?? 400;
-
-          embedObj.thumbnail = {
-            url: thumb!,
-            proxy_url: thumb!,
-            width: Math.min(Math.max(raw_width, 400), 800),
-            height: Math.min(Math.max(raw_height, 400), 800),
-          };
-        }
-
-        if (embed.image?.url) {
-          const img = proxyUrl(embed.image.url);
-          const raw_width = embed.image.width ?? 400;
-          const raw_height = embed.image.height ?? 400;
-
-          embedObj.image = {
-            url: img!,
-            proxy_url: img!,
-            width: Math.min(Math.max(raw_width, 400), 800),
-            height: Math.min(Math.max(raw_height, 400), 800),
-          };
-        }
-
-        if (embed.footer) {
-          const footerIcon = proxyUrl(embed.footer.icon_url!);
-
-          embedObj.footer = {
-            text: embed.footer.text ?? null,
-            icon_url: footerIcon,
-            proxy_icon_url: footerIcon,
-          };
-        }
-
-        if (Array.isArray(embed.fields) && embed.fields.length > 0) {
-          embedObj.fields = embed.fields.map((f) => ({
-            name: f.name ?? '',
-            value: f.value ?? '',
-            inline: !!f.inline,
-          }));
-        }
-
-        return embedObj;
-      });
-    }
-
-    return embeds;
-  } catch (error) {
-     logText(error, 'error');
-
-     return [];
-  }
-};
-
-async function getVideoDimensions(filePath: string, folder: string): Promise<{width: number, height: number}> {
-  return new Promise((resolve) => {
-    ffmpeg(filePath)
-      .on('end', () => {
-        ffprobe(filePath, (_err, metadata) => {
-          const stream = metadata?.streams.find(x => x.codec_type === 'video');
-
-          resolve({ width: stream?.width || 500, height: stream?.height || 500 });
-        });
-      })
-      .on('error', () => { resolve({ width: 500, height: 500 }); })
-      .screenshots({ count: 1, timemarks: ['1'], filename: 'thumbnail.png', folder });
-  });
-}
-
-async function processAttachments(files: Express.Multer.File[], channelId: string): Promise<{
-  id: string;
-  size: number;
-  name: any;
-  filename: any;
-  url: string;
-  width: number;
-  height: number;
-}[]> {
-  if (!files || files.length === 0) return [];
-
-  const processingPromises = files.map(async (file) => {
-    if (file.size >= ctx.config!.limits.attachments.max_size) {
-      throw { status: 400,  message: `Message attachments cannot be larger than ${ctx.config!.limits.attachments.max_size} bytes.`, };
-    }
-
-    const fileId = Snowflake.generate();
-    const sanitizedName = globalUtils.replaceAll(file.originalname, ' ', '_').replace(/[^A-Za-z0-9_\-.()\[\]]/g, '');
-
-    if (!sanitizedName) {
-      throw { status: 403, message: 'Invalid filename' };
-    }
-
-    const attachmentDir = join('.', 'www_dynamic', 'attachments', channelId, fileId);
-    const filePath = join(attachmentDir, sanitizedName);
-
+router.get(
+  '/search',
+  channelPermissionsMiddleware('READ_MESSAGES'),
+  rateLimitMiddleware('messageSearching'),
+  async (req: Request, res: Response) => {
     try {
-      await mkdir(attachmentDir, { recursive: true });
+      const type = normalizeChannelType(req.channel.type);
 
-      await writeFile(filePath, file.buffer);
+      if (type !== ChannelType.DM && type !== ChannelType.GROUPDM) {
+        return res.status(403).json({
+          code: 403,
+          message: 'You cannot use this route outside of DMs/group DMs.',
+        }); //?? what is the error here
+      }
+
+      const str = (v: unknown) => (typeof v === 'string' && v !== '' ? v : undefined);
+      const content = str(req.query.content);
+
+      const offset = Math.max(parseInt(str(req.query.offset) ?? '0', 10) || 0, 0);
+      const limit_calc = parseInt(str(req.query.limit) ?? '50', 10);
+      const limit = limit_calc > 0 && limit_calc <= 50 ? limit_calc : 50;
+      const has = [req.query.has].flat().filter((x): x is string => typeof x === 'string');
+      const include_nsfw = req.query.include_nsfw === 'true';
+
+      const results = await ChannelService.getChannelMessages(
+        req.channel.id,
+        str(req.query.author_id),
+        content,
+        str(req.query.mentions), //user_id
+        include_nsfw,
+        str(req.query.max_id),
+        str(req.query.min_id),
+        limit,
+        offset,
+        has,
+      );
+
+      const hits: unknown[][] = [];
+
+      for (const result of results.messages) {
+        const { reactions: _reactions, ...rest } = result;
+
+        hits.push([{ ...rest, hit: true }]);
+      }
+
+      return res.status(200).json({
+        messages: hits,
+        analytics_id: null,
+        total_results: results.totalCount,
+        doing_deep_historical_index: false,
+        documents_indexed: true,
+      });
     } catch (error) {
       logText(error, 'error');
-      throw { status: 500, message: "Internal Server Error" };
+
+      return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
     }
-
-    const fileDetail = {
-      id: fileId,
-      size: file.size,
-      name: sanitizedName,
-      filename: sanitizedName,
-      url: `${globalUtils.config.secure ? 'https' : 'http'}://${globalUtils.config.base_url}${globalUtils.nonStandardPort ? `:${globalUtils.config.port}` : ''}/attachments/${channelId}/${fileId}/${sanitizedName}`,
-      width: 0,
-      height: 0
-    };
-
-    const fileExt = extname(sanitizedName).toLowerCase();
-    const imageExtensions = ['.png', '.jpg', '.jpeg', '.bmp', '.tiff', '.gif'];
-
-    try {
-      if (imageExtensions.includes(fileExt)) {
-        const image = await Jimp.read(file.buffer);
-
-        fileDetail.width = image.bitmap.width;
-        fileDetail.height = image.bitmap.height;
-      } else if (['.mp4', '.webm'].includes(fileExt)) {
-        const meta = await getVideoDimensions(filePath, attachmentDir);
-
-        fileDetail.width = meta.width;
-        fileDetail.height = meta.height;
-      }
-    } catch (err) {
-      logText(`Failed to get metadata for file: ${sanitizedName}`, 'warn');
-
-      fileDetail.width = 500;
-      fileDetail.height = 500;
-    }
-
-    return fileDetail;
-  });
-
-  return Promise.all(processingPromises);
-}
+  },
+);
 
 router.post(
   '/',
   instanceMiddleware('VERIFIED_EMAIL_REQUIRED'),
-  handleJsonAndMultipart,
   channelPermissionsMiddleware('SEND_MESSAGES'),
-  rateLimitMiddleware(
-    "sendMessage"
-  ),
+  rateLimitMiddleware('sendMessage'),
+  handleJsonAndMultipart,
+  mergePayloadJson,
+  validateWithMessageLimit(buildMessageCreateRequest),
   async (req: Request, res: Response) => {
     try {
-      const { account, channel, guild, files } = req;
+      const account = req.account;
+      const channel = req.channel;
+      const body = req.body as MessageCreateRequest;
+      const files = Array.isArray(req.files) ? req.files : [];
+      const guild: Guild | undefined = channel.recipients ? undefined : req.guild;
 
-      if (channel.type === ChannelType.VOICE) {
+      if (isVoiceChannel(channel)) {
         return res.status(400).json({
           code: 400,
           message: 'Cannot send a text message in a voice channel.', //I mean we're cool with you doing that and everything but realistically, who is going to read these messages?
         });
-      }
+      } //To-do allow this because of Flicker.
 
-      let body = req.body;
+      const { content } = body;
+      let { tts } = body;
 
-      if (body.payload_json) {
-        try {
-          body = { ...body, ...JSON.parse(body.payload_json) };
-        } catch (e) {
-          return res.status(400).json({ message: 'Invalid payload_json format' });
-        }
-      }
-
-      let tts = body.tts === true || body.tts === 'true';
-
-      const content = body.content?.trim() || '';
-      const hasAssets = (Array.isArray(body.embeds) && body.embeds.length > 0) || (Array.isArray(files) && files.length > 0);
-
-      if (!content && !hasAssets) {
+      if (!content && body.embeds.length === 0 && files.length === 0) {
         return res.status(400).json(errors.response_400.CANNOT_SEND_EMPTY_MESSAGE);
       }
 
-      if (req.body.content && typeof req.body.content === 'string') {
-        req.body.content = req.body.content.trim();
-      }
+      const mentions_data = await resolveMentions(content, channel, guild, account.id);
 
-      const { min, max } = ctx.config!.limits.messages;
-
-      if (content && (content.length < min || content.length > max)) {
-        return res.status(400).json({ code: 400, message: `Must be between ${min} and ${max} characters.` });
-      }
-
-      const mentions_data = globalUtils.parseMentions(content);
-      const canMentionEveryone = await permissions.hasChannelPermissionTo(channel.id, guild?.id || '', account.id, 'MENTION_EVERYONE');
-      
-      if (!canMentionEveryone || channel.recipients) {
-        mentions_data.mention_everyone = false;
-        mentions_data.mention_here = false;
-      }
-
-      const filteredRoles: string[] = [];
-
-      for (const roleId of mentions_data.mention_roles) {
-        const role = guild.roles?.find((r) => r.id === roleId);
-
-        if (role?.mentionable) {
-          filteredRoles.push(roleId);
-        }
-      }
-
-      mentions_data.mention_roles = filteredRoles;
-
-      if (channel.recipients) {
-        const canDM = await validateDMRules(account, channel); //DM/Group channel rules
-
-        if (!canDM) {
-           return res.status(403).json(errors.response_403.CANNOT_SEND_MESSAGES_TO_THIS_USER);
+      if (!guild) {
+        //DM/Group channel rules
+        if (!(await validateDMRules(account, channel))) {
+          return res.status(403).json(errors.response_403.CANNOT_SEND_MESSAGES_TO_THIS_USER);
         }
       } else {
         //Guild rules
-        const canUseEmojis = !guild.exclusions?.includes('custom_emoji');
-        const emojiPattern = /<:[\w-]+:\d+>/g;
-        const hasEmojiFormat = emojiPattern.test(body.content);
+        const hasEmojiFormat = /<:[\w-]+:\d+>/.test(content);
 
-        if (hasEmojiFormat && !canUseEmojis) {
+        if (hasEmojiFormat && guild.exclusions?.includes('custom_emoji')) {
           return res.status(400).json({
             code: 400,
             message: 'Custom emojis are disabled in this server due to its maximum support',
           });
         }
 
-        if (tts && !await permissions.hasChannelPermissionTo(channel.id, guild.id, account.id, 'SEND_TTS_MESSAGES')) {
-          //Not allowed
-          tts = false;
+        const can = (permission: Parameters<typeof permissions.hasChannelPermissionTo>[3]) =>
+          permissions.hasChannelPermissionTo(channel.id, guild.id, account.id, permission);
+
+        if (tts && !(await can('SEND_TTS_MESSAGES'))) {
+          tts = false; // not allowed
         }
 
-        if (channel.rate_limit_per_user! > 0 && !await permissions.hasChannelPermissionTo(channel.id, guild.id, account.id, 'MANAGE_CHANNELS') &&
-          !await permissions.hasChannelPermissionTo(
-            channel.id,
-            guild.id,
-            account.id,
-            'MANAGE_MESSAGES',
-          )
-        ) {
+        const slowmode = channel.rate_limit_per_user ?? 0;
+
+        if (slowmode > 0 && !(await can('MANAGE_CHANNELS')) && !(await can('MANAGE_MESSAGES'))) {
           const key = `${account.id}-${channel.id}`;
-          const ratelimit = channel.rate_limit_per_user! * 1000;
+          const ratelimit = slowmode * 1000;
           const currentTime = Date.now();
-          const lastMessageTimestamp = ctx.slowmodeCache.get(key) || 0;
-          const difference = currentTime - lastMessageTimestamp;
+          const difference = currentTime - (ctx.slowmodeCache.get(key) ?? 0);
 
           if (difference < ratelimit) {
-            const waitTime = ratelimit - difference;
-
             return res.status(429).json({
               ...errors.response_429.SLOWMODE_RATE_LIMIT,
-              retry_after: waitTime,
+              retry_after: ratelimit - difference,
             });
           }
 
@@ -481,46 +656,67 @@ router.post(
         } //Slowmode implementation
       }
 
-      const embeds = processEmbeds(body.embeds); //So... discord removed the ability for users to create embeds in their messages way back in like 2020, killing the whole motive of self bots, but here at Oldcord, we don't care - just don't abuse our API.
-      const file_details = await processAttachments(files as Express.Multer.File[], channel.id);
+      //So... discord removed the ability for users to create embeds in their messages way back in like 2020, killing the whole motive of self bots, but here at Oldcord, we don't care - just don't abuse our API.
+      const embeds = processEmbeds(body.embeds);
+
+      let file_details: Attachment[];
+
+      try {
+        file_details = await processAttachments(files, channel.id);
+      } catch (error) {
+        if (error instanceof HttpError) {
+          return res.status(error.status).json({ code: error.status, message: error.message });
+        }
+
+        throw error;
+      }
 
       //Write message
       const message = await MessageService.createMessage(
-        guild?.id || null, 
-        channel.id, 
-        account.id, 
-        content, 
-        body.nonce, 
-        file_details, 
-        tts, 
-        mentions_data, 
-        embeds
+        channel.guild_id ?? null,
+        channel.id,
+        account.id,
+        content,
+        body.nonce,
+        file_details,
+        tts,
+        mentions_data,
+        embeds as EmbedObject[],
       );
 
-      if (!message) throw 'Message creation failed';
+      if (!message) {
+        await removeAttachments(
+          channel.id,
+          file_details.map((f) => f.id),
+        );
+        logText('Message creation failed', 'error');
 
-      if (mentions_data.mention_everyone || mentions_data.mention_here) {
-        await MessageService.incrementMentions(channel.id, guild.id, mentions_data.mention_here ? 'here' : 'everyone');
+        return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
       }
 
-      if (channel.recipients) {
-        await globalUtils.pingPrivateChannel(channel);
-        await dispatcher.dispatchEventInPrivateChannel(channel.id, 'MESSAGE_CREATE', message);
-      } else {
-        await dispatcher.dispatchEventInChannel(
-          req.guild.id,
-          req.channel.id,
-          'MESSAGE_CREATE',
-          message,
+      if (guild && (mentions_data.mention_everyone || mentions_data.mention_here)) {
+        await MessageService.incrementMentions(
+          channel.id,
+          guild.id,
+          mentions_data.mention_here ? 'here' : 'everyone',
         );
       }
 
-      const tryAck = await MessageService.acknowledgeMessage(account.id, channel.id, message.id, 0);
+      if (guild) {
+        await dispatcher.dispatchEventInChannel(guild.id, channel.id, 'MESSAGE_CREATE', message);
+      } else {
+        await globalUtils.pingPrivateChannel(channel);
+        await dispatcher.dispatchEventInPrivateChannel(channel.id, 'MESSAGE_CREATE', message);
+      }
 
-      if (!tryAck) throw 'Message acknowledgement failed';
+      if (!(await MessageService.acknowledgeMessage(account.id, channel.id, message.id, 0))) {
+        logText('Message acknowledgement failed', 'error');
+
+        return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+      }
 
       await dispatcher.dispatchEventTo(account.id, 'MESSAGE_ACK', {
-        channel_id: req.channel.id,
+        channel_id: channel.id,
         message_id: message.id,
         manual: false, //This is for if someone clicks mark as read
       });
@@ -537,67 +733,68 @@ router.post(
 router.delete(
   '/:messageid',
   messageMiddleware,
+  messageInChannelMiddleware,
   instanceMiddleware('VERIFIED_EMAIL_REQUIRED'),
   channelPermissionsMiddleware('MANAGE_MESSAGES'),
-  rateLimitMiddleware(
-    "deleteMessage"
-  ),
+  rateLimitMiddleware('deleteMessage'),
   async (req: Request, res: Response) => {
     try {
-      const guy = req.account;
+      const account = req.account;
       const message = req.message;
       const channel = req.channel;
-      const guild = req.guild;
 
       if (!channel.recipients && !channel.guild_id) {
         return res.status(404).json(errors.response_404.UNKNOWN_CHANNEL);
       }
 
-      if (channel.recipients && message.author.id != guy.id) {
+      if (channel.recipients && message.author.id !== account.id) {
         return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
       }
 
-      const isModeratorAction = req.account.id !== message.author.id;
+      if (!(await MessageService.deleteMessage(message.id))) {
+        logText('Message deletion failed', 'error');
 
-      if (isModeratorAction) {
+        return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+      }
+
+      // logged after the delete succeeds, so the log never describes something that didn't happen
+      const guildId = channel.guild_id;
+
+      if (guildId && account.id !== message.author.id) {
         const recentLog = await AuditLogService.findRecent(
-          req.params.guildid as string,
-          req.account.id,
+          guildId,
+          account.id,
           AuditLogActionType.MESSAGE_DELETE,
-          message.author.id
+          message.author.id,
         );
 
-        if (recentLog && (recentLog.options as AuditLogOptions).channel_id === (req.params.channelid as string)) {
+        if (recentLog && (recentLog.options as AuditLogOptions).channel_id === channel.id) {
           await AuditLogService.incrementCount(recentLog.id);
         } else {
           await AuditLogService.insertEntry(
-            req.params.guildid as string,
-            req.account.id,
+            guildId,
+            account.id,
             message.author.id,
             AuditLogActionType.MESSAGE_DELETE,
             null,
             [],
-            {
-              channel_id: req.params.channelid as string,
-              count: "1"
-            }
+            { channel_id: channel.id, count: '1' },
           );
         }
       }
 
-      if (!(await MessageService.deleteMessage(req.params.messageid as string)))
-        throw 'Message deletion failed';
+      const payload = { id: message.id, guild_id: channel.guild_id, channel_id: channel.id };
 
-      const payload = {
-        id: req.params.messageid,
-        guild_id: channel.guild_id,
-        channel_id: req.params.channelid,
-      };
-
-      if (channel.recipients)
+      if (channel.recipients) {
         await dispatcher.dispatchEventInPrivateChannel(channel.id, 'MESSAGE_DELETE', payload);
-      else
-        await dispatcher.dispatchEventInChannel(guild.id, channel.id, 'MESSAGE_DELETE', payload);
+      } else {
+        await dispatcher.dispatchEventInChannel(
+          req.guild.id,
+          channel.id,
+          'MESSAGE_DELETE',
+          payload,
+        );
+      }
 
       return res.status(204).send();
     } catch (error) {
@@ -611,56 +808,45 @@ router.delete(
 router.patch(
   '/:messageid',
   messageMiddleware,
+  messageInChannelMiddleware,
   instanceMiddleware('VERIFIED_EMAIL_REQUIRED'),
-  rateLimitMiddleware(
-     "updateMessage"
-  ),
+  rateLimitMiddleware('updateMessage'),
+  validateWithMessageLimit(buildMessageUpdateRequest),
   async (req: Request, res: Response) => {
     try {
-      if (req.body.content && req.body.content == '') {
-        return res.status(403).json(errors.response_400.CANNOT_SEND_EMPTY_MESSAGE);
-      }
-
       const caller = req.account;
-      const message: Message | null = req.message;
+      const message = req.message;
       const channel = req.channel;
+      const { content } = req.body as MessageUpdateRequest;
 
       if (!channel.recipients && !channel.guild_id) {
         return res.status(404).json(errors.response_404.UNKNOWN_CHANNEL);
       }
 
-      if (message.author.id != caller.id) {
+      if (message.author.id !== caller.id) {
         return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
       }
 
-      const output = globalUtils.parseMentions(req.body.content);
-
-      if (output.mention_everyone || output.mention_here) {
-        const canAtEveryone = await permissions.hasChannelPermissionTo(
-          channel.id,
-          req.guild?.id || "",
-          caller.id,
-          'MENTION_EVERYONE',
-        );
-        
-        if (!canAtEveryone) {
-          output.mention_everyone = false;
-          output.mention_here = false;
-        }
-      }
-
-      const update = await MessageService.updateMessage(
-        message.id, 
-        req.body.content, 
-        output
+      const mentions = await resolveMentions(
+        content,
+        channel,
+        channel.recipients ? undefined : req.guild,
+        caller.id,
       );
 
-      if (!update) throw 'Message update failed';
+      const update = await MessageService.updateMessage(message.id, content, mentions);
 
-      if (channel.recipients)
+      if (!update) {
+        logText('Message update failed', 'error');
+
+        return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+      }
+
+      if (channel.recipients) {
         await dispatcher.dispatchEventInPrivateChannel(channel.id, 'MESSAGE_UPDATE', update);
-      else
+      } else {
         await dispatcher.dispatchEventInChannel(req.guild.id, channel.id, 'MESSAGE_UPDATE', update);
+      }
 
       return res.status(200).json(update);
     } catch (error) {
@@ -671,91 +857,105 @@ router.patch(
   },
 );
 
-router.post("/bulk-delete", instanceMiddleware("VERIFIED_EMAIL_REQUIRED"), rateLimitMiddleware(
-  "bulkDeleteMessage"
-), async (req: Request, res: Response) => {
-  try {
-    const channel = req.channel;
-    const message_ids = req.body.message_ids;
+router.post(
+  '/bulk-delete',
+  instanceMiddleware('VERIFIED_EMAIL_REQUIRED'),
+  rateLimitMiddleware('bulkDeleteMessage'),
+  validateBody(MessageBulkDeleteSchema, {
+    message_ids: errors.response_400.INVALID_BULK_DELETE_COUNT,
+  }),
+  async (req: Request, res: Response) => {
+    try {
+      const account = req.account;
+      const channel = req.channel;
+      const { message_ids } = req.body as MessageBulkDeleteRequest;
 
-    if (!message_ids.length || message_ids.length > 100 || message_ids.length < 2) {
-      return res.status(400).json(errors.response_400.INVALID_BULK_DELETE_COUNT);
-    }
-
-    const count = message_ids.length.toString();
-    const canDeleteMessages = await permissions.hasChannelPermissionTo(channel.id, channel.guild_id!, req.account.id, "MANAGE_MESSAGES");
-
-    await AuditLogService.insertEntry(
-      req.params.guildid as string,
-      req.account.id,
-      null,
-      AuditLogActionType.MESSAGE_BULK_DELETE,
-      null,
-      [],
-      {
-        count: count,
-        channel_id: req.params.channelid as string
+      // bulk delete only exists for server channels
+      if (!channel.guild_id) {
+        return res.status(400).json(errors.response_400.INVALID_CHANNEL_TYPE_ACTION);
       }
-    );
 
-    await prisma.message.deleteMany({
-      where: {
-        message_id: {
-          in: message_ids as string[]
+      const canDelete = await permissions.hasChannelPermissionTo(
+        channel.id,
+        channel.guild_id,
+        account.id,
+        'MANAGE_MESSAGES',
+      );
+
+      // without MANAGE_MESSAGES, only your own messages are touched (as before)
+      const targets = await prisma.message.findMany({
+        where: {
+          message_id: { in: message_ids },
+          channel_id: channel.id,
+          ...(!canDelete && { author_id: account.id }),
         },
-        channel_id: channel.id,
-        ...(!canDeleteMessages && { author_id: req.account.id })
+        select: { message_id: true },
+      });
+
+      const deletedIds = targets.map((t) => t.message_id);
+
+      if (deletedIds.length === 0) {
+        return res.status(204).send();
       }
-    });
 
-    await dispatcher.dispatchEventInGuild(req.guild.id, 'MESSAGE_DELETE_BULK', {
-      ids: message_ids,
-      channel_id: channel.id,
-      guild_id: req.guild.id
-    });
+      await prisma.message.deleteMany({
+        where: { message_id: { in: deletedIds }, channel_id: channel.id },
+      });
 
-    return res.status(204).send();
-  } catch (error) {
-    logText(error, 'error');
+      if (canDelete) {
+        await AuditLogService.insertEntry(
+          channel.guild_id,
+          account.id,
+          null,
+          AuditLogActionType.MESSAGE_BULK_DELETE,
+          null,
+          [],
+          { count: deletedIds.length.toString(), channel_id: channel.id },
+        );
+      }
 
-    return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
-  }
-});
+      await dispatcher.dispatchEventInGuild(channel.guild_id, 'MESSAGE_DELETE_BULK', {
+        ids: deletedIds,
+        channel_id: channel.id,
+        guild_id: channel.guild_id,
+      });
+
+      return res.status(204).send();
+    } catch (error) {
+      logText(error, 'error');
+
+      return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+    }
+  },
+);
 
 router.post(
   '/:messageid/ack',
   messageMiddleware,
+  messageInChannelMiddleware,
   instanceMiddleware('VERIFIED_EMAIL_REQUIRED'),
-  rateLimitMiddleware(
-   "ackMessage"
-  ),
+  rateLimitMiddleware('ackMessage'),
+  validateBody(MessageAckSchema),
   async (req: Request, res: Response) => {
     try {
-      const guy = req.account;
-      const messageid = req.params.messageid as string;
+      const account = req.account;
       const channel = req.channel;
-      const manual = (req.body?.manual ?? false) === true;
+      const message = req.message;
+      const { manual } = req.body as MessageAckRequest;
 
-      const success = await MessageService.acknowledgeMessage(
-          guy.id,
-          channel.id,
-          messageid,
-          0
-      );
+      if (!(await MessageService.acknowledgeMessage(account.id, channel.id, message.id, 0))) {
+        logText('Message acknowledgement failed', 'error');
 
-      if (!success) throw 'Message acknowledgement failed';
+        return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+      }
 
-      await dispatcher.dispatchEventTo(guy.id, 'MESSAGE_ACK', {
+      await dispatcher.dispatchEventTo(account.id, 'MESSAGE_ACK', {
         channel_id: channel.id,
-        message_id: messageid,
-        manual: manual, //This is for if someone clicks mark as read
+        message_id: message.id,
+        manual, //This is for if someone clicks mark as read
       });
 
-      const ackToken = globalUtils.generateAckToken(guy.id, messageid);
-
-      return res.status(200).json({
-        token: ackToken
-      });
+      return res.status(200).json({ token: globalUtils.generateAckToken(account.id, message.id) });
     } catch (error) {
       logText(error, 'error');
 

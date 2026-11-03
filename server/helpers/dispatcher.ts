@@ -4,6 +4,7 @@ import type { Account } from '../types/account.ts';
 import type { Channel, PermissionOverwrite } from '../types/channel.ts';
 import type { Guild } from '../types/guild.ts';
 import type { Presence } from '../types/presence.ts';
+import { RelationshipType } from '../types/relationship.ts';
 import type { Session } from '../types/session.ts';
 import { handleMembersSync } from './lazyRequest.js';
 import { logText } from './logger.ts';
@@ -119,6 +120,25 @@ const dispatcher = {
     logText(`(Event to all perms) -> ${type}`, 'dispatcher');
     return true;
   },
+  dispatchEventToFriends: async <T>(
+    user_id: string,
+    type: string,
+    payload: T | ((session: Session) => T | Promise<T>),
+  ): Promise<void> => {
+    const rows = await prisma.relationship.findMany({
+      where: {
+        type: RelationshipType.FRIEND,
+        OR: [{ user_id_1: user_id }, { user_id_2: user_id }],
+      },
+      select: { user_id_1: true, user_id_2: true },
+    });
+
+    const onlineFriends = rows
+      .map((r) => (r.user_id_1 === user_id ? r.user_id_2 : r.user_id_1))
+      .filter((id) => (ctx.userSessions.get(id)?.length ?? 0) > 0);
+
+    await Promise.all(onlineFriends.map((id) => dispatcher.dispatchEventTo(id, type, payload)));
+  },
   dispatchEventInGuildToThoseSubscribedTo: async <T>(
     guild_id: string,
     type: string,
@@ -209,12 +229,12 @@ const dispatcher = {
             ...legacyPayload,
             game_id: gameId,
           };
+        } else {
+          finalPayload = presencePayload;
         }
-
-        finalPayload = presencePayload;
       }
 
-      const guildSubs = session.subscriptions[guild.id];
+      const guildSubs = session.subscriptions[guild.id] ?? {};
 
       for (const [channelId, subDetails] of Object.entries(guildSubs)) {
         const dbChannel = guild.channels.find((x) => x.id === channelId);
@@ -266,7 +286,9 @@ const dispatcher = {
     const dispatchPromises = guildMembers.map(async (member) => {
       const uSessions = ctx.userSessions.get(member.user_id);
 
-      if (!uSessions || uSessions.length === 0) return;
+      if (!uSessions || uSessions.length === 0) {
+        return;
+      }
 
       for (const session of uSessions) {
         let finalPayload: unknown = typeof payload === 'function' ? null : { ...payload };

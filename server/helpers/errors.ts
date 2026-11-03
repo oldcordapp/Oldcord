@@ -247,7 +247,7 @@ const errors = {
     },
     GIFT_REDEEMED_ALREADY: {
       code: 50050,
-      message: 'This gift has been redeemed already.'
+      message: 'This gift has been redeemed already.',
     },
     INVALID_GUILD: {
       code: 50055,
@@ -634,11 +634,6 @@ const errors = {
     RESOURCE_RATE_LIMITED: {
       code: 31002,
       message: 'The resource is being rate limited',
-    },
-    WATCHDOG_BLOCKED: {
-      code: 31003,
-      message:
-        'You have been blocked by the Watchdog of this instance. Contact the admins to appeal.',
     },
   },
 };

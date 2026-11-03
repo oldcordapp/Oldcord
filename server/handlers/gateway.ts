@@ -9,8 +9,17 @@ import session from '../helpers/session.js';
 import { prisma } from '../prisma.ts';
 import type { Account, AccountSettings, GuildSettings } from '../types/account.ts';
 import { ChannelType } from '../types/channel.ts';
-import { type GatewayHeartbeatPacket, type GatewayIdentifyPacket, type GatewayLazyFetchPacket, type GatewayMemberChunksPacket, GatewayOpcode, type GatewayPresencePacket, type GatewayResumePacket, type GatewayVoiceStatePacket } from '../types/gateway.ts';
-import { type Guild,GuildVerificationLevel } from '../types/guild.ts';
+import {
+  type GatewayHeartbeatPacket,
+  type GatewayIdentifyPacket,
+  type GatewayLazyFetchPacket,
+  type GatewayMemberChunksPacket,
+  GatewayOpcode,
+  type GatewayPresencePacket,
+  type GatewayResumePacket,
+  type GatewayVoiceStatePacket,
+} from '../types/gateway.ts';
+import { type Guild, GuildVerificationLevel } from '../types/guild.ts';
 import type { Member } from '../types/member.ts';
 import type { Activity, Game, Presence, StatusType } from '../types/presence.ts';
 import type { User } from '../types/user.ts';
@@ -36,14 +45,15 @@ interface PresenceObject {
 async function handleIdentify(socket: WebSocket, packet: GatewayIdentifyPacket) {
   const { token, intents, presence } = packet.d;
 
-  if (socket.session.user.id) {
-    socket.close(4005, 'You have already identified.'); 
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+  if (socket.session?.user) {
+    socket.close(4005, 'You have already identified.');
     return;
   }
 
-  const dbUser  = await prisma.user.findUnique({
+  const dbUser = await prisma.user.findUnique({
     where: {
-      token: token
+      token: token,
     },
     select: {
       id: true,
@@ -61,16 +71,17 @@ async function handleIdentify(socket: WebSocket, packet: GatewayIdentifyPacket) 
       mfa_enabled: true,
       created_at: true,
       guild_settings: true,
-    }
-  })
+    },
+  });
 
   if (!dbUser || dbUser.disabled_until) {
-    socket.close(4004, 'Authentication failed'); return;
+    socket.close(4004, 'Authentication failed');
+    return;
   }
 
   const user: Account = {
     ...dbUser,
-    email: dbUser.email ?? "",
+    email: dbUser.email ?? '',
     username: dbUser.username,
     discriminator: dbUser.discriminator,
     avatar: dbUser.avatar ?? null,
@@ -94,8 +105,8 @@ async function handleIdentify(socket: WebSocket, packet: GatewayIdentifyPacket) 
     ctx.gatewayIntentMap.delete(user.id);
   }
 
-  const savedStatus = user.bot ? 'online' : ((user.settings).status ?? 'online');
-  const finalStatus = (presence?.status === savedStatus) ? presence.status : savedStatus;
+  const savedStatus = user.bot ? 'online' : (user.settings.status ?? 'online');
+  const finalStatus = presence?.status === savedStatus ? presence.status : savedStatus;
 
   socket.user_id = user.id;
   socket.session = new session(
@@ -110,7 +121,7 @@ async function handleIdentify(socket: WebSocket, packet: GatewayIdentifyPacket) 
       activities: [],
       user: globalUtils.miniUserObject(user),
     } as Presence,
-    "gateway",
+    'gateway',
     undefined,
     undefined,
     socket.apiVersion,
@@ -123,7 +134,7 @@ async function handleIdentify(socket: WebSocket, packet: GatewayIdentifyPacket) 
 
   await prisma.user.update({
     where: { id: user.id },
-    data: { last_seen_at: new Date().toISOString() }
+    data: { last_seen_at: new Date().toISOString() },
   });
 }
 
@@ -136,7 +147,8 @@ function handleHeartbeat(socket: WebSocket, packet: GatewayHeartbeatPacket) {
 
 async function handlePresence(socket: WebSocket, packet: GatewayPresencePacket) {
   if (!socket.session.id || !socket.user_id) {
-    socket.close(4003, 'Not authenticated'); return;
+    socket.close(4003, 'Not authenticated');
+    return;
   }
 
   const allSessions = ctx.userSessions.get(socket.user_id);
@@ -149,22 +161,25 @@ async function handlePresence(socket: WebSocket, packet: GatewayPresencePacket) 
   let gameField: Game | null = null;
 
   if (isLegacy && d.game_id) {
-      gameField = { name: "Legacy Game", type: 0, application_id: d.game_id, url: null }; //to-do figure out twitch streaming here
+    gameField = { name: 'Legacy Game', type: 0, application_id: d.game_id, url: null }; //to-do figure out twitch streaming here
   } else if (d.game) {
-      gameField = d.game;
-  } else if (d.activities.length > 0) {
-      gameField = d.activities[0];
+    gameField = d.game;
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+  } else if (d.activities && d.activities.length > 0) {
+    gameField = d.activities[0];
   }
 
-  const activitiesField: Activity[] = d.activities.length > 0 ? d.activities : (gameField ? [gameField] : []);
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+  const activitiesField: Activity[] =
+    d.activities && d.activities.length > 0 ? d.activities : gameField ? [gameField] : [];
 
   if (!gameField && activitiesField.length > 0) {
     gameField = activitiesField[0];
   }
 
-  let setStatusTo = (!isLegacy) ? d.status.toLowerCase() : 'online';
+  let setStatusTo = !isLegacy ? d.status.toLowerCase() : 'online';
 
-  const isIdleRequested = isLegacy ? (d.idle_since != null || d.afk) : (d.since != 0 || d.afk);
+  const isIdleRequested = isLegacy ? d.idle_since != null || d.afk : d.since != 0 || d.afk;
 
   if (isIdleRequested) {
     setStatusTo = 'idle';
@@ -187,68 +202,70 @@ async function handlePresence(socket: WebSocket, packet: GatewayPresencePacket) 
 function checkVerification(
   guild: Omit<Pick<Guild, 'owner_id' | 'verification_level'>, 'verification_level'> & {
     verification_level: number | null;
-  }, 
-  member: Pick<Member, 'roles' | 'joined_at'> & { joined_at: string | null }, 
+  },
+  member: Pick<Member, 'roles' | 'joined_at'> & { joined_at: string | null },
   user: Pick<Account, 'id'> & {
     verified: boolean | null;
     mfa_enabled: boolean | null;
     created_at: string | null;
-  }
+  },
 ): { canAction: boolean; error?: string } {
-    const hasRoles = Array.isArray(member.roles) && member.roles.length > 0;
-    const isOwner = guild.owner_id === user.id;
-    const bypass = isOwner || hasRoles;
+  const hasRoles = Array.isArray(member.roles) && member.roles.length > 0;
+  const isOwner = guild.owner_id === user.id;
+  const bypass = isOwner || hasRoles;
 
-    const verificationLevel = guild.verification_level ?? GuildVerificationLevel.None;
+  const verificationLevel = guild.verification_level ?? GuildVerificationLevel.None;
 
-    if (verificationLevel === 0 || bypass) return { canAction: true };
+  if (verificationLevel === 0 || bypass) return { canAction: true };
 
-    const now = Date.now();
-    const accountAge = user.created_at ? now - Date.parse(user.created_at) : 0;
-    const memberAge = member.joined_at ? now - Date.parse(member.joined_at) : 0;
+  const now = Date.now();
+  const accountAge = user.created_at ? now - Date.parse(user.created_at) : 0;
+  const memberAge = member.joined_at ? now - Date.parse(member.joined_at) : 0;
 
-    // Use boolean checks with fallbacks for null values
-    if (verificationLevel >= 1 && !user.verified) 
-        return { canAction: false, error: "You must verify your email." };
-    if (verificationLevel >= 2 && accountAge < (5 * 60 * 1000)) 
-        return { canAction: false, error: "Account too new." };
-    if (verificationLevel >= 3 && memberAge < (10 * 60 * 1000)) 
-        return { canAction: false, error: "Member age too low." };
-    if (verificationLevel >= 4 && !user.mfa_enabled) 
-        return { canAction: false, error: "Phone verification required." };
+  // Use boolean checks with fallbacks for null values
+  if (verificationLevel >= 1 && !user.verified)
+    return { canAction: false, error: 'You must verify your email.' };
+  if (verificationLevel >= 2 && accountAge < 5 * 60 * 1000)
+    return { canAction: false, error: 'Account too new.' };
+  if (verificationLevel >= 3 && memberAge < 10 * 60 * 1000)
+    return { canAction: false, error: 'Member age too low.' };
+  if (verificationLevel >= 4 && !user.mfa_enabled)
+    return { canAction: false, error: 'Phone verification required.' };
 
-    return { canAction: true };
+  return { canAction: true };
 }
 async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePacket) {
   const { guild_id, channel_id, self_mute, self_deaf } = packet.d;
   const { user_id, session } = socket;
 
-  if (!session.id) {
-    socket.close(4003, 'Not authenticated'); return;
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+  if (!session) {
+    socket.close(4003, 'Not authenticated');
+    return;
   }
 
   if (guild_id === null && channel_id === null) {
     if (socket.current_guild_id && user_id) {
       const voiceStates = ctx.guild_voice_states.get(socket.current_guild_id) ?? [];
-      const existingIndex = voiceStates.findIndex(v => v.user_id === user_id);
+      const existingIndex = voiceStates.findIndex((v) => v.user_id === user_id);
 
       const newState = {
-          user_id: user_id,
-          session_id: socket.session.id,
-          guild_id: guild_id,
-          channel_id: channel_id,
-          mute: false,
-          deaf: false,
-          self_deaf: self_deaf,
-          self_mute: self_mute,
-          self_video: false,
-          suppress: false,
+        user_id: user_id,
+        session_id: socket.session.id,
+        guild_id: guild_id,
+        channel_id: channel_id,
+        mute: false,
+        deaf: false,
+        self_deaf: self_deaf,
+        self_mute: self_mute,
+        self_video: false,
+        suppress: false,
       };
 
       if (existingIndex !== -1) {
-          voiceStates[existingIndex] = newState;
+        voiceStates[existingIndex] = newState;
       } else {
-          voiceStates.push(newState);
+        voiceStates.push(newState);
       }
       ctx.guild_voice_states.set(socket.current_guild_id, voiceStates);
 
@@ -272,15 +289,15 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
     return;
   }
 
-  session.guild_id = guild_id ?? "0";
-  session.channel_id = channel_id ?? "0";
+  session.guild_id = guild_id ?? '0';
+  session.channel_id = channel_id ?? '0';
 
   socket.current_guild_id ??= guild_id;
 
-  if (session.channel_id != "0" && socket.current_guild_id) {
+  if (session.channel_id != '0' && socket.current_guild_id) {
     const channel = await prisma.channel.findUnique({
       where: {
-        id: session.channel_id
+        id: session.channel_id,
       },
       select: {
         type: true,
@@ -289,10 +306,10 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
           select: {
             verification_level: true,
             owner_id: true,
-            id: true
-          }
-        }
-      }
+            id: true,
+          },
+        },
+      },
     });
 
     if (channel?.type !== ChannelType.VOICE || !channel.guild) {
@@ -304,8 +321,8 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
         where: {
           guild_id_user_id: {
             guild_id: channel.guild.id,
-            user_id: socket.user_id
-          }
+            user_id: socket.user_id,
+          },
         },
         select: {
           joined_at: true,
@@ -315,10 +332,10 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
               id: true,
               verified: true,
               mfa_enabled: true,
-              created_at: true
-            }
-          }
-        }
+              created_at: true,
+            },
+          },
+        },
       });
 
       if (!memberData?.user) {
@@ -326,20 +343,20 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
       }
 
       const verif = checkVerification(
-      channel.guild,
-      {
-        ...memberData,
-        roles: (memberData.roles as unknown as string[]),
-      },
-      memberData.user,
-    );
+        channel.guild,
+        {
+          ...memberData,
+          roles: memberData.roles as unknown as string[],
+        },
+        memberData.user,
+      );
 
       if (!verif.canAction) {
         void socket.session.dispatch('VOICE_STATE_UPDATE', {
-            guild_id: guild_id,
-            channel_id: null,
-            user_id: user_id,
-            session_id: socket.session.id,
+          guild_id: guild_id,
+          channel_id: null,
+          user_id: user_id,
+          session_id: socket.session.id,
         });
         return;
       }
@@ -379,11 +396,15 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
       });
     }
   }
-  
+
   if (!socket.inCall && socket.current_guild_id) {
     const url = globalUtils.generateRTCServerURL();
 
     if (url === '') {
+      logText(
+        'Voice: signaling_server_url is empty in config, not sending VOICE_SERVER_UPDATE.',
+        'warn',
+      );
       return;
     } //No support for RTC on this instance
 
@@ -391,38 +412,45 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
 
     const output = await fetch(`http://${url}/internal/sync`, {
       headers: {
-        'Authorization' : `Bearer ${process.env.RTC_SECRET_KEY ?? "CHANGEME"}`
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${process.env.RTC_SECRET_KEY ?? 'CHANGEME'}`,
       },
       body: JSON.stringify({
         user_id: socket.session.user.id,
         server_id: guild_id,
         channel_id: channel_id,
         session_id: session.id,
-        token: token
+        token: token,
       }),
-      method: "POST"
+      method: 'POST',
+      signal: AbortSignal.timeout(5000),
     });
 
-    if (output.ok) {
-      void socket.session.dispatch('VOICE_SERVER_UPDATE', {
-        token: token,
-        guild_id: guild_id,
-        channel_id: channel_id,
-        endpoint: url,
-      });
-
-      socket.inCall = true;
+    if (!output.ok) {
+      logText(`Voice: signaling server rejected the sync (${output.status.toString()})`, 'error');
+      return;
     }
+
+    void socket.session.dispatch('VOICE_SERVER_UPDATE', {
+      token: token,
+      guild_id: guild_id,
+      channel_id: channel_id,
+      endpoint: url,
+    });
+
+    socket.inCall = true;
   }
 }
 
-async function getGuildMembersAndPresences(guild_id: string): Promise<{ members: Member[], presences: Presence[] }> {
+async function getGuildMembersAndPresences(
+  guild_id: string,
+): Promise<{ members: Member[]; presences: Presence[] }> {
   try {
     const guild = await prisma.guild.findUnique({
       where: { id: guild_id },
       select: {
-        roles: { select: { role_id: true } }
-      }
+        roles: { select: { role_id: true } },
+      },
     });
 
     if (!guild) {
@@ -434,7 +462,7 @@ async function getGuildMembersAndPresences(guild_id: string): Promise<{ members:
 
     const memberRows = await prisma.member.findMany({
       where: { guild_id: guild_id },
-      include: { user: true }
+      include: { user: true },
     });
 
     const members: Member[] = [];
@@ -442,10 +470,10 @@ async function getGuildMembersAndPresences(guild_id: string): Promise<{ members:
 
     let offlineCount = 0;
 
-    const validRoleIds = new Set(guild.roles.map(r => r.role_id));
+    const validRoleIds = new Set(guild.roles.map((r) => r.role_id));
 
     for (const row of memberRows) {
-      const member_roles = ((row.roles as string[])).filter(id => validRoleIds.has(id));
+      const member_roles = (row.roles as string[]).filter((id) => validRoleIds.has(id));
       const member = {
         user: globalUtils.miniUserObject(row.user as User),
         nick: row.nick,
@@ -453,7 +481,7 @@ async function getGuildMembersAndPresences(guild_id: string): Promise<{ members:
         mute: row.mute,
         roles: member_roles,
         joined_at: row.joined_at,
-        id: row.user.id
+        id: row.user.id,
       };
 
       const sessions = ctx.userSessions.get(row.user_id);
@@ -492,7 +520,10 @@ async function getGuildMembersAndPresences(guild_id: string): Promise<{ members:
   }
 }
 
-async function handleOp12GetGuildMembersAndPresences(socket: WebSocket, packet: GatewayLazyFetchPacket) {
+async function handleOp12GetGuildMembersAndPresences(
+  socket: WebSocket,
+  packet: GatewayLazyFetchPacket,
+) {
   const { user_id, session } = socket;
   const requested_guild_ids = packet.d;
 
@@ -503,16 +534,16 @@ async function handleOp12GetGuildMembersAndPresences(socket: WebSocket, packet: 
       id: { in: requested_guild_ids },
       members: {
         some: {
-          user_id: user_id
-        }
-      }
+          user_id: user_id,
+        },
+      },
     },
     select: {
-      id: true
-    }
+      id: true,
+    },
   });
 
-  const authorized_ids = valid_guilds.map(g => g.id);
+  const authorized_ids = valid_guilds.map((g) => g.id);
 
   for (const guild_id of authorized_ids) {
     const op12 = await getGuildMembersAndPresences(guild_id);
@@ -525,14 +556,17 @@ async function handleOp12GetGuildMembersAndPresences(socket: WebSocket, packet: 
   }
 }
 
-async function handleOp8GuildMemberChunks(socket: WebSocket, packet: GuildMembersChunkPacket): Promise<void> {
+async function handleOp8GuildMemberChunks(
+  socket: WebSocket,
+  packet: GuildMembersChunkPacket,
+): Promise<void> {
   if (!socket.session.id) return;
 
   const { guild_id, query = '', limit, presences: includePresences } = packet.d;
   const fixedGuild_id: string = Array.isArray(guild_id) ? guild_id[0] : guild_id;
-  
+
   const isMember = await prisma.member.findFirst({
-    where: { guild_id: fixedGuild_id, user_id: socket.session.user.id }
+    where: { guild_id: fixedGuild_id, user_id: socket.session.user.id },
   });
 
   if (!isMember) return;
@@ -542,13 +576,13 @@ async function handleOp8GuildMemberChunks(socket: WebSocket, packet: GuildMember
       guild_id: fixedGuild_id,
       OR: [
         { user: { username: { startsWith: query, mode: 'insensitive' } } },
-        { nick: { startsWith: query, mode: 'insensitive' } }
-      ]
+        { nick: { startsWith: query, mode: 'insensitive' } },
+      ],
     },
     take: limit ?? 10,
     include: {
-      user: true
-    }
+      user: true,
+    },
   });
 
   const members: unknown[] = [];
@@ -566,7 +600,7 @@ async function handleOp8GuildMemberChunks(socket: WebSocket, packet: GuildMember
         premium: true,
       },
       nick: row.nick,
-      roles: Array.isArray(row.roles) ? (row.roles as string[]) : [], 
+      roles: Array.isArray(row.roles) ? (row.roles as string[]) : [],
       joined_at: row.joined_at,
       deaf: row.deaf || false,
       mute: row.mute || false,
@@ -576,12 +610,12 @@ async function handleOp8GuildMemberChunks(socket: WebSocket, packet: GuildMember
 
     if (includePresences) {
       const userSessions = ctx.userSessions.get(row.user.id);
-      
+
       let presence: PresenceObject = {
         user: { id: row.user.id },
         status: 'offline',
         activities: [],
-        game: null
+        game: null,
       };
 
       if (userSessions && userSessions.length > 0) {
@@ -591,7 +625,7 @@ async function handleOp8GuildMemberChunks(socket: WebSocket, packet: GuildMember
           user: { id: row.user.id },
           status: lastSession.presence.status,
           activities: lastSession.presence.activities,
-          game: lastSession.presence.game ?? null
+          game: lastSession.presence.game ?? null,
         };
       }
       presences.push(presence);
@@ -607,7 +641,10 @@ async function handleOp8GuildMemberChunks(socket: WebSocket, packet: GuildMember
   });
 }
 
-async function handleOp14GetGuildMemberChunks(socket: WebSocket, packet: GatewayMemberChunksPacket) {
+async function handleOp14GetGuildMemberChunks(
+  socket: WebSocket,
+  packet: GatewayMemberChunksPacket,
+) {
   //This new rewritten code was mainly inspired by spacebar if you couldn't tell since their OP 14 is more stable than ours at the moment.
   //TO-DO: add support for shit like INSERT and whatnot (hell)
 
@@ -619,11 +656,14 @@ async function handleResume(socket: WebSocket, packet: GatewayResumePacket) {
   const session_id = packet.d.session_id;
 
   if (!token || !session_id) {
-    socket.close(4000, 'Invalid payload'); return;
+    socket.close(4000, 'Invalid payload');
+    return;
   }
 
-  if (socket.session.id || socket.resumed) {
-    socket.close(4005, 'Cannot resume at this time'); return;
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+  if (socket.session || socket.resumed) {
+    socket.close(4005, 'Cannot resume at this time');
+    return;
   }
 
   socket.resumed = true;
@@ -631,14 +671,16 @@ async function handleResume(socket: WebSocket, packet: GatewayResumePacket) {
   const session2 = ctx.sessions.get(session_id);
 
   if (!session2) {
-    socket.send(JSON.stringify({
-      op: GatewayOpcode.INVALID_SESSION,
-      d: false
-    }));
-    
+    socket.send(
+      JSON.stringify({
+        op: GatewayOpcode.INVALID_SESSION,
+        d: false,
+      }),
+    );
+
     setTimeout(() => {
-      try { 
-        socket.close(4000, 'Session invalidated'); 
+      try {
+        socket.close(4000, 'Session invalidated');
       } catch {
         //Shut up eslint
       }
@@ -649,7 +691,7 @@ async function handleResume(socket: WebSocket, packet: GatewayResumePacket) {
 
   const user = await prisma.user.findUnique({
     where: {
-      token: token
+      token: token,
     },
     select: {
       disabled_until: true,
@@ -661,22 +703,25 @@ async function handleResume(socket: WebSocket, packet: GatewayResumePacket) {
       id: true,
       bot: true,
       settings: true,
-      email: true
-    }
-  })
+      email: true,
+    },
+  });
 
   if (!user || user.disabled_until) {
-    socket.close(4004, 'Authentication failed'); return;
+    socket.close(4004, 'Authentication failed');
+    return;
   }
 
   socket.user_id = user.id;
 
   if (session2.user.id !== socket.user_id) {
-    socket.close(4004, 'Authentication failed'); return;
+    socket.close(4004, 'Authentication failed');
+    return;
   }
 
   if (session2.seq < packet.d.seq) {
-    socket.close(4007, 'Invalid seq'); return;
+    socket.close(4007, 'Invalid seq');
+    return;
   }
 
   if (session2.eventsBuffer.find((x) => x.seq == packet.d.seq)) {
@@ -684,20 +729,22 @@ async function handleResume(socket: WebSocket, packet: GatewayResumePacket) {
 
     await prisma.user.update({
       where: { id: user.id },
-      data: { last_seen_at: new Date().toISOString() }
+      data: { last_seen_at: new Date().toISOString() },
     });
 
-    socket.session.resume(session2.seq, socket); 
+    socket.session.resume(session2.seq, socket);
     return;
   } else {
-    socket.send(JSON.stringify({
-      op: GatewayOpcode.INVALID_SESSION,
-      d: false,
-    }));
-    
+    socket.send(
+      JSON.stringify({
+        op: GatewayOpcode.INVALID_SESSION,
+        d: false,
+      }),
+    );
+
     setTimeout(() => {
-      try { 
-        socket.close(4000, 'Session invalidated'); 
+      try {
+        socket.close(4000, 'Session invalidated');
       } catch {
         //Shut up eslint
       }

@@ -1,30 +1,163 @@
-import type { Request, Response } from "express";
+import type { NextFunction, Request, Response } from 'express';
 import { Router } from 'express';
-import { existsSync, mkdirSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'fs';
+import type { ZodType } from 'zod';
 
-import globalUtils from '../helpers/globalutils.ts';
-import { logText } from '../helpers/logger.ts';
-import { guildPermissionsMiddleware } from '../helpers/middlewares.ts';
-import Snowflake from '../helpers/snowflake.ts';
-const router = Router({ mergeParams: true });
 import ctx from '../context.ts';
+import type { Prisma } from '../generated/prisma/client/client.ts';
 import dispatcher from '../helpers/dispatcher.ts';
 import errors from '../helpers/errors.ts';
+import globalUtils from '../helpers/globalutils.ts';
+import { logText } from '../helpers/logger.ts';
+import { guildPermissionsMiddleware, validateBody } from '../helpers/middlewares.ts';
+import Snowflake from '../helpers/snowflake.ts';
 import { prisma } from '../prisma.ts';
 import { AuditLogActionType } from '../types/auditlog.ts';
+import {
+  buildEmojiCreateRequest,
+  buildEmojiUpdateRequest,
+  type EmojiCreateRequest,
+  type EmojiUpdateRequest,
+} from '../types/requests/emojiRequests.ts';
 import { AuditLogService } from './services/auditLogService.ts';
+
+const router = Router({ mergeParams: true });
 
 //to-do move to use a service
 
-router.get(
+interface StoredEmoji {
+  id: string;
+  name: string;
+  user?: ReturnType<typeof globalUtils.miniUserObject>;
+}
+
+const auditReason = (req: Request) =>
+  (req.headers['x-audit-log-reason'] as string | undefined) ?? null;
+
+const validateWithNameLimit =
+  (build: (limit: { min: number; max: number }) => ZodType) =>
+  (req: Request, res: Response, next: NextFunction): void => {
+    const limit = ctx.config?.limits.emoji_name;
+
+    if (!limit) {
+      logText('Failed to get configured limits for emoji routes', 'error');
+      res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+      return;
+    }
+
+    validateBody(build(limit))(req, res, next);
+  };
+
+const toClientEmojis = (emojis: StoredEmoji[]) =>
+  emojis.map((e) => ({
+    ...e,
+    roles: [],
+    require_colons: true,
+    managed: false,
+    allNamesString: `:${e.name}:`,
+  }));
+
+async function saveEmojis(guildId: string, emojis: StoredEmoji[]) {
+  await prisma.guild.update({
+    where: { id: guildId },
+    data: { custom_emojis: emojis as unknown as Prisma.InputJsonValue },
+  });
+}
+
+async function dispatchEmojisUpdate(guildId: string, emojis: StoredEmoji[]) {
+  await dispatcher.dispatchEventInGuild(guildId, 'GUILD_EMOJIS_UPDATE', {
+    guild_id: guildId,
+    emojis: toClientEmojis(emojis),
+    guild_hashes: {
+      version: 1,
+      roles: { hash: 'placeholder', omitted: false },
+      metadata: { hash: 'placeholder2', omitted: false },
+      channels: { hash: 'placeholder3', omitted: false },
+    },
+  });
+}
+
+router.get('/', guildPermissionsMiddleware('MANAGE_EMOJIS'), (req: Request, res: Response) => {
+  try {
+    return res.status(200).json(req.guild.emojis);
+  } catch (error) {
+    logText(error, 'error');
+
+    return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+  }
+});
+
+router.post(
   '/',
   guildPermissionsMiddleware('MANAGE_EMOJIS'),
+  validateWithNameLimit(buildEmojiCreateRequest),
   async (req: Request, res: Response) => {
     try {
+      const account = req.account;
       const guild = req.guild;
-      const emojis = guild.emojis;
+      const { name, image } = req.body as EmojiCreateRequest;
 
-      return res.status(200).json(emojis);
+      const perGuildLimit = ctx.config?.limits.emojis_per_guild;
+
+      if (!perGuildLimit) {
+        return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+      }
+
+      const emojis: StoredEmoji[] = guild.emojis as StoredEmoji[];
+
+      if (emojis.length >= perGuildLimit.max) {
+        return res.status(404).json({
+          code: 404,
+          message: `Maximum emojis per guild exceeded (${perGuildLimit.max.toString()})`,
+        });
+      }
+
+      const emoji_id = Snowflake.generate();
+      const dir = './www_dynamic/emojis';
+      const filePath = `${dir}/${emoji_id}.${image.extension}`;
+
+      if (!existsSync(dir)) {
+        mkdirSync(dir, { recursive: true });
+      }
+
+      writeFileSync(filePath, Buffer.from(image.data, 'base64'));
+
+      const newEmoji: StoredEmoji = {
+        id: emoji_id,
+        name,
+        user: globalUtils.miniUserObject(account),
+      };
+      const updatedEmojis = [...emojis, newEmoji];
+
+      try {
+        await saveEmojis(guild.id, updatedEmojis);
+      } catch (error) {
+        rmSync(filePath, { force: true }); // don't leave an orphaned file behind
+        throw error;
+      }
+
+      await AuditLogService.insertEntry(
+        guild.id,
+        account.id,
+        emoji_id,
+        AuditLogActionType.EMOJI_CREATE,
+        auditReason(req),
+        [{ key: 'name', new_value: name }],
+        {},
+      );
+
+      await dispatchEmojisUpdate(guild.id, updatedEmojis);
+
+      return res.status(201).json({
+        allNamesString: `:${name}:`,
+        guild_id: guild.id,
+        id: emoji_id,
+        managed: false,
+        name,
+        require_colons: true,
+        roles: [],
+        user: newEmoji.user,
+      });
     } catch (error) {
       logText(error, 'error');
 
@@ -33,248 +166,40 @@ router.get(
   },
 );
 
-router.post('/', guildPermissionsMiddleware('MANAGE_EMOJIS'), async (req: Request, res: Response) => {
-  try {
-    const account = req.account;
-    const guild = req.guild;
-
-    const limits = ctx.config?.limits;
-
-    if (!limits?.emojis_per_guild || !limits.emoji_name) {
-      throw 'Failed to get configured limits for createEmoji route'
-    }
-
-    const emojisPerGuildLimit = limits.emojis_per_guild;
-    const emojiNameLimit = limits.emoji_name;
-
-    if (guild.emojis!.length >= emojisPerGuildLimit.max) {
-      return res.status(404).json({
-        code: 404,
-        message: `Maximum emojis per guild exceeded (${emojisPerGuildLimit.max})`,
-      });
-    }
-
-    if (!req.body.name) {
-      return res.status(400).json({
-        code: 400,
-        name: 'This field is required.',
-      });
-    }
-
-    if (
-      req.body.name.length < emojiNameLimit.min ||
-      req.body.name.length >= emojiNameLimit.max
-    ) {
-      return res.status(400).json({
-        code: 400,
-        name: `Must be between ${emojiNameLimit.min} and ${emojiNameLimit.max} characters.`,
-      });
-    }
-
-    const base64Data = req.body.image.split(';base64,').pop();
-    const mimeType = req.body.image.split(';')[0].split(':')[1];
-    const extension = mimeType.split('/')[1];
-
-    const emoji_id = Snowflake.generate();
-
-    if (!existsSync(`./www_dynamic/emojis`)) {
-      mkdirSync(`./www_dynamic/emojis`, { recursive: true });
-    }
-
-    const filePath = `./www_dynamic/emojis/${emoji_id}.${extension}`;
-
-    const imageBuffer = Buffer.from(base64Data, 'base64');
-
-    writeFileSync(filePath, imageBuffer);
-
-    const custom_emojis = guild.emojis;
-
-    if (!custom_emojis) {
-       return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
-    }
-
-    custom_emojis.push({
-      id: emoji_id,
-      name: req.body.name,
-      user: globalUtils.miniUserObject(account),
-    });
-    
-    const auditChanges = [
-      { key: 'name', new_value: req.body.name }
-    ];
-
-    await AuditLogService.insertEntry(
-      req.params.guildid as string,
-      req.account.id,
-      emoji_id,
-      AuditLogActionType.EMOJI_CREATE,
-      req.headers['x-audit-log-reason'] as string ?? null,
-      auditChanges,
-      {}
-    );
-
-    const updatedGuild = await prisma.guild.update({
-      where: { id: guild.id },
-      data: { custom_emojis: custom_emojis as any }
-    });
-
-    const currentEmojis: any = updatedGuild.custom_emojis;
-
-    for (const emoji of currentEmojis) {
-      emoji.roles = [];
-      emoji.require_colons = true;
-      emoji.managed = false;
-      emoji.allNamesString = `:${emoji.name}:`;
-    }
-
-    await dispatcher.dispatchEventInGuild(guild.id, 'GUILD_EMOJIS_UPDATE', {
-      guild_id: guild.id,
-      emojis: currentEmojis,
-      guild_hashes: {
-        version: 1,
-        roles: {
-          hash: 'placeholder',
-          omitted: false,
-        },
-        metadata: {
-          hash: 'placeholder2',
-          omitted: false,
-        },
-        channels: {
-          hash: 'placeholder3',
-          omitted: false,
-        },
-      },
-    });
-
-    return res.status(201).json({
-      allNamesString: `:${req.body.name}:`,
-      guild_id: guild.id,
-      id: emoji_id,
-      managed: false,
-      name: req.body.name,
-      require_colons: true,
-      roles: [],
-      user: globalUtils.miniUserObject(account),
-    });
-  } catch (error) {
-    logText(error, 'error');
-
-    return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
-  }
-});
-
 router.patch(
   '/:emoji',
   guildPermissionsMiddleware('MANAGE_EMOJIS'),
+  validateWithNameLimit(buildEmojiUpdateRequest),
   async (req: Request, res: Response) => {
     try {
       const guild = req.guild;
       const emoji_id = req.params.emoji as string;
-      const emoji = guild.emojis!.find((x) => x.id === emoji_id);
+      const { name } = req.body as EmojiUpdateRequest;
 
-      if (emoji == null) {
+      const emojis: StoredEmoji[] = guild.emojis as StoredEmoji[];
+      const emoji = emojis.find((x) => x.id === emoji_id);
+
+      if (!emoji) {
         return res.status(404).json(errors.response_404.UNKNOWN_EMOJI);
       }
 
-      if (!req.body.name) {
-        return res.status(400).json({
-          code: 400,
-          name: 'This field is required',
-        });
-      }
+      const updatedEmojis = emojis.map((e) => (e.id === emoji_id ? { ...e, name } : e));
 
-      const limits = ctx.config?.limits;
+      await saveEmojis(guild.id, updatedEmojis);
 
-      if (!limits?.emoji_name) {
-        throw 'Failed to get configured limits for updateEmoji route'
-      }
-
-      const emojiNameLimit = limits.emoji_name;
-
-      if (
-        req.body.name.length < emojiNameLimit.min ||
-        req.body.name.length >= emojiNameLimit.max
-      ) {
-        return res.status(400).json({
-          code: 400,
-          name: `Must be between ${emojiNameLimit.min} and ${emojiNameLimit.max} characters.`,
-        });
-      }
-
-      const auditChanges: any[] = [];
-      if (req.body.name !== undefined && req.body.name !== emoji.name) {
-        auditChanges.push({
-          key: 'name',
-          old_value: emoji.name,
-          new_value: req.body.name
-        });
-      }
-
-      if (auditChanges.length > 0) {
+      if (name !== emoji.name) {
         await AuditLogService.insertEntry(
-          req.params.guildid as string,
+          guild.id,
           req.account.id,
           emoji.id,
           AuditLogActionType.EMOJI_UPDATE,
-          req.headers['x-audit-log-reason'] as string ?? null,
-          auditChanges,
-          {}
+          auditReason(req),
+          [{ key: 'name', old_value: emoji.name, new_value: name }],
+          {},
         );
       }
 
-      const emojis = guild.emojis; 
-      const customEmoji = emojis!.find((x) => x.id === emoji_id);
-
-      if (!customEmoji) {
-        return res.status(404).json(errors.response_404.UNKNOWN_EMOJI);
-      }
-
-      customEmoji.name = req.body.name;
-
-      const updatedGuild = await prisma.guild.update({
-        where: {
-          id: guild.id
-        },
-        data: {
-          custom_emojis: emojis as any
-        }
-      });
-
-      const currentEmojis = (updatedGuild.custom_emojis as any[]).map((e) => ({
-        ...e,
-        roles: [],
-        require_colons: true,
-        managed: false,
-        allNamesString: `:${e.name}:`,
-      }));
-
-      for (const emoji2 of currentEmojis) {
-        emoji2.roles = [];
-        emoji2.require_colons = true;
-        emoji2.managed = false;
-        emoji2.allNamesString = `:${emoji.name}:`;
-      }
-
-      await dispatcher.dispatchEventInGuild(guild.id, 'GUILD_EMOJIS_UPDATE', {
-        guild_id: guild.id,
-        emojis: currentEmojis,
-        guild_hashes: {
-          version: 1,
-          roles: {
-            hash: 'placeholder',
-            omitted: false,
-          },
-          metadata: {
-            hash: 'placeholder2',
-            omitted: false,
-          },
-          channels: {
-            hash: 'placeholder3',
-            omitted: false,
-          },
-        },
-      });
+      await dispatchEmojisUpdate(guild.id, updatedEmojis);
 
       return res.status(204).send();
     } catch (error) {
@@ -291,70 +216,30 @@ router.delete(
   async (req: Request, res: Response) => {
     try {
       const guild = req.guild;
-      const emoji_id = req.params.emoji;
-      const emojis = guild.emojis ?? [];
-      const emojiExists = emojis.some((x) => x.id === emoji_id);
+      const emoji_id = req.params.emoji as string;
 
-      if (!emojiExists) {
-        return res.status(404).json(errors.response_404.UNKNOWN_EMOJI);
-      }
-
+      const emojis: StoredEmoji[] = guild.emojis as StoredEmoji[];
       const emojiToDelete = emojis.find((x) => x.id === emoji_id);
 
       if (!emojiToDelete) {
         return res.status(404).json(errors.response_404.UNKNOWN_EMOJI);
       }
 
-      const filteredEmojis = emojis.filter((x) => x.id !== emoji_id);
+      const remaining = emojis.filter((x) => x.id !== emoji_id);
 
-      const auditChanges = [
-        { key: 'name', old_value: emojiToDelete.name }
-      ];
+      await saveEmojis(guild.id, remaining);
 
       await AuditLogService.insertEntry(
         guild.id,
         req.account.id,
-        emoji_id as string,
+        emoji_id,
         AuditLogActionType.EMOJI_DELETE,
-        req.headers['x-audit-log-reason'] as string ?? null,
-        auditChanges,
-        {}
+        auditReason(req),
+        [{ key: 'name', old_value: emojiToDelete.name }],
+        {},
       );
 
-      const updatedGuild = await prisma.guild.update({
-        where: { id: guild.id },
-        data: {
-          custom_emojis: filteredEmojis as any
-        }
-      });
-
-      const currentEmojis = (updatedGuild.custom_emojis as any[]).map((e) => ({
-        ...e,
-        roles: [],
-        require_colons: true,
-        managed: false,
-        allNamesString: `:${e.name}:`,
-      }));
-
-      await dispatcher.dispatchEventInGuild(guild.id, 'GUILD_EMOJIS_UPDATE', {
-        guild_id: guild.id,
-        emojis: currentEmojis,
-        guild_hashes: {
-          version: 1,
-          roles: {
-            hash: 'placeholder',
-            omitted: false,
-          },
-          metadata: {
-            hash: 'placeholder2',
-            omitted: false,
-          },
-          channels: {
-            hash: 'placeholder3',
-            omitted: false,
-          },
-        },
-      });
+      await dispatchEmojisUpdate(guild.id, remaining);
 
       return res.status(204).send();
     } catch (error) {

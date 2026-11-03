@@ -3,6 +3,7 @@ import rateLimit from 'express-rate-limit';
 import { existsSync, mkdirSync, writeFileSync } from 'fs';
 import { ZodError, ZodType } from 'zod';
 
+import { ApiError } from '../api/errors/apiError.js';
 import { AccountService } from '../api/services/accountService.ts';
 import { ChannelService } from '../api/services/channelService.ts';
 import { guildInclude, GuildService } from '../api/services/guildService.ts';
@@ -17,7 +18,7 @@ import { ChannelType } from '../types/channel.ts';
 import type { Config } from '../types/config.ts';
 import type { User } from '../types/user.ts';
 import errors from './errors.ts';
-import globalUtils from './globalutils.ts';
+import globalUtils, { normalizeChannelType } from './globalutils.ts';
 import { logText } from './logger.ts';
 import permissions from './permissions.ts';
 import { getTimestamps } from './wayback.ts';
@@ -440,7 +441,8 @@ async function authMiddleware(req: Request, res: Response, next: NextFunction) {
 
     const account = (await AccountService.getByToken(token)) as Account;
 
-    if (!account.id) {
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+    if (!account) {
       return res.status(401).json(errors.response_401.UNAUTHORIZED);
     }
 
@@ -498,7 +500,7 @@ async function authMiddleware(req: Request, res: Response, next: NextFunction) {
  */
 
 function instanceMiddleware(flag_check: string) {
-  return function (req: Request, res: Response, next: NextFunction) {
+  return async function (req: Request, res: Response, next: NextFunction) {
     const check = config.instance.flags.includes(flag_check);
 
     if (check) {
@@ -509,6 +511,32 @@ function instanceMiddleware(flag_check: string) {
         }
 
         return res.status(403).json(errors.response_403.ACCOUNT_VERIFICATION_REQUIRED); //figure this error out
+      }
+
+      if (flag_check === 'NO_REGISTRATION') {
+        const body = req.body as { instance_invite?: string } | undefined;
+
+        let invite =
+          (req.query.instance_invite as string | undefined) ?? body?.instance_invite ?? null;
+
+        if (!invite && req.headers.referer) {
+          try {
+            invite = new URL(req.headers.referer).searchParams.get('instance_invite');
+          } catch {
+            // malformed referer, ignore
+          }
+        }
+
+        if (invite && (await prisma.instanceInvite.findUnique({ where: { code: invite } }))) {
+          req.instance_invite = invite;
+          next();
+          return;
+        }
+
+        return res.status(400).json({
+          code: 400,
+          message: 'An instance invite is required to register on this instance.',
+        });
       }
 
       return res.status(400).json({
@@ -529,29 +557,43 @@ function instanceMiddleware(flag_check: string) {
 async function guildMiddleware(req: Request, res: Response, next: NextFunction) {
   const { guildid } = req.params;
 
-  if (guildid) {
-    const guild = await GuildService.getById(guildid as string);
-
-    if (!guild.id) {
-      return res.status(404).json(errors.response_404.UNKNOWN_GUILD);
-    }
-
-    req.guild = guild;
-
-    if (req.is_staff) {
-      next();
-      return;
-    }
-
-    const member = guild.members.find((y) => y.user.id == req.account.id);
-
-    if (!member) {
-      return res.status(404).json(errors.response_404.UNKNOWN_GUILD);
-    }
+  if (guildid && (guildid === '%40me' || guildid === '@me')) {
+    next();
+    return; //Ignore group dms in this query
   }
 
-  next();
-  return;
+  try {
+    if (guildid) {
+      const guild = await GuildService.getById(guildid as string);
+
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+      if (!guild) {
+        return res.status(404).json(errors.response_404.UNKNOWN_GUILD);
+      }
+
+      req.guild = guild;
+
+      if (req.is_staff) {
+        next();
+        return;
+      }
+
+      const member = guild.members.find((y) => y.user.id == req.account.id);
+
+      if (!member) {
+        return res.status(404).json(errors.response_404.UNKNOWN_GUILD);
+      }
+    }
+
+    next();
+    return;
+  } catch (error: unknown) {
+    if (error instanceof ApiError) {
+      return res.status(error.msg.status).json(error.msg.message);
+    }
+
+    return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+  }
 }
 
 async function subscriptionMiddleware(req: Request, res: Response, next: NextFunction) {
@@ -668,7 +710,8 @@ async function userMiddleware(req: Request, res: Response, next: NextFunction) {
   if (userid) {
     const user = (await AccountService.getById(userid as string)) as Account;
 
-    if (!user.id) {
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+    if (!user) {
       return res.status(404).json(errors.response_404.UNKNOWN_USER);
     }
 
@@ -684,29 +727,39 @@ async function userMiddleware(req: Request, res: Response, next: NextFunction) {
 }
 
 async function inviteMiddleware(req: Request, res: Response, next: NextFunction) {
-  const { code } = req.params;
+  try {
+    const { code } = req.params;
 
-  if (code) {
-    const invite = await InviteService.getInviteByCode(code as string);
+    if (code) {
+      const invite = await InviteService.getInviteByCode(code as string);
 
-    if (!invite.code) {
-      return res.status(404).json(errors.response_404.UNKNOWN_INVITE);
-    }
-
-    if (!req.guild.id && req.invite.channel.guild_id) {
-      const guild = await GuildService.getById(req.invite.channel.guild_id);
-
-      if (!guild.id) {
-        return res.status(404).json(errors.response_404.UNKNOWN_GUILD);
+      if (!invite.code) {
+        return res.status(404).json(errors.response_404.UNKNOWN_INVITE);
       }
 
-      req.guild = guild;
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+      if (!req.guild && invite.channel.guild_id) {
+        const guild = await GuildService.getById(invite.channel.guild_id);
+
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+        if (!guild) {
+          return res.status(404).json(errors.response_404.UNKNOWN_GUILD);
+        }
+
+        req.guild = guild;
+      }
+
+      req.invite = invite;
+    }
+    next();
+    return;
+  } catch (error: unknown) {
+    if (error instanceof ApiError) {
+      return res.status(error.msg.status).json(error.msg.message);
     }
 
-    req.invite = invite;
+    return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
   }
-  next();
-  return;
 }
 
 async function applicationMiddleware(req: Request, res: Response, next: NextFunction) {
@@ -752,28 +805,25 @@ async function messageMiddleware(req: Request, res: Response, next: NextFunction
   }
 
   try {
-        const rawMessage = await prisma.message.findUnique({
-            where: { message_id: messageid },
-            include: { author: true, attachments: true }
-        });
+    const rawMessage = await prisma.message.findUnique({
+      where: { message_id: messageid },
+      include: { author: true, attachments: true },
+    });
 
-        if (!rawMessage) {
-            return res.status(404).json(errors.response_404.UNKNOWN_MESSAGE);
-        }
-
-        const [message] = await MessageService._formatMessageBatch(
-            [rawMessage],
-            req.account.id
-        );
-
-        req.message = message;
-
-        next();
-        return;
-    } catch (error) {
-        logText(error, 'error');
-        return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+    if (!rawMessage) {
+      return res.status(404).json(errors.response_404.UNKNOWN_MESSAGE);
     }
+
+    const [message] = await MessageService._formatMessageBatch([rawMessage], req.account.id);
+
+    req.message = message;
+
+    next();
+    return;
+  } catch (error) {
+    logText(error, 'error');
+    return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+  }
 }
 
 async function webhookMiddleware(req: Request, res: Response, next: NextFunction) {
@@ -791,6 +841,17 @@ async function webhookMiddleware(req: Request, res: Response, next: NextFunction
 
   next();
   return;
+}
+
+function privateChannelAccessMiddleware(req: Request, res: Response, next: NextFunction): void {
+  const channel = req.channel;
+
+  if (!channel.guild_id && !channel.recipients?.some((r) => r.id === req.account.id)) {
+    res.status(404).json(errors.response_404.UNKNOWN_CHANNEL);
+    return;
+  }
+
+  next();
 }
 
 async function channelMiddleware(req: Request, res: Response, next: NextFunction) {
@@ -811,22 +872,15 @@ async function channelMiddleware(req: Request, res: Response, next: NextFunction
         return res.status(404).json(errors.response_404.UNKNOWN_CHANNEL);
       }
 
+      req.channel = await ChannelService._formatChannelObject(rawChannel);
+
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-assignment
+      req.channel.type = normalizeChannelType(req.channel.type);
+
       if (rawChannel.id.includes('12792182114301050')) {
         next();
         return;
       }
-
-      req.channel = await ChannelService._formatChannelObject(rawChannel);
-
-      const typeInt = Number.parseInt(req.channel.type as string, 10);
-
-      if (req.channel_types_are_ints) {
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-assignment, @typescript-eslint/no-unnecessary-type-assertion
-        req.channel.type = typeInt as ChannelType;
-      } else {
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-comparison
-        req.channel.type = typeInt === ChannelType.VOICE ? 'voice' : 'text';
-      } //fuck you typescript
 
       if (rawChannel.guild) {
         req.guild = GuildService._formatResponse(rawChannel.guild);
@@ -1145,6 +1199,7 @@ export {
   memberMiddleware,
   messageMiddleware,
   missingField,
+  privateChannelAccessMiddleware,
   rateLimitMiddleware,
   recipientMiddleware,
   roleMiddleware,

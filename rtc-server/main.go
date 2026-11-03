@@ -139,18 +139,19 @@ func TryBroadcastUDP(p *rtp.Packet, channelId string, senderID string, senderSSR
 			continue
 		}
 
-		if client.Protocol == "webrtc" {
-			p.SSRC = officialSSRC
+		out := p.Clone()
+		out.SSRC = officialSSRC
 
-			if packetType == "audio" && client.masterWebRTCAudio != nil {
-                client.masterWebRTCAudio.WriteRTP(p)
-            } else if packetType == "video" && client.masterWebRTCVideo != nil {
-                client.masterWebRTCVideo.WriteRTP(p)
-            }
-		}
-
-		if client.Protocol == "udp" {
-			client.SendUDP(p, officialSSRC)
+		switch client.Protocol {
+			case "webrtc":
+				if client.SelfDeaf { continue }
+				if packetType == "audio" && client.masterWebRTCAudio != nil {
+					client.masterWebRTCAudio.WriteRTP(out)
+				} else if packetType == "video" && client.masterWebRTCVideo != nil {
+					client.masterWebRTCVideo.WriteRTP(out)
+				}
+			case "udp":
+				client.SendUDP(out, officialSSRC)
 		}
 
 		if shouldSendSpeaking {
@@ -327,14 +328,10 @@ func (c *RTCClient) setupOnWebRTCTrack() {
 				}
 
 				if c.SelfMute {
-					return
+					continue
 				}
 
-				if trackType == "audio" {
-					rtpPkt.SSRC = c.AudioSSRC
-				} else {
-					rtpPkt.SSRC = c.VideoSSRC
-				}
+				rtpPkt.SSRC = ssrc
 
 				//rtpPkt.SSRC = uint32(ssrc)
 
@@ -346,6 +343,7 @@ func (c *RTCClient) setupOnWebRTCTrack() {
 
 				clientsMu.RLock()
 				for _, other := range clients {
+					
 					if other.SelfDeaf {
 						continue
 					}
@@ -766,20 +764,15 @@ func StartUDPHandler(port int) {
 				}
 
 				fmt.Println("IP Discovery performed")
-			} else if n > 70 {
-				payloadType := buf[1] & 0x7F
-				packetType := "video"
-
-				if payloadType == 109 || payloadType == 111 {
-					packetType = "audio"
-				}
-
+			} else if n > 12 {
 				ssrc := binary.BigEndian.Uint32(buf[8:12])
 
-				client := FindClientBySSRC(ssrc)
-
-				if client != nil {
-					client.HandleUDP(buf[:n], packetType)
+				if client := FindClientBySSRC(ssrc); client != nil {
+					client.HandleUDP(buf[:n], "audio")
+				} else if client := FindClientByVideoSSRC(ssrc); client != nil {
+					client.HandleUDP(buf[:n], "video")
+				} else {
+					fmt.Printf("UDP RTP for unknown SSRC %d\n", ssrc)
 				}
 			}
 		}
@@ -793,9 +786,9 @@ func main() {
 		log.Fatal("Error loading .env file")
 	}
 
-	if len(os.Args) < 4 {
-		fmt.Println("Rtc-server must be run with a RTC server port, UDP port and public ip (if wanted).\nExample: go run . 3240 4240 110.48.28.211 <- this ones optional")
-		return
+	if len(os.Args) < 3 {
+		fmt.Println("Usage: rtc-server <rtc-port> <udp-port> [public-ip] [test-mode]")
+    	return
 	}
 
 	Port, err = strconv.Atoi(os.Args[1])
@@ -810,16 +803,19 @@ func main() {
 
 	PublicIP = false
 
-	if len(os.Args) > 4 {
+	if len(os.Args) > 3 {
 		IP = string(os.Args[3])
 		PublicIP = true
+	} else {
+		IP = GetOutboundIP().String()
+		PublicIP = false
 	}
 
 	RTC_SECRET_KEY = os.Getenv("RTC_SECRET_KEY")
-	IP = GetOutboundIP().String()
+	
 	TestMode = true //Remove this when done testing as below takes it in
 
-	if len(os.Args) > 5 {
+	if len(os.Args) > 4 {
 		TestModeTemp, err := strconv.ParseBool(os.Args[4])
 
 		if err != nil {

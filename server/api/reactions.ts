@@ -1,9 +1,14 @@
-import { type Request, type Response,Router } from 'express';
+import { type Request, type Response, Router } from 'express';
 
 import dispatcher from '../helpers/dispatcher.ts';
 import errors from '../helpers/errors.ts';
 import { logText } from '../helpers/logger.ts';
-import { cacheForMiddleware, channelPermissionsMiddleware, rateLimitMiddleware, userMiddleware } from '../helpers/middlewares.ts';
+import {
+  cacheForMiddleware,
+  channelPermissionsMiddleware,
+  rateLimitMiddleware,
+  userMiddleware,
+} from '../helpers/middlewares.ts';
 import permissions from '../helpers/permissions.ts';
 import { prisma } from '../prisma.ts';
 import { ChannelType } from '../types/channel.ts';
@@ -14,22 +19,17 @@ const router = Router({ mergeParams: true });
 
 router.delete(
   ['/:urlencoded/@me', '/:urlencoded/%40me'],
-  rateLimitMiddleware(
-    "removeReaction"
-  ),
+  rateLimitMiddleware('removeReaction'),
   async (req: Request, res: Response) => {
     try {
       const account = req.account;
       const channel = req.channel;
       const guild = req.guild;
 
-      if (channel.type != ChannelType.DM && channel.type != ChannelType.GROUPDM) {
-        return res.status(404).json(errors.response_404.UNKNOWN_CHANNEL);
-      }
-
       const message = req.message;
 
-      if (guild.exclusions?.includes('reactions')) {
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+      if (guild?.exclusions?.includes('reactions')) {
         return res.status(400).json({
           code: 400,
           message: 'Reactions are disabled in this server due to its maximum support',
@@ -67,7 +67,8 @@ router.delete(
         },
       };
 
-      if (guild.id)
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+      if (guild)
         await dispatcher.dispatchEventInChannel(
           req.guild.id,
           channel.id,
@@ -75,7 +76,11 @@ router.delete(
           payload,
         );
       else
-        await dispatcher.dispatchEventInPrivateChannel(channel.id, 'MESSAGE_REACTION_REMOVE', payload);
+        await dispatcher.dispatchEventInPrivateChannel(
+          channel.id,
+          'MESSAGE_REACTION_REMOVE',
+          payload,
+        );
 
       return res.status(204).send();
     } catch (error) {
@@ -90,9 +95,7 @@ router.delete(
   '/:urlencoded/:userid',
   userMiddleware,
   channelPermissionsMiddleware('MANAGE_MESSAGES'),
-  rateLimitMiddleware(
-    "removeReaction"
-  ),
+  rateLimitMiddleware('removeReaction'),
   async (req: Request, res: Response) => {
     try {
       const user = req.user;
@@ -143,7 +146,8 @@ router.delete(
         },
       };
 
-      if (guild.id)
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+      if (guild)
         await dispatcher.dispatchEventInChannel(
           req.guild.id,
           channel.id,
@@ -151,7 +155,11 @@ router.delete(
           payload,
         );
       else
-        await dispatcher.dispatchEventInPrivateChannel(channel.id, 'MESSAGE_REACTION_REMOVE', payload);
+        await dispatcher.dispatchEventInPrivateChannel(
+          channel.id,
+          'MESSAGE_REACTION_REMOVE',
+          payload,
+        );
 
       return res.status(204).send();
     } catch (error) {
@@ -164,22 +172,17 @@ router.delete(
 
 router.put(
   ['/:urlencoded/@me', '/:urlencoded/%40me'],
-  rateLimitMiddleware(
-    "addReaction"
-  ),
+  rateLimitMiddleware('addReaction'),
   async (req: Request, res: Response) => {
     try {
       const account = req.account;
       const channel = req.channel;
       const guild = req.guild;
 
-      if (channel.type != ChannelType.DM && channel.type != ChannelType.GROUPDM) {
-        return res.status(404).json(errors.response_404.UNKNOWN_CHANNEL);
-      }
-
       const message = req.message;
 
-      if (guild.exclusions?.includes('reactions')) {
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+      if (guild?.exclusions?.includes('reactions')) {
         return res.status(400).json({
           code: 400,
           message: 'Reactions are disabled in this server due to its maximum support',
@@ -209,18 +212,22 @@ router.put(
         return res.status(204).send(); //dont dispatch more than once
       }
 
-      const reactionExists = message.reactions?.some((x) => JSON.stringify(x.emoji) === reactionKey);
+      const reactionExists = message.reactions?.some(
+        (x) => JSON.stringify(x.emoji) === reactionKey,
+      );
 
       if (!reactionExists) {
-        const canAdd = await permissions.hasChannelPermissionTo(
-          req.channel.id,
-          req.guild.id,
-          req.account.id,
-          'ADD_REACTIONS',
-        );
+        if (req.channel.type !== ChannelType.GROUPDM && req.channel.type !== ChannelType.DM) {
+          const canAdd = await permissions.hasChannelPermissionTo(
+            req.channel.id,
+            req.guild.id,
+            req.account.id,
+            'ADD_REACTIONS',
+          );
 
-        if (!canAdd) {
-          return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
+          if (!canAdd) {
+            return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
+          }
         }
       }
 
@@ -240,14 +247,16 @@ router.put(
         },
       };
 
-      if (guild.id)
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+      if (guild)
         await dispatcher.dispatchEventInChannel(
           req.guild.id,
           channel.id,
           'MESSAGE_REACTION_ADD',
           payload,
         );
-      else await dispatcher.dispatchEventInPrivateChannel(channel.id, 'MESSAGE_REACTION_ADD', payload);
+      else
+        await dispatcher.dispatchEventInPrivateChannel(channel.id, 'MESSAGE_REACTION_ADD', payload);
 
       return res.status(204).send();
     } catch (error) {
@@ -258,74 +267,72 @@ router.put(
   },
 );
 
-router.get('/:urlencoded', cacheForMiddleware(60 * 5, "private", false), async (req: Request, res: Response) => {
-  try {
-    const channel = req.channel;
-    const guild = req.guild;
+router.get(
+  '/:urlencoded',
+  cacheForMiddleware(60 * 5, 'private', false),
+  async (req: Request, res: Response) => {
+    try {
+      const guild = req.guild;
+      const message = req.message;
 
-    if (channel.type != ChannelType.DM && channel.type != ChannelType.GROUPDM) {
-      return res.status(404).json(errors.response_404.UNKNOWN_CHANNEL);
-    }
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+      if (guild?.exclusions?.includes('reactions')) {
+        return res.status(400).json({
+          code: 400,
+          message: 'Reactions are disabled in this server due to its maximum support',
+        });
+      }
 
-    const message = req.message;
+      let encoded = req.params.urlencoded as string;
+      let dispatch_name = decodeURIComponent(encoded);
+      let id: string | null = null;
 
-    if (guild.exclusions?.includes('reactions')) {
-      return res.status(400).json({
-        code: 400,
-        message: 'Reactions are disabled in this server due to its maximum support',
+      if (encoded.includes(':')) {
+        id = encoded.split(':')[1];
+        encoded = encoded.split(':')[0];
+        dispatch_name = encoded;
+      }
+
+      const queryLimit = req.query.limit as string;
+      let limit = parseInt(queryLimit);
+
+      if (limit > 100 || !limit) {
+        limit = 100;
+      }
+
+      const reactions = message.reactions;
+      const filteredReactions = reactions?.filter(
+        (x) => x.emoji.name == dispatch_name && x.emoji.id == id,
+      );
+
+      const userIds = [
+        ...new Set(
+          filteredReactions?.map((r) => r.user_id).filter((id): id is string => Boolean(id)),
+        ),
+      ];
+      const users = await prisma.user.findMany({
+        where: {
+          id: { in: userIds },
+        },
+        select: PUBLIC_USER_SELECT,
       });
+
+      const return_users = users.map((u) => ({
+        id: u.id,
+        username: u.username,
+        discriminator: u.discriminator,
+        avatar: u.avatar,
+        bot: u.bot ?? false,
+        premium: false,
+      }));
+
+      return res.status(200).json(return_users);
+    } catch (error) {
+      logText(error, 'error');
+
+      return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
     }
-
-    let encoded = req.params.urlencoded as string;
-    let dispatch_name = decodeURIComponent(encoded);
-    let id: string | null = null;
-
-    if (encoded.includes(':')) {
-      id = encoded.split(':')[1];
-      encoded = encoded.split(':')[0];
-      dispatch_name = encoded;
-    }
-
-    const queryLimit = req.query.limit as string;
-    let limit = parseInt(queryLimit);
-
-    if (limit > 100 || !limit) {
-      limit = 100;
-    }
-
-    const reactions = message.reactions;
-    const filteredReactions = reactions?.filter(
-      (x) => x.emoji.name == dispatch_name && x.emoji.id == id,
-    );
-
-    const userIds = [
-      ...new Set(
-        filteredReactions?.map((r) => r.user_id)
-          .filter((id): id is string => Boolean(id)),
-      ),
-    ];
-    const users = await prisma.user.findMany({
-      where: {
-        id: { in: userIds  }
-      },
-      select: PUBLIC_USER_SELECT
-    });
-
-    const return_users = users.map(u => ({
-      id: u.id,
-      username: u.username,
-      discriminator: u.discriminator,
-      avatar: u.avatar,
-      bot: u.bot ?? false,
-      premium: false
-    }));
-
-    return res.status(200).json(return_users);
-  } catch (error) {
-    logText(error, 'error');
-
-    return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
-  }
-});
+  },
+);
 
 export default router;

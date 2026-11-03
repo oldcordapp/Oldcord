@@ -1,11 +1,10 @@
-import ctx from "../context.ts";
+import ctx from '../context.ts';
 
 const properties = {
   ignoreDebug: false,
   disabled: false,
   fullErrors: true,
 };
-
 
 const logText = (text: unknown, type: string) => {
   if (properties.disabled || (type == 'debug' && properties.ignoreDebug)) {
@@ -25,7 +24,6 @@ const logText = (text: unknown, type: string) => {
     dispatcher: true,
     mr: true,
     errors: true,
-    watchdog: true,
   };
 
   if (!ctx.config.debug_logs.errors && type === 'error') {
@@ -33,10 +31,6 @@ const logText = (text: unknown, type: string) => {
   }
 
   if (!ctx.config.debug_logs.dispatcher && type === 'dispatcher') {
-    return;
-  }
-
-  if (!ctx.config.debug_logs.watchdog && type === 'watchdog') {
     return;
   }
 
@@ -63,7 +57,7 @@ const logText = (text: unknown, type: string) => {
     message = text.message;
     if (text.stack) {
       const line = text.stack.split('\n')[1]?.trim();
-      
+
       if (line) {
         functionName = line.split(' ')[1] || '<anonymous>';
       }

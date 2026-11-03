@@ -1,5 +1,7 @@
-import { type Request, type Response,Router } from 'express';
-import type { WebSocket } from "ws";
+/* eslint-disable @typescript-eslint/no-unsafe-enum-comparison */
+import type { NextFunction, Request, Response } from 'express';
+import { Router } from 'express';
+import type { ZodType } from 'zod';
 
 import ctx from '../context.ts';
 import dispatcher from '../helpers/dispatcher.ts';
@@ -11,31 +13,68 @@ import {
   cacheForMiddleware,
   channelMiddleware,
   channelPermissionsMiddleware,
-  guildPermissionsMiddleware,
   instanceMiddleware,
+  privateChannelAccessMiddleware,
   rateLimitMiddleware,
   recipientMiddleware,
+  validateBody,
 } from '../helpers/middlewares.ts';
 import permissions from '../helpers/permissions.ts';
+import Session from '../helpers/session.ts';
 import { prisma } from '../prisma.ts';
 import { AuditLogActionType, type AuditLogChange } from '../types/auditlog.ts';
-import { type Channel,ChannelType } from '../types/channel.ts';
+import { type Channel, ChannelType } from '../types/channel.ts';
 import { MessageType } from '../types/message.ts';
+import {
+  buildChannelUpdateRequest,
+  type ChannelInviteCreateRequest,
+  ChannelInviteCreateRequest as InviteSchema,
+  type ChannelPermissionOverwriteRequest,
+  ChannelPermissionOverwriteRequest as OverwriteSchema,
+  type ChannelUpdateRequest,
+  type ChannelWebhookCreateRequest,
+  ChannelWebhookCreateRequest as WebhookSchema,
+  PERMISSION_TYPE_ERROR,
+} from '../types/requests/channelRequests.ts';
 import messages from './messages.js';
 import pins from './pins.js';
 import { AuditLogService } from './services/auditLogService.ts';
 import { ChannelService } from './services/channelService.ts';
 import { InviteService } from './services/inviteService.ts';
 import { MessageService } from './services/messageService.ts';
-import { WebhookService } from './services/webhookService.ts';
+import { WebhookService, type WebhookWithCreator } from './services/webhookService.ts';
 
 const router = Router({ mergeParams: true });
+const auditReason = (req: Request) =>
+  (req.headers['x-audit-log-reason'] as string | undefined) ?? null;
+const channelType = (req: Request): number => Number(req.channel.type);
+const isGroupDm = (req: Request) => channelType(req) === ChannelType.GROUPDM;
+
+const personalizedFor = (channel: Channel) =>
+  function (this: Session) {
+    return globalUtils.personalizeChannelObject(this.socket, channel);
+  };
+
+const validateWithNameLimit =
+  (build: (limit: { min: number; max: number }) => ZodType) =>
+  (req: Request, res: Response, next: NextFunction): void => {
+    const limit = ctx.config?.limits.channel_name;
+
+    if (!limit) {
+      logText('Failed to get configured limits for channel_name', 'error');
+      res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+      return;
+    }
+
+    validateBody(build(limit))(req, res, next);
+  };
 
 router.get(
   '/:channelid',
   channelMiddleware,
+  privateChannelAccessMiddleware,
   channelPermissionsMiddleware('READ_MESSAGES'),
-  cacheForMiddleware(60 * 5, "private", false),
+  cacheForMiddleware(60 * 5, 'private', false),
   (req: Request, res: Response) => {
     return res
       .status(200)
@@ -46,41 +85,39 @@ router.get(
 router.post(
   '/:channelid/typing',
   channelMiddleware,
+  privateChannelAccessMiddleware,
   instanceMiddleware('VERIFIED_EMAIL_REQUIRED'),
   channelPermissionsMiddleware('SEND_MESSAGES'),
-  rateLimitMiddleware(
-     "typing"
-  ),
+  rateLimitMiddleware('typing'),
   async (req: Request, res: Response) => {
     try {
       const channel = req.channel;
       const account = req.account;
 
-      const payload = {
-        channel_id: req.params.channelid,
+      const base = {
+        channel_id: channel.id,
         guild_id: channel.guild_id,
         user_id: account.id,
         timestamp: new Date().toISOString(),
-        member: req.member,
       };
 
-      if ((req as any).guild === undefined) {
-        if (channel.type !== ChannelType.GROUPDM && channel.type !== ChannelType.DM) {
-          return res.status(404).json(errors.response_404.UNKNOWN_CHANNEL);
-        }
-
-        payload.member = {
-          joined_at: new Date().toISOString(),
-          deaf: false,
-          mute: false,
-          nick: null,
-          roles: [],
-          user: globalUtils.miniUserObject(account)
-        }
-
-        await dispatcher.dispatchEventInPrivateChannel(channel.id, 'TYPING_START', payload);
+      if (channel.guild_id) {
+        await dispatcher.dispatchEventInChannel(req.guild.id, channel.id, 'TYPING_START', {
+          ...base,
+          member: req.member,
+        });
       } else {
-        await dispatcher.dispatchEventInChannel(req.guild.id, channel.id, 'TYPING_START', payload);
+        await dispatcher.dispatchEventInPrivateChannel(channel.id, 'TYPING_START', {
+          ...base,
+          member: {
+            joined_at: new Date().toISOString(),
+            deaf: false,
+            mute: false,
+            nick: null,
+            roles: [],
+            user: globalUtils.miniUserObject(account),
+          },
+        });
       }
 
       return res.status(204).send();
@@ -92,132 +129,100 @@ router.post(
   },
 );
 
+const GUILD_TRACKED_FIELDS = [
+  'name',
+  'position',
+  'topic',
+  'nsfw',
+  'rate_limit_per_user',
+  'bitrate',
+  'user_limit',
+] as const;
+
 router.patch(
   '/:channelid',
   channelMiddleware,
+  privateChannelAccessMiddleware,
   instanceMiddleware('VERIFIED_EMAIL_REQUIRED'),
   channelPermissionsMiddleware('MANAGE_CHANNELS'),
-  rateLimitMiddleware(
-     "updateChannel"
-  ),
+  rateLimitMiddleware('updateChannel'),
+  validateWithNameLimit(buildChannelUpdateRequest),
   async (req: Request, res: Response) => {
     try {
-      let channel = req.channel;
+      const channel = req.channel;
+      const body = req.body as ChannelUpdateRequest;
+      const groupDm = isGroupDm(req);
 
-      if (!channel.guild_id && channel.type !== ChannelType.GROUPDM) {
+      if (!channel.guild_id && !groupDm) {
         return res.status(404).json(errors.response_404.UNKNOWN_CHANNEL); //Can only modify guild channels lol -- okay update, they can modify group channels too
       }
 
-      if (req.body.icon) {
-        channel.icon = req.body.icon;
-      }
+      const updated: Channel = { ...channel };
 
-      if (req.body.icon === null) {
-        channel.icon = null;
-      }
+      if (groupDm) {
+        // group DMs only have a name and an icon
+        if (body.name) updated.name = body.name;
+        if (body.icon !== undefined) updated.icon = body.icon;
+      } else {
+        const type = channelType(req);
 
-      const limits = ctx.config?.limits;
+        if (body.name) updated.name = body.name.replace(/ /g, '-');
+        if (body.position !== undefined) updated.position = body.position;
 
-      if (!limits?.channel_name) {
-        return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
-      }
-
-      const channelNameLimit = limits.channel_name;
-
-      if (
-        req.body.name &&
-        (req.body.name.length < channelNameLimit.min ||
-          req.body.name.length >= channelNameLimit.max)
-      ) {
-        return res.status(400).json({
-          code: 400,
-          name: `Must be between ${channelNameLimit.min.toString()} and ${channelNameLimit.max.toString()} characters.`,
-        });
-      }
-
-      if (req.body.name) {
-        req.body.name = req.body.name.replace(/ /g, '-');
-      } //For when you just update group icons
-
-      if (channel.type !== ChannelType.GROUPDM && channel.type !== ChannelType.DM) {
-        const auditChanges: AuditLogChange[] = [];
-        const oldChannel = channel;
-        const fieldsToTrack = [
-          'name',
-          'position',
-          'topic',
-          'nsfw',
-          'rate_limit_per_user',
-          'bitrate',
-          'user_limit'
-        ];
-
-        for (const key of fieldsToTrack) {
-          const newValue = (channel as any)[key];
-          const oldValue = (oldChannel as any)[key];
-
-          if (req.body[key] !== undefined && newValue !== oldValue) {
-            auditChanges.push({
-              key: key,
-              old_value: oldValue ?? null,
-              new_value: newValue ?? null
-            });
-          }
+        if (type === ChannelType.TEXT) {
+          if (body.topic !== undefined) updated.topic = body.topic;
+          if (body.nsfw !== undefined) updated.nsfw = body.nsfw;
+          if (body.rate_limit_per_user !== undefined)
+            updated.rate_limit_per_user = body.rate_limit_per_user;
         }
 
-        if (auditChanges.length > 0 && channel.guild_id) {
-          await  AuditLogService.insertEntry(
-            channel.guild_id,
-            req.account.id,
-            channel.id,
-            AuditLogActionType.CHANNEL_UPDATE,
-            req.headers['x-audit-log-reason'] === undefined ? null : req.headers['x-audit-log-reason'] as string,
-            auditChanges,
-            {}
-          );
+        if (type === ChannelType.VOICE) {
+          if (body.user_limit !== undefined) updated.user_limit = body.user_limit;
+          if (body.bitrate !== undefined) updated.bitrate = body.bitrate;
         }
+      }
 
-        channel.position = req.body.position ?? channel.position;
-
-        if (channel.type === ChannelType.TEXT) {
-          channel.topic = req.body.topic ?? channel.topic;
-          channel.nsfw = req.body.nsfw ?? channel.nsfw;
-
-          const rateLimit: number = req.body.rate_limit_per_user ?? channel.rate_limit_per_user;
-
-          channel.rate_limit_per_user = Math.min(Math.max(rateLimit, 0), 120);
-        }
-
-        if (channel.type === ChannelType.VOICE) {
-          const userLimit: number = req.body.user_limit ?? channel.user_limit;
-          channel.user_limit = Math.min(Math.max(userLimit, 0), 99);
-
-          const bitrate: number = req.body.bitrate ?? channel.bitrate;
-          channel.bitrate = Math.min(Math.max(bitrate, 8000), 96000);
-        }
-      } //do this for only guild channels
-
-      channel.name = req.body.name ?? channel.name;
-
-      const outcome = await ChannelService.updateChannel(channel.id, channel);
+      const outcome = await ChannelService.updateChannel(channel.id, updated);
 
       if (!outcome) {
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
       }
 
-      if (channel.type === ChannelType.GROUPDM) {
-        channel = outcome;
+      if (groupDm) {
+        await dispatcher.dispatchEventInPrivateChannel(
+          outcome.id,
+          'CHANNEL_UPDATE',
+          personalizedFor(outcome),
+        );
 
-        await dispatcher.dispatchEventInPrivateChannel(channel.id, 'CHANNEL_UPDATE', function (socket: WebSocket) {
-          return globalUtils.personalizeChannelObject(socket, channel);
-        });
-
-        return res.status(200).json(channel);
+        return res.status(200).json(outcome);
       }
 
-      if (!req.channel_types_are_ints) {
-        channel.type = channel.type == ChannelType.VOICE ? 'voice' : 'text';
+      const before = channel as unknown as Record<string, unknown>;
+      const after = updated as unknown as Record<string, unknown>;
+      const auditChanges: AuditLogChange[] = [];
+
+      for (const key of GUILD_TRACKED_FIELDS) {
+        if (after[key] !== before[key]) {
+          auditChanges.push({ key, old_value: before[key] ?? null, new_value: after[key] ?? null });
+        }
       }
+
+      if (auditChanges.length > 0 && channel.guild_id) {
+        await AuditLogService.insertEntry(
+          channel.guild_id,
+          req.account.id,
+          channel.id,
+          AuditLogActionType.CHANNEL_UPDATE,
+          auditReason(req),
+          auditChanges,
+          {},
+        );
+      }
+
+      const response: Channel = req.channel_types_are_ints
+        ? updated
+        : { ...updated, type: channelType(req) === ChannelType.VOICE ? 'voice' : 'text' };
 
       if (channel.guild_id) {
         await dispatcher.dispatchEventToAllPerms(
@@ -225,11 +230,11 @@ router.patch(
           channel.id,
           'READ_MESSAGES',
           'CHANNEL_UPDATE',
-          channel,
+          personalizedFor(updated),
         );
       }
 
-      return res.status(200).json(channel);
+      return res.status(200).json(response);
     } catch (error) {
       logText(error, 'error');
 
@@ -243,12 +248,10 @@ router.get(
   channelMiddleware,
   instanceMiddleware('VERIFIED_EMAIL_REQUIRED'),
   channelPermissionsMiddleware('MANAGE_CHANNELS'),
-  cacheForMiddleware(60 * 5, "private", false),
+  cacheForMiddleware(60 * 5, 'private', false),
   async (req: Request, res: Response) => {
     try {
-      const invites = await ChannelService.getChannelInvites(req.params.channelid as string);
-
-      return res.status(200).json(invites);
+      return res.status(200).json(await ChannelService.getChannelInvites(req.channel.id));
     } catch (error) {
       logText(error, 'error');
 
@@ -260,19 +263,28 @@ router.get(
 router.get(
   '/:channelid/call',
   channelMiddleware,
-  (req: Request, res: Response) => {
+  privateChannelAccessMiddleware,
+  async (req: Request, res: Response) => {
     try {
-      const channel = req.channel;
-
-      if (channel.type !== ChannelType.DM && channel.type !== ChannelType.GROUPDM) {
+      if (
+        req.channel.guild_id ||
+        (req.channel.type !== ChannelType.GROUPDM && req.channel.type !== ChannelType.DM)
+      ) {
+        //When would it not be a DM / group DM channel ?? Just a sanity check Ig
         return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
-      } //This used to be checking if there were recipients on the channel object
+      }
 
-      //do permission check for those not friends with the user (if in regular dms)
+      const otherUsers = req.channel.recipients?.filter((x) => x.id !== req.account.id);
 
-      return res.status(200).json({
-        ringable: true,
-      });
+      if (
+        otherUsers &&
+        otherUsers.length > 0 &&
+        !(await globalUtils.areWeFriends(req.account.id, otherUsers[0].id))
+      ) {
+        return res.status(200).json({ ringable: false });
+      }
+
+      return res.status(200).json({ ringable: true });
     } catch (error) {
       logText(error, 'error');
 
@@ -284,36 +296,45 @@ router.get(
 router.post(
   '/:channelid/call/ring',
   channelMiddleware,
+  privateChannelAccessMiddleware,
   async (req: Request, res: Response) => {
     try {
       const channel = req.channel;
 
-      if (channel.type !== ChannelType.DM && channel.type !== ChannelType.GROUPDM) {
+      if (channel.guild_id) {
         return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
       }
 
-      const call_msg = await MessageService.createSystemMessage(null, channel.id, MessageType.CALL, [
-        req.account,
-      ]);
+      const call_msg = await MessageService.createSystemMessage(
+        null,
+        channel.id,
+        MessageType.CALL,
+        [req.account],
+      );
+
+      if (!call_msg) {
+        return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+      }
 
       await dispatcher.dispatchEventInPrivateChannel(channel.id, 'MESSAGE_CREATE', call_msg);
 
-      const otherRecipients = channel.recipients?.filter((user) => user.id !== req.account.id);
-      if (!otherRecipients || otherRecipients.length == 0) {
-         return res.status(204).send();
+      const otherRecipients = (channel.recipients ?? []).filter(
+        (user) => user.id !== req.account.id,
+      );
+
+      if (otherRecipients.length === 0) {
+        return res.status(204).send();
       }
 
       const ringPayload = {
         channel_id: channel.id,
-        message_id: call_msg?.message_id,
-        region: "sydney",
+        message_id: call_msg.id,
+        region: 'sydney',
         ringing: otherRecipients.map((r) => r.id),
       };
 
       await Promise.all(
-        otherRecipients.map((recipient) =>
-          dispatcher.dispatchEventTo(recipient.id, 'CALL_CREATE', ringPayload)
-        )
+        otherRecipients.map((r) => dispatcher.dispatchEventTo(r.id, 'CALL_CREATE', ringPayload)),
       );
 
       return res.status(204).send();
@@ -330,42 +351,39 @@ router.post(
   channelMiddleware,
   instanceMiddleware('VERIFIED_EMAIL_REQUIRED'),
   channelPermissionsMiddleware('CREATE_INSTANT_INVITE'),
+  validateBody(InviteSchema),
   async (req: Request, res: Response) => {
     try {
       const sender = req.account;
       const channel = req.channel;
-      const limits = ctx.config?.limits;
-
-      if (!limits?.invites_per_guild) {
-        return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
-      }
-
-      const invitesPerGuildLimit = limits.invites_per_guild;
-
-      if (ctx.config?.instance.flags.includes('NO_INVITE_CREATION')) {
-        return res.status(400).json({
-          code: 400,
-          message: 'Creating invites is not allowed.',
-        });
-      } //make an error code
-
-      const invites = await ChannelService.getChannelInvites(req.params.channelid as string);
-
-      if (invites.length >= invitesPerGuildLimit.max) {
-        return res.status(400).json({
-          code: 400,
-          message: `Maximum number of invites per guild exceeded (${invitesPerGuildLimit.max.toString()})`,
-        });
-      }
-
-      const max_age = (req.body.max_age as number | undefined) || 0;
-      const max_uses = (req.body.max_uses as number | undefined) || 0;
-      const temporary = (req.body.temporary as boolean | undefined) ?? false;
-      const xkcdpass = (req.body.xkcdpass as boolean | undefined) ?? false;
-      const regenerate = (req.body.regenerate as boolean | undefined) ?? true;
+      const { max_age, max_uses, temporary, xkcdpass, regenerate } =
+        req.body as ChannelInviteCreateRequest;
 
       if (!channel.guild_id) {
+        return res.status(400).json(errors.response_400.INVALID_CHANNEL_TYPE_ACTION);
+      }
+
+      const perGuildLimit = ctx.config?.limits.invites_per_guild;
+
+      if (!perGuildLimit) {
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+      }
+
+      if (ctx.config?.instance.flags.includes('NO_INVITE_CREATION')) {
+        return res.status(400).json({ code: 400, message: 'Creating invites is not allowed.' }); //make an error code
+      }
+
+      const guildInviteCount = await prisma.invite.count({
+        where: {
+          guild_id: channel.guild_id,
+        },
+      });
+
+      if (guildInviteCount >= perGuildLimit.max) {
+        return res.status(400).json({
+          code: 400,
+          message: `Maximum number of invites per guild exceeded (${perGuildLimit.max.toString()})`,
+        });
       }
 
       const invite = await InviteService.createInvite(
@@ -379,26 +397,24 @@ router.post(
         regenerate,
       );
 
-      if (invite == null) {
+      if (!invite) {
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
       }
 
-      const auditChanges = [
-        { key: 'code', new_value: invite.code },
-        { key: 'channel_id', new_value: channel.id },
-        { key: 'max_age', new_value: invite.max_age },
-        { key: 'max_uses', new_value: invite.max_uses },
-        { key: 'temporary', new_value: invite.temporary }
-      ];
-
       await AuditLogService.insertEntry(
         channel.guild_id,
-        req.account.id,
+        sender.id,
         invite.code,
         AuditLogActionType.INVITE_CREATE,
         null,
-        auditChanges,
-        {}
+        [
+          { key: 'code', new_value: invite.code },
+          { key: 'channel_id', new_value: channel.id },
+          { key: 'max_age', new_value: invite.max_age },
+          { key: 'max_uses', new_value: invite.max_uses },
+          { key: 'temporary', new_value: invite.temporary },
+        ],
+        {},
       );
 
       return res.status(200).json(invite);
@@ -410,7 +426,7 @@ router.post(
   },
 );
 
-router.use('/:channelid/messages', channelMiddleware, messages);
+router.use('/:channelid/messages', channelMiddleware, privateChannelAccessMiddleware, messages);
 
 router.get(
   '/:channelid/webhooks',
@@ -419,18 +435,17 @@ router.get(
   channelPermissionsMiddleware('MANAGE_WEBHOOKS'),
   async (req: Request, res: Response) => {
     try {
-      const channel = req.channel;
-      const webhooks = await prisma.webhook.findMany({
-        where: {
-          channel_id: channel.id
-        },
-      });
+      const rows = await prisma.webhook.findMany({ where: { channel_id: req.channel.id } });
 
-      webhooks.map((webhook) => {
-        return WebhookService._formatInternalWebhook(webhook);
-      });
-
-      return res.status(200).json(webhooks);
+      // the old code threw the formatted results away and returned the raw rows
+      // if _formatInternalWebhook is async, wrap this in Promise.all
+      return res
+        .status(200)
+        .json(
+          rows.map((webhook) =>
+            WebhookService._formatInternalWebhook(webhook as WebhookWithCreator),
+          ),
+        );
     } catch (error) {
       logText(error, 'error');
 
@@ -444,40 +459,40 @@ router.post(
   channelMiddleware,
   instanceMiddleware('VERIFIED_EMAIL_REQUIRED'),
   channelPermissionsMiddleware('MANAGE_WEBHOOKS'),
+  validateBody(WebhookSchema),
   async (req: Request, res: Response) => {
     try {
       const account = req.account;
-      const guild = req.guild;
       const channel = req.channel;
+      const { name } = req.body as ChannelWebhookCreateRequest;
 
-      req.body.name ??= 'Captain Hook'; //???
+      if (!channel.guild_id) {
+        return res.status(400).json(errors.response_400.INVALID_CHANNEL_TYPE_ACTION);
+      }
 
-      const name = req.body.name as string;
       const webhook = await WebhookService.createWebhook(
-        guild.id,
+        channel.guild_id,
         account.id,
         channel.id,
-        name
+        name,
       );
 
       if (!webhook) {
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
       }
 
-      const auditChanges = [
-        { key: 'name', new_value: webhook.name },
-        { key: 'channel_id', new_value: channel.id },
-        { key: 'avatar_hash', new_value: webhook.avatar }
-      ];
-
       await AuditLogService.insertEntry(
-        guild.id,
-        req.account.id,
+        channel.guild_id,
+        account.id,
         webhook.id,
         AuditLogActionType.WEBHOOK_CREATE,
-        req.headers['x-audit-log-reason'] === undefined ? null : req.headers['x-audit-log-reason'] as string,
-        auditChanges,
-        {}
+        auditReason(req),
+        [
+          { key: 'name', new_value: webhook.name },
+          { key: 'channel_id', new_value: channel.id },
+          { key: 'avatar_hash', new_value: webhook.avatar },
+        ],
+        {},
       );
 
       return res.status(200).json(webhook);
@@ -493,133 +508,93 @@ router.put(
   '/:channelid/permissions/:id',
   channelMiddleware,
   instanceMiddleware('VERIFIED_EMAIL_REQUIRED'),
-  guildPermissionsMiddleware('MANAGE_ROLES'),
+  channelPermissionsMiddleware('MANAGE_ROLES'),
+  validateBody(OverwriteSchema, { type: PERMISSION_TYPE_ERROR }), //cbf so im just doing what discord does
   async (req: Request, res: Response) => {
     try {
       const id = req.params.id as string;
-      const type = req.body.type ?? 'role';
-
-      if (type != 'member' && type != 'role') {
-        return res.status(400).json({
-          code: 50035,
-          message: 'Invalid Form Body',
-          errors: {
-            type: {
-              _errors: [{ code: 'BASE_TYPE_CHOICES', message: 'Value must be one of ("member", "role").' }]
-            }
-          }
-        });
-      } //cbf so im just doing what discord does
-
-      const channel: Channel | null = req.channel;
+      const channel = req.channel;
       const guild = req.guild;
+      const {
+        type,
+        allow: rawAllow,
+        deny: rawDeny,
+      } = req.body as ChannelPermissionOverwriteRequest;
 
-      const channel_overwrites = await ChannelService.getChannelPermissionOverwrites(
-        channel.id
-      );
+      if (!channel.guild_id) {
+        return res.status(400).json(errors.response_400.INVALID_CHANNEL_TYPE_ACTION);
+      }
 
-      const overwrites = channel_overwrites;
-      const overwriteIndex = channel_overwrites.findIndex((x) => x.id == id);
+      // the target must exist, checked before anything is written
+      if (type === 'member' && !guild.members.some((x) => x.user.id === id)) {
+        return res.status(404).json(errors.response_404.UNKNOWN_MEMBER);
+      }
 
+      const role = type === 'role' ? guild.roles.find((x) => x.id === id) : undefined;
+
+      if (type === 'role' && !role) {
+        return res.status(404).json(errors.response_404.UNKNOWN_ROLE);
+      }
+
+      // only keep bits that are real permissions
+      const knownBits = Object.values(permissions.toObject() as Record<string, number>);
       let allow = 0;
       let deny = 0;
 
-      const permissionValuesObject = permissions.toObject() as any;
-      const permissionKeys = Object.keys(permissionValuesObject);
-      const keys = permissionKeys.map((key) => permissionValuesObject[key]);
-
-      for (const permValue of keys) {
-        if (req.body.allow & permValue) {
-          allow |= permValue;
-        }
-
-        if (req.body.deny & permValue) {
-          deny |= permValue;
-        }
+      for (const bit of knownBits) {
+        if (rawAllow & bit) allow |= bit;
+        if (rawDeny & bit) deny |= bit;
       }
 
-      const isUpdate = overwriteIndex !== -1;
-      const actionType = isUpdate ? AuditLogActionType.CHANNEL_OVERWRITE_UPDATE : AuditLogActionType.CHANNEL_OVERWRITE_CREATE;
-      const auditChanges: AuditLogChange[] = [];
+      const overwrites = await ChannelService.getChannelPermissionOverwrites(channel.id);
+      const index = overwrites.findIndex((x) => x.id === id);
+      const entry = { id, allow, deny, type };
       const typeInt = type === 'role' ? 0 : 1;
 
-      if (!isUpdate) {
-        auditChanges.push({ key: 'allow', new_value: allow });
-        auditChanges.push({ key: 'deny', new_value: deny });
-        auditChanges.push({ key: 'type', new_value: typeInt });
-        auditChanges.push({ key: 'id', new_value: id });
-      } else {
-        const old = channel_overwrites[overwriteIndex];
+      const auditChanges: AuditLogChange[] = [];
+      const previous = index === -1 ? undefined : overwrites[index];
 
-        if (old.allow !== allow) {
-          auditChanges.push({ key: 'allow', old_value: old.allow, new_value: allow });
-        }
-        if (old.deny !== deny) {
-          auditChanges.push({ key: 'deny', old_value: old.deny, new_value: deny });
-        }
+      if (!previous) {
+        auditChanges.push(
+          { key: 'allow', new_value: allow },
+          { key: 'deny', new_value: deny },
+          { key: 'type', new_value: typeInt },
+          { key: 'id', new_value: id },
+        );
+      } else {
+        if (previous.allow !== allow)
+          auditChanges.push({ key: 'allow', old_value: previous.allow, new_value: allow });
+        if (previous.deny !== deny)
+          auditChanges.push({ key: 'deny', old_value: previous.deny, new_value: deny });
       }
 
+      const updatedOverwrites = previous
+        ? overwrites.map((o, i) => (i === index ? entry : o))
+        : [...overwrites, entry];
+
+      await ChannelService.updateChannelPermissionOverwrites(channel.id, updatedOverwrites);
+
       if (auditChanges.length > 0) {
-        const auditOptions: any = {
-          id: id,
-          type: typeInt.toString(),
-        };
-
-        if (type === 'role') {
-          const role = guild.roles?.find((r) => r.id === id);
-
-          if (role) {
-            auditOptions.role_name = role.name;
-          }
-        }
-
         await AuditLogService.insertEntry(
           guild.id,
           req.account.id,
           channel.id,
-          actionType,
-          req.headers['x-audit-log-reason'] === undefined ? null : req.headers['x-audit-log-reason'] as string,
+          previous
+            ? AuditLogActionType.CHANNEL_OVERWRITE_UPDATE
+            : AuditLogActionType.CHANNEL_OVERWRITE_CREATE,
+          auditReason(req),
           auditChanges,
-          auditOptions
+          { id, type: typeInt.toString(), ...(role && { role_name: role.name }) },
         );
       }
 
-      if (overwriteIndex === -1) {
-        overwrites.push({
-          id: id,
-          allow: allow,
-          deny: deny,
-          type: type,
-        });
-      } else {
-        overwrites[overwriteIndex] = {
-          id: id,
-          allow: allow,
-          deny: deny,
-          type: type,
-        };
-      }
-
-      if (type == 'member') {
-        const member = guild.members?.find((x) => x.user.id === id);
-
-        if (member == null) {
-          return res.status(404).json(errors.response_404.UNKNOWN_MEMBER);
-        }
-      } else if (type == 'role') {
-        const role = guild.roles?.find((x) => x.id === id);
-
-        if (role == null) {
-          return res.status(404).json(errors.response_404.UNKNOWN_ROLE);
-        }
-      }
-
-      await ChannelService.updateChannelPermissionOverwrites(channel.id, overwrites);
-
-      channel.permission_overwrites = overwrites;
-
-      await dispatcher.dispatchEventInChannel(req.guild.id, channel.id, 'CHANNEL_UPDATE', channel);
-      await lazyRequest.syncMemberList(req.guild.id, req.account.id); //do this just in case they deny/allow everyone to view a previously locked off/just unlocked channel
+      await dispatcher.dispatchEventInChannel(guild.id, channel.id, 'CHANNEL_UPDATE', (session) =>
+        globalUtils.personalizeChannelObject(session.socket, {
+          ...channel,
+          permission_overwrites: updatedOverwrites,
+        }),
+      );
+      await lazyRequest.syncMemberList(guild.id, req.account.id); //do this just in case they deny/allow everyone to view a previously locked off/just unlocked channel
 
       return res.status(204).send();
     } catch (error) {
@@ -634,70 +609,56 @@ router.delete(
   '/:channelid/permissions/:id',
   channelMiddleware,
   instanceMiddleware('VERIFIED_EMAIL_REQUIRED'),
-  guildPermissionsMiddleware('MANAGE_ROLES'),
+  channelPermissionsMiddleware('MANAGE_ROLES'),
   async (req: Request, res: Response) => {
     try {
-      const id = req.params.id;
+      const id = req.params.id as string;
+      const channel = req.channel;
 
-      const channel: Channel | null = req.channel;
+      if (!channel.guild_id) {
+        return res.status(400).json(errors.response_400.INVALID_CHANNEL_TYPE_ACTION);
+      }
 
-      const channel_overwrites = await ChannelService.getChannelPermissionOverwrites(
-        channel.id
-      );
+      const overwrites = await ChannelService.getChannelPermissionOverwrites(channel.id);
+      const deleted = overwrites.find((x) => x.id === id);
 
-      const overwriteIndex = channel_overwrites.findIndex((x) => x.id == id);
-
-      if (overwriteIndex === -1) {
+      if (!deleted) {
         return res.status(404).json(errors.response_404.UNKNOWN_OVERWRITE);
       }
 
-      const deletedOverwrite = channel_overwrites[overwriteIndex];
-      const typeInt = deletedOverwrite.type === 'role' ? 0 : 1;
-      
-      const auditChanges = [
-          { key: 'allow', old_value: deletedOverwrite.allow },
-          { key: 'deny', old_value: deletedOverwrite.deny  },
-          { key: 'type', old_value: typeInt },
-          { key: 'id', old_value: deletedOverwrite.id }
-      ];
+      const typeInt = deleted.type === 'role' ? 0 : 1;
+      const remaining = overwrites.filter((x) => x.id !== id);
 
-      const auditOptions: any = {
-          id: deletedOverwrite.id,
-          type: typeInt.toString(),
-      };
+      await ChannelService.updateChannelPermissionOverwrites(channel.id, remaining);
 
-      if (deletedOverwrite.type === 'role') {
-        const role = req.guild.roles?.find((r) => r.id === deletedOverwrite.id);
-
-        if (role) {
-          auditOptions.role_name = role.name;
-        }
-      }
+      const role =
+        deleted.type === 'role' ? req.guild.roles.find((r) => r.id === deleted.id) : undefined;
 
       await AuditLogService.insertEntry(
         req.guild.id,
         req.account.id,
         channel.id,
         AuditLogActionType.CHANNEL_OVERWRITE_DELETE,
-        req.headers['x-audit-log-reason'] === undefined ? null : req.headers['x-audit-log-reason'] as string,
-        auditChanges,
-        auditOptions
+        auditReason(req),
+        [
+          { key: 'allow', old_value: deleted.allow },
+          { key: 'deny', old_value: deleted.deny },
+          { key: 'type', old_value: typeInt },
+          { key: 'id', old_value: deleted.id },
+        ],
+        { id: deleted.id, type: typeInt.toString(), ...(role && { role_name: role.name }) },
       );
 
-      const updatedOverwrites = channel_overwrites.filter((x) => x.id !== id);
-
-      await ChannelService.updateChannelPermissionOverwrites(channel.id, updatedOverwrites);
-
-      channel.permission_overwrites = updatedOverwrites;
-
-      if (!req.channel_types_are_ints) {
-        channel.type = channel.type == ChannelType.VOICE ? 'voice' : 'text';
-      } else {
-        channel.type = parseInt(channel.type as string);
-      }
-
-      await dispatcher.dispatchEventInChannel(req.guild.id, channel.id, 'CHANNEL_UPDATE', channel);
-      await lazyRequest.syncMemberList(req.guild.id, req.account.id); //do this just in case they deny/allow everyone to view a previously 
+      await dispatcher.dispatchEventInChannel(req.guild.id, channel.id, 'CHANNEL_UPDATE', {
+        ...channel,
+        permission_overwrites: remaining,
+        type: req.channel_types_are_ints
+          ? channelType(req)
+          : channelType(req) === ChannelType.VOICE
+            ? 'voice'
+            : 'text',
+      });
+      await lazyRequest.syncMemberList(req.guild.id, req.account.id);
 
       return res.status(204).send();
     } catch (error) {
@@ -713,59 +674,101 @@ router.put(
   '/:channelid/recipients/:recipientid',
   channelMiddleware,
   instanceMiddleware('VERIFIED_EMAIL_REQUIRED'),
-  rateLimitMiddleware(
-     "updateMember"
-  ),
+  rateLimitMiddleware('updateMember'),
   recipientMiddleware,
   async (req: Request, res: Response) => {
     try {
       const sender = req.account;
       const channel = req.channel;
       const recipient = req.recipient;
+      const current = channel.recipients ?? [];
+      const type = channelType(req);
 
-      if (channel.type !== ChannelType.GROUPDM) {
-        return res.status(403).json({
-          code: 403,
-          message: 'Cannot add members to this type of channel.',
-        });
-      } //find the error
+      if (type !== ChannelType.DM && type !== ChannelType.GROUPDM) {
+        return res
+          .status(403)
+          .json({ code: 403, message: 'Cannot add members to this type of channel.' });
+      }
 
-      if (!channel.recipients?.find((x) => x.id === sender.id)) {
+      if (!current.some((x) => x.id === sender.id)) {
         return res.status(404).json(errors.response_404.UNKNOWN_CHANNEL);
       }
 
-      if (channel.recipients.length > 9) {
-        return res.status(403).json({
-          code: 403,
-          message: 'Maximum number of members for group reached (10).',
-        });
+      if (current.some((x) => x.id === recipient.id)) {
+        return res.status(400).json({ code: 400, message: 'That user is already in this group.' });
       }
 
-      if (!globalUtils.areWeFriends(sender.id, recipient.id)) {
-        return res.status(403).json({
-          code: 403,
-          message: 'You are not friends with the recipient.',
-        }); //figure this one out
+      if (current.length > 9) {
+        return res
+          .status(403)
+          .json({ code: 403, message: 'Maximum number of members for group reached (10).' });
       }
 
-      //Add recipient
-      channel.recipients.push(recipient);
+      const friendTargets = [...current.map((r) => r.id), recipient.id].filter(
+        (id) => id !== sender.id,
+      );
+      const friendChecks = await Promise.all(
+        friendTargets.map((id) => globalUtils.areWeFriends(sender.id, id)),
+      );
 
-      if (!(await ChannelService.updateChannelRecipients(channel.id, channel.recipients.map((recipient) => recipient.id))))
+      if (friendChecks.includes(false)) {
+        return res
+          .status(403)
+          .json({ code: 403, message: 'You are not friends with the recipient.' });
+      }
+
+      const miniRecipient = globalUtils.miniUserObject(recipient);
+
+      if (type === ChannelType.DM) {
+        const memberIds = [...new Set([sender.id, ...current.map((r) => r.id), recipient.id])];
+
+        const group = (await globalUtils.createChannel({
+          guildId: null,
+          name: null,
+          type: ChannelType.GROUPDM,
+          recipientIds: memberIds,
+          ownerId: sender.id,
+        })) as Channel;
+
+        await globalUtils.pingPrivateChannel(group);
+
+        const add_msg = await MessageService.createSystemMessage(
+          null,
+          group.id,
+          MessageType.ADD_TO_GROUP,
+          [sender, recipient],
+        );
+
+        await dispatcher.dispatchEventInPrivateChannel(group.id, 'MESSAGE_CREATE', add_msg);
+
+        return res.status(200).json(globalUtils.personalizeChannelObject(req, group, sender));
+      }
+
+      const recipients = [...current, miniRecipient];
+
+      if (
+        !(await ChannelService.updateChannelRecipients(
+          channel.id,
+          recipients.map((r) => r.id),
+        ))
+      ) {
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+      }
 
-      //Notify everyone else
-      await dispatcher.dispatchEventInPrivateChannel(channel.id, 'CHANNEL_UPDATE', function (socket: WebSocket) {
-        return globalUtils.personalizeChannelObject(socket, channel);
-      });
+      await dispatcher.dispatchEventInPrivateChannel(
+        channel.id,
+        'CHANNEL_UPDATE',
+        personalizedFor({ ...channel, recipients }),
+      );
 
-      //Notify new recipient
       await globalUtils.pingPrivateChannelUser(channel.id, recipient.id);
 
-      const add_msg = await MessageService.createSystemMessage(null, channel.id, MessageType.ADD_TO_GROUP, [
-        sender,
-        recipient,
-      ]);
+      const add_msg = await MessageService.createSystemMessage(
+        null,
+        channel.id,
+        MessageType.ADD_TO_GROUP,
+        [sender, recipient],
+      );
 
       await dispatcher.dispatchEventInPrivateChannel(channel.id, 'MESSAGE_CREATE', add_msg);
 
@@ -782,41 +785,59 @@ router.delete(
   '/:channelid/recipients/:recipientid',
   channelMiddleware,
   instanceMiddleware('VERIFIED_EMAIL_REQUIRED'),
-  rateLimitMiddleware(
-    "updateMember"
-  ),
+  rateLimitMiddleware('updateMember'),
   recipientMiddleware,
   async (req: Request, res: Response) => {
     try {
       const sender = req.account;
       const channel = req.channel;
       const recipient = req.recipient;
+      const current = channel.recipients ?? [];
 
-      if (channel.type !== ChannelType.GROUPDM) {
-        return res.status(403).json({
-          code: 403,
-          message: 'Cannot remove members from this type of channel.',
-        });
+      if (!isGroupDm(req)) {
+        return res
+          .status(403)
+          .json({ code: 403, message: 'Cannot remove members from this type of channel.' });
       }
 
       if (channel.owner_id !== sender.id) {
         return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
       }
 
-      //Remove recipient
-      channel.recipients = channel.recipients?.filter((recip) => recip.id !== recipient.id);
+      if (recipient.id === sender.id) {
+        return res
+          .status(400)
+          .json({ code: 400, message: 'Leave the group instead of removing yourself.' });
+      }
 
-      if (!(await ChannelService.updateChannelRecipients(channel.id, channel.recipients!.map((recipient) => recipient.id))))
+      if (!current.some((x) => x.id === recipient.id)) {
+        return res.status(404).json(errors.response_404.UNKNOWN_MEMBER);
+      }
+
+      const recipients = current.filter((r) => r.id !== recipient.id);
+
+      if (
+        !(await ChannelService.updateChannelRecipients(
+          channel.id,
+          recipients.map((r) => r.id),
+        ))
+      ) {
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+      }
 
       //Notify everyone else
-      await dispatcher.dispatchEventInPrivateChannel(channel.id, 'CHANNEL_UPDATE', function (socket: WebSocket) {
-        return globalUtils.personalizeChannelObject(socket, channel);
-      });
+      await dispatcher.dispatchEventInPrivateChannel(
+        channel.id,
+        'CHANNEL_UPDATE',
+        personalizedFor({ ...channel, recipients }),
+      );
 
-      const remove_msg = await MessageService.createSystemMessage(null, channel.id, MessageType.REMOVE_FROM_GROUP, [
-        recipient,
-      ]);
+      const remove_msg = await MessageService.createSystemMessage(
+        null,
+        channel.id,
+        MessageType.REMOVE_FROM_GROUP,
+        [sender, recipient],
+      );
 
       await dispatcher.dispatchEventInPrivateChannel(channel.id, 'MESSAGE_CREATE', remove_msg);
 
@@ -833,45 +854,26 @@ router.delete(
   '/:channelid',
   channelMiddleware,
   instanceMiddleware('VERIFIED_EMAIL_REQUIRED'),
-  guildPermissionsMiddleware('MANAGE_CHANNELS'),
-  rateLimitMiddleware(
-    "deleteChannel"
-  ),
+  channelPermissionsMiddleware('MANAGE_CHANNELS'),
+  rateLimitMiddleware('deleteChannel'),
   async (req: Request, res: Response) => {
     try {
       const sender = req.account;
       const channel = req.channel;
 
-      if (channel.type !== ChannelType.GROUPDM && channel.type !== ChannelType.DM) {
-        if (req.guild && req.guild.channels?.length === 1) {
-          return res.status(400).json({
-            code: 400,
-            message: 'You cannot delete all channels in this server',
-          });
-        }
-      } //Should we let them delete all channels in the server?
-
-      if (channel.type == ChannelType.DM || channel.type == ChannelType.GROUPDM) {
-        //Leaving a private channel
+      if (!channel.guild_id) {
         const userPrivateChannels = await ChannelService.getPrivateChannels(sender.id);
 
-        if (!userPrivateChannels) {
+        if (!userPrivateChannels.includes(channel.id)) {
           return res.status(404).json(errors.response_404.UNKNOWN_CHANNEL);
         }
 
-        //TODO: Elegant but inefficient
-        const newUserPrivateChannels = userPrivateChannels.filter((id) => id != channel.id);
-
-        if (newUserPrivateChannels.length == userPrivateChannels.length) {
-          return res.status(404).json(errors.response_404.UNKNOWN_CHANNEL);
-        }
-
-        const tryUpdate = await ChannelService.setPrivateChannels(
-          sender.id,
-          newUserPrivateChannels,
-        );
-
-        if (!tryUpdate) {
+        if (
+          !(await ChannelService.setPrivateChannels(
+            sender.id,
+            userPrivateChannels.filter((id) => id !== channel.id),
+          ))
+        ) {
           return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
         }
 
@@ -880,82 +882,92 @@ router.delete(
           guild_id: null,
         });
 
-        if (channel.type == ChannelType.GROUPDM) {
-          const newRecipientsList = channel.recipients?.filter(
-            (recipientObject) => recipientObject.id !== sender.id,
-          );
+        if (isGroupDm(req)) {
+          const remaining = (channel.recipients ?? []).filter((r) => r.id !== sender.id);
 
-          channel.recipients = newRecipientsList;
+          if (remaining.length === 0) {
+            await ChannelService.deleteChannel(channel.id); //delete group channel to free up the db
+
+            return res.status(204).send();
+          }
+
+          const updated: Channel = { ...channel, recipients: remaining };
 
           //handover logic
-          if (channel.owner_id === sender.id && newRecipientsList!.length > 0) {
-            const newOwnerId = newRecipientsList![0].id;
+          if (channel.owner_id === sender.id) {
+            updated.owner_id = remaining[0].id;
 
-            channel.owner_id = newOwnerId;
-
-            if (!(await ChannelService.updateChannel(channel.id, channel, true))) {
+            if (!(await ChannelService.updateChannel(channel.id, updated, true))) {
               return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
             }
-          } else if (newRecipientsList!.length === 0) {
-            await ChannelService.deleteChannel(channel.id);
-            return res.status(204).send(); //delete group channel to free up the db
           }
 
-          if (!(await ChannelService.updateChannelRecipients(channel.id, newRecipientsList?.map((recipient) => recipient.id)!)))
-           return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
-
-          await dispatcher.dispatchEventInPrivateChannel(channel.id, 'CHANNEL_UPDATE', function (socket: WebSocket) {
-            return globalUtils.personalizeChannelObject(socket, channel);
-          });
-        }
-      } else {
-        //Deleting a guild channel
-        if (req.params.channelid == req.params.guildid) {
-          //TODO: Allow on 2018+ guilds
-          return res.status(403).json({
-            code: 403,
-            message: 'The main channel cannot be deleted.',
-          });
-        }
-
-        await dispatcher.dispatchEventInChannel(req.guild.id, channel.id, 'CHANNEL_DELETE', {
-          id: channel.id,
-          guild_id: channel.guild_id,
-        });
-
-        const auditChanges = [
-          { key: 'name', old_value: channel.name },
-          { key: 'type', old_value: channel.type },
-          { key: 'parent_id', old_value: channel.parent_id }
-        ];
-
-        if (channel.type === ChannelType.TEXT) {
-          auditChanges.push({ key: 'topic', old_value: channel.topic ?? '' });
-
-          if (channel.rate_limit_per_user !== undefined) {
-            auditChanges.push({ key: 'rate_limit_per_user', old_value: channel.rate_limit_per_user });
+          if (
+            !(await ChannelService.updateChannelRecipients(
+              channel.id,
+              remaining.map((r) => r.id),
+            ))
+          ) {
+            return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
           }
+
+          await dispatcher.dispatchEventInPrivateChannel(
+            channel.id,
+            'CHANNEL_UPDATE',
+            personalizedFor(updated),
+          );
         }
 
-        if (channel.type === ChannelType.VOICE) {
-          auditChanges.push({ key: 'bitrate', old_value: channel.bitrate ?? 64000 });
-          auditChanges.push({ key: 'user_limit', old_value: channel.user_limit ?? 0 });
-        }
-        
-        await AuditLogService.insertEntry(
-          channel.guild_id!,
-          req.account.id,
-          channel.id,
-          AuditLogActionType.CHANNEL_DELETE,
-          req.headers['x-audit-log-reason'] as string ?? null,
-          auditChanges,
-          {}
-        );
+        return res.status(204).send();
+      }
 
-        if (!(await ChannelService.deleteChannel(channel.id))) {
-          return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+      const guild = req.guild;
+
+      if (guild.channels.length === 1) {
+        return res
+          .status(400)
+          .json({ code: 400, message: 'You cannot delete all channels in this server' });
+      } //Should we let them delete all channels in the server?
+
+      const type = channelType(req);
+      const auditChanges: AuditLogChange[] = [
+        { key: 'name', old_value: channel.name },
+        { key: 'type', old_value: type },
+        { key: 'parent_id', old_value: channel.parent_id },
+      ];
+
+      if (type === ChannelType.TEXT) {
+        auditChanges.push({ key: 'topic', old_value: channel.topic ?? '' });
+
+        if (channel.rate_limit_per_user !== undefined) {
+          auditChanges.push({ key: 'rate_limit_per_user', old_value: channel.rate_limit_per_user });
         }
       }
+
+      if (type === ChannelType.VOICE) {
+        auditChanges.push({ key: 'bitrate', old_value: channel.bitrate ?? 64000 });
+        auditChanges.push({ key: 'user_limit', old_value: channel.user_limit ?? 0 });
+      }
+
+      // dispatched before the delete, because the per-member permission lookup needs the channel to exist
+      await dispatcher.dispatchEventInChannel(guild.id, channel.id, 'CHANNEL_DELETE', {
+        id: channel.id,
+        guild_id: channel.guild_id,
+      });
+
+      if (!(await ChannelService.deleteChannel(channel.id))) {
+        return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+      }
+
+      await AuditLogService.insertEntry(
+        channel.guild_id,
+        sender.id,
+        channel.id,
+        AuditLogActionType.CHANNEL_DELETE,
+        auditReason(req),
+        auditChanges,
+        {},
+      );
 
       return res.status(204).send();
     } catch (error) {
@@ -969,11 +981,10 @@ router.delete(
 router.use(
   '/:channelid/pins',
   channelMiddleware,
+  privateChannelAccessMiddleware,
   instanceMiddleware('VERIFIED_EMAIL_REQUIRED'),
-  rateLimitMiddleware(
-    "pins"
-  ),
-  pins
+  rateLimitMiddleware('pins'),
+  pins,
 );
 
 export default router;

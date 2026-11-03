@@ -284,6 +284,13 @@ model Message {
   @@map("messages")
 }
 
+model InstanceInvite {
+  code       String   @id
+  created_at DateTime @default(now())
+
+  @@map("instance_invites")
+}
+
 model Acknowledgement {
   user_id            String
   channel_id         String

@@ -199,7 +199,10 @@ export class GatewayServer extends EventEmitter {
         );
       } //ignore heartbeat stuff
 
-      await handler(socket, packet as never);
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+      if (handler) {
+        await handler(socket, packet as never);
+      }
     } catch (error) {
       logText(error, 'error');
 
@@ -239,7 +242,10 @@ export class GatewayServer extends EventEmitter {
       voiceStates.splice(possibleIndex, 1);
     }
 
-    socket.session.onClose();
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+    if (socket.session) {
+      socket.session.onClose();
+    }
   }
 
   public ready(server: Server, debugLogs = false) {

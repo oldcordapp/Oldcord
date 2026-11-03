@@ -12,5 +12,6 @@ oldplunger/src/plugins/plugins.js
 *.pem
 *.log
 
-/server/generated/prisma
+/server/generated/prisma/
+/server/prisma/migrations
 .env

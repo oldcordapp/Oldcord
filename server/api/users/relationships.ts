@@ -1,4 +1,4 @@
-import { type Request, type Response,Router } from 'express';
+import { type Request, type Response, Router } from 'express';
 
 import dispatcher from '../../helpers/dispatcher.ts';
 import errors from '../../helpers/errors.ts';
@@ -14,23 +14,27 @@ import { RelationshipService } from '../services/relationshipService.ts';
 
 const router = Router();
 
-router.get('/', cacheForMiddleware(60 * 5, "private", false), async (req: Request, res: Response) => {
-  try {
-    const account = req.account;
+router.get(
+  '/',
+  cacheForMiddleware(60 * 5, 'private', false),
+  async (req: Request, res: Response) => {
+    try {
+      const account = req.account;
 
-    if (account.bot) {
-      return res.status(403).json(errors.response_403.BOTS_CANNOT_USE_THIS_ENDPOINT); //bots.. ermm
+      if (account.bot) {
+        return res.status(403).json(errors.response_403.BOTS_CANNOT_USE_THIS_ENDPOINT); //bots.. ermm
+      }
+
+      const relationships = await RelationshipService.getRelationshipsByUserId(account.id);
+
+      return res.status(200).json(relationships);
+    } catch (error) {
+      logText(error, 'error');
+
+      return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
     }
-
-    const relationships = await RelationshipService.getRelationshipsByUserId(account.id);
-    
-    return res.status(200).json(relationships);
-  } catch (error) {
-    logText(error, 'error');
-
-    return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
-  }
-});
+  },
+);
 
 router.delete('/:userid', userMiddleware, async (req: Request, res: Response) => {
   try {
@@ -51,6 +55,7 @@ router.delete('/:userid', userMiddleware, async (req: Request, res: Response) =>
     }
 
     const relationships = await RelationshipService.getRelationshipsByUserId(account.id);
+
     const relationship = relationships.find((item) => item.id === user.id);
 
     if (!relationship) {
@@ -70,7 +75,11 @@ router.delete('/:userid', userMiddleware, async (req: Request, res: Response) =>
 
     relationship.type = RelationshipType.NONE; //this happens in all cases
 
-    await RelationshipService.modifyRelationship(account.id, relationship.id, RelationshipType.NONE);
+    await RelationshipService.modifyRelationship(
+      account.id,
+      relationship.id,
+      RelationshipType.NONE,
+    );
 
     return res.status(204).send();
   } catch (error) {
@@ -80,68 +89,75 @@ router.delete('/:userid', userMiddleware, async (req: Request, res: Response) =>
   }
 });
 
-router.put('/:userid', userMiddleware, validateBody(RelationshipUpdateRequest), async (req: Request, res: Response) => {
-  try {
-    const account = req.account;
-    const user = req.user;
-    const { type: bodyType } = req.body as RelationshipUpdateRequest;
+router.put(
+  '/:userid',
+  userMiddleware,
+  validateBody(RelationshipUpdateRequest),
+  async (req: Request, res: Response) => {
+    try {
+      const account = req.account;
+      const user = req.user;
+      const { type: bodyType } = req.body as RelationshipUpdateRequest;
 
-    if (account.bot || user.bot) {
-      return res.status(403).json(errors.response_403.BOTS_CANNOT_HAVE_FRIENDS);
-    }
-
-    if (user.id === account.id) {
-      return res.status(403).json(errors.response_403.CANNOT_FRIEND_SELF);
-    }
-
-    const relationships = await RelationshipService.getRelationshipsByUserId(account.id);
-    const relationship = relationships.find((item) => item.id === user.id);
-
-    if (bodyType === RelationshipType.BLOCKED) {
-      if (relationship?.type === RelationshipType.FRIEND) {
-        await RelationshipService.modifyRelationship(account.id, user.id, RelationshipType.NONE);
-        await dispatcher.dispatchEventTo(user.id, 'RELATIONSHIP_REMOVE', { id: account.id });
+      if (account.bot || user.bot) {
+        return res.status(403).json(errors.response_403.BOTS_CANNOT_HAVE_FRIENDS);
       }
 
-      await RelationshipService.addRelationship(account.id, user.id, RelationshipType.BLOCKED);
-      await dispatcher.dispatchEventTo(account.id, 'RELATIONSHIP_ADD', {
-        id: user.id, type: RelationshipType.BLOCKED, user: globalUtils.miniUserObject(user),
-      });
+      if (user.id === account.id) {
+        return res.status(403).json(errors.response_403.CANNOT_FRIEND_SELF);
+      }
+
+      const relationships = await RelationshipService.getRelationshipsByUserId(account.id);
+      const relationship = relationships.find((item) => item.id === user.id);
+
+      if (bodyType === RelationshipType.BLOCKED) {
+        if (relationship?.type === RelationshipType.FRIEND) {
+          await RelationshipService.modifyRelationship(account.id, user.id, RelationshipType.NONE);
+          await dispatcher.dispatchEventTo(user.id, 'RELATIONSHIP_REMOVE', { id: account.id });
+        }
+
+        await RelationshipService.addRelationship(account.id, user.id, RelationshipType.BLOCKED);
+        await dispatcher.dispatchEventTo(account.id, 'RELATIONSHIP_ADD', {
+          id: user.id,
+          type: RelationshipType.BLOCKED,
+          user: globalUtils.miniUserObject(user),
+        });
+
+        return res.status(204).send();
+      }
+
+      if (relationship?.type === RelationshipType.INCOMING_FR) {
+        await RelationshipService.modifyRelationship(account.id, user.id, RelationshipType.FRIEND);
+
+        await dispatcher.dispatchEventTo(account.id, 'RELATIONSHIP_ADD', {
+          id: user.id,
+          type: RelationshipType.FRIEND,
+          user: globalUtils.miniUserObject(user),
+        });
+
+        await dispatcher.dispatchEventTo(user.id, 'RELATIONSHIP_ADD', {
+          id: account.id,
+          type: RelationshipType.FRIEND,
+          user: globalUtils.miniUserObject(account),
+        });
+
+        return res.status(204).send();
+      }
+
+      const result = await RelationshipService.handleFriendRequest(account.id, user.id);
+
+      if (result.status !== 200) {
+        return res.status(result.status).json(result);
+      }
 
       return res.status(204).send();
+    } catch (error) {
+      logText(error, 'error');
+
+      return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
     }
-
-    if (relationship?.type === RelationshipType.INCOMING_FR) {
-      await RelationshipService.modifyRelationship(account.id, user.id, RelationshipType.FRIEND);
-
-      await dispatcher.dispatchEventTo(account.id, 'RELATIONSHIP_ADD', {
-        id: user.id, 
-        type: RelationshipType.FRIEND, 
-        user: globalUtils.miniUserObject(user)
-      });
-
-      await dispatcher.dispatchEventTo(user.id, 'RELATIONSHIP_ADD', {
-        id: account.id, 
-        type: RelationshipType.FRIEND, 
-        user: globalUtils.miniUserObject(account)
-      });
-
-      return res.status(204).send();
-    }
-
-    const result = await RelationshipService.handleFriendRequest(account.id, user.id);
-
-    if (result.status !== 200) {
-      return res.status(result.status).json(result);
-    }
-
-    return res.status(204).send();
-  } catch (error) {
-    logText(error, 'error');
-
-    return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
-  }
-});
+  },
+);
 
 router.post('/', validateBody(SendFriendRequestRequest), async (req: Request, res: Response) => {
   try {
@@ -164,7 +180,7 @@ router.post('/', validateBody(SendFriendRequestRequest), async (req: Request, re
     } else if (username && discriminator) {
       const tag = `${username}#${discriminator.padStart(4, '0')}`;
 
-      targetUser = await AccountService.getByTag(tag) as Account;
+      targetUser = (await AccountService.getByTag(tag)) as Account;
     } else {
       return res.status(400).json({
         code: 400,
@@ -177,11 +193,17 @@ router.post('/', validateBody(SendFriendRequestRequest), async (req: Request, re
     }
 
     if (account.id === targetUser.id) {
-       return res.status(403).json(errors.response_403.CANNOT_FRIEND_SELF);
+      return res.status(403).json(errors.response_403.CANNOT_FRIEND_SELF);
     }
 
     if (targetUser.bot) {
-       return res.status(403).json(errors.response_403.BOTS_CANNOT_HAVE_FRIENDS);
+      return res.status(403).json(errors.response_403.BOTS_CANNOT_HAVE_FRIENDS);
+    }
+
+    const result = await RelationshipService.handleFriendRequest(account.id, targetUser.id);
+
+    if (result.status !== 200) {
+      return res.status(result.status).json(result);
     }
 
     return res.status(204).send();

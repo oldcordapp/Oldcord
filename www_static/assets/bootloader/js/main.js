@@ -127,9 +127,11 @@ class Bootloader {
     try {
       hasToken = Boolean(window.localStorage?.getItem('token'));
     } catch {
+      this.hadToken = false;
       return;
     }
 
+    this.hadToken = hasToken;
     if (hasToken) return;
 
     const brokenBuilds = [
@@ -220,7 +222,7 @@ class Bootloader {
 
     this.setupDOM(head, body, styles, scripts);
 
-    this.oldplunger.startPlugins('DOMContentLoaded');
+    this.oldplunger?.startPlugins?.('DOMContentLoaded');
 
     this.setupResourceInterceptor();
 
@@ -232,7 +234,7 @@ class Bootloader {
 
     await this.executeScripts();
     await this.waitForMount();
-    this.startTokenMonitor();
+    if (!this.hadToken) this.startTokenMonitor();
     this.startHeadCleanup();
   }
 

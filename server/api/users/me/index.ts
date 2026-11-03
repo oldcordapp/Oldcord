@@ -1,9 +1,15 @@
-import type { NextFunction, Request, Response } from "express";
+import type { NextFunction, Request, Response } from 'express';
 import { Router } from 'express';
 
-import globalUtils, { generateString } from '../../../helpers/globalutils.ts';
+import globalUtils, { generateString, UpdateAccountResult } from '../../../helpers/globalutils.ts';
 import { logText } from '../../../helpers/logger.ts';
-import { applicationMiddleware, cacheForMiddleware, rateLimitMiddleware, userMiddleware, validateBody } from '../../../helpers/middlewares.ts';
+import {
+  applicationMiddleware,
+  cacheForMiddleware,
+  rateLimitMiddleware,
+  userMiddleware,
+  validateBody,
+} from '../../../helpers/middlewares.ts';
 
 const router = Router();
 
@@ -13,29 +19,47 @@ import { totp } from 'speakeasy';
 import { z } from 'zod';
 
 import { AccountService } from '../../../api/services/accountService.ts';
-import { MessageService } from '../../../api/services/messageService.ts'
+import { MessageService } from '../../../api/services/messageService.ts';
 import ctx from '../../../context.ts';
-import type { InputJsonValue } from "../../../generated/prisma/client/internal/prismaNamespace.ts";
+import type { InputJsonValue } from '../../../generated/prisma/client/internal/prismaNamespace.ts';
 import dispatcher from '../../../helpers/dispatcher.ts';
 import errors from '../../../helpers/errors.ts';
 import md5 from '../../../helpers/md5.ts';
 import { prisma } from '../../../prisma.ts';
-import type { Account, AccountSettings } from "../../../types/account.ts";
-import { RedeemCodeRequest } from "../../../types/requests/redeemCodeRequest.ts";
-import { TotpDisableRequest, TotpEnableRequest } from "../../../types/requests/totpRequest.ts";
-import { UserNoteUpdateRequest } from "../../../types/requests/userNoteUpdateRequest.ts";
-import { UserSettingsUpdateRequest } from "../../../types/requests/userSettingsUpdateRequest.js";
+import type { Account, AccountSettings } from '../../../types/account.ts';
+import { RedeemCodeRequest } from '../../../types/requests/redeemCodeRequest.ts';
+import { TotpDisableRequest, TotpEnableRequest } from '../../../types/requests/totpRequest.ts';
+import { UserNoteUpdateRequest } from '../../../types/requests/userNoteUpdateRequest.ts';
+import { UserSettingsUpdateRequest } from '../../../types/requests/userSettingsUpdateRequest.js';
 import relationships from '../relationships.js';
 import billing from './billing.ts';
 import connections from './connections.ts';
 import guilds from './guilds.ts';
 
-interface UsernameLimit { min: number; max: number }
+interface UsernameLimit {
+  min: number;
+  max: number;
+}
 
 const emptyToUndefined = (v: unknown) => (v === '' || v === null ? undefined : v);
 const nullToUndefined = (v: unknown) => (v === null ? undefined : v);
 
-const AVATAR_REGEX = /^(?:data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+|[A-Za-z0-9_-]{1,64})$/;
+const AVATAR_REGEX =
+  /^(?:data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+|[A-Za-z0-9_-]{1,64})$/;
+
+const SELF_SELECT = {
+  id: true,
+  username: true,
+  discriminator: true,
+  avatar: true,
+  email: true,
+  flags: true,
+  verified: true,
+  mfa_enabled: true,
+  token: true,
+} as const;
+
+const fieldRequired = (field: string) => ({ code: 400, [field]: 'This field is required' });
 
 function buildUserUpdateRequest(usernameLimit?: UsernameLimit) {
   let username = z.string({ error: 'Must be a string.' });
@@ -57,9 +81,7 @@ function buildUserUpdateRequest(usernameLimit?: UsernameLimit) {
       ),
       avatar: z.preprocess(
         nullToUndefined,
-        z
-          .union([z.literal(''), z.string().regex(AVATAR_REGEX, 'Invalid image.')])
-          .optional(),
+        z.union([z.literal(''), z.string().regex(AVATAR_REGEX, 'Invalid image.')]).optional(),
       ),
       email: z.preprocess(
         (v) => (typeof v === 'string' && v.trim() === '' ? undefined : emptyToUndefined(v)),
@@ -92,7 +114,9 @@ function buildUserUpdateRequest(usernameLimit?: UsernameLimit) {
 
 type UserUpdateRequest = z.infer<ReturnType<typeof buildUserUpdateRequest>>;
 
-const validateUserUpdate = (req: Request, res: Response, next: NextFunction) => { validateBody(buildUserUpdateRequest(ctx.config?.limits.username))(req, res, next); };
+const validateUserUpdate = (req: Request, res: Response, next: NextFunction) => {
+  validateBody(buildUserUpdateRequest(ctx.config?.limits.username))(req, res, next);
+};
 
 function saveBotAvatar(accountId: string, avatar: string | null): string | null {
   if (!avatar?.startsWith('data:image/')) return avatar;
@@ -110,7 +134,18 @@ function saveBotAvatar(accountId: string, avatar: string | null): string | null 
   return hash;
 }
 
-type SelfFields = Pick<Account, 'avatar' | 'discriminator' | 'email' | 'flags' | 'id' | 'token' | 'username' | 'verified' | 'mfa_enabled'>;
+type SelfFields = Pick<
+  Account,
+  | 'avatar'
+  | 'discriminator'
+  | 'email'
+  | 'flags'
+  | 'id'
+  | 'token'
+  | 'username'
+  | 'verified'
+  | 'mfa_enabled'
+>;
 
 function selfPayload(a: SelfFields) {
   return {
@@ -137,11 +172,20 @@ router.use('/connections', connections);
 router.use('/guilds', guilds);
 router.use('/billing', billing);
 
-router.get('/', cacheForMiddleware(60 * 5, "private", false), (req: Request, res: Response) => {
+router.get('/', cacheForMiddleware(60 * 5, 'private', false), (req: Request, res: Response) => {
   try {
-    const { 
-      id, username, discriminator, email, verified, 
-      avatar, bot, created_at, flags, public_flags, premium 
+    const {
+      id,
+      username,
+      discriminator,
+      email,
+      verified,
+      avatar,
+      bot,
+      created_at,
+      flags,
+      public_flags,
+      premium,
     } = req.account;
 
     const userProfile = {
@@ -155,14 +199,10 @@ router.get('/', cacheForMiddleware(60 * 5, "private", false), (req: Request, res
       created_at,
       flags,
       public_flags,
-      premium
+      premium,
     };
 
-    return res
-      .status(200)
-      .json(
-        userProfile
-      );
+    return res.status(200).json(userProfile);
   } catch (error) {
     logText(error, 'error');
 
@@ -172,9 +212,7 @@ router.get('/', cacheForMiddleware(60 * 5, "private", false), (req: Request, res
 
 router.patch(
   '/',
-  rateLimitMiddleware(
-    "updateMe",
-  ),
+  rateLimitMiddleware('updateMe'),
   validateUserUpdate,
   async (req: Request, res: Response) => {
     try {
@@ -203,164 +241,130 @@ router.patch(
 
         avatar = saveBotAvatar(account.id, avatar);
 
-        await prisma.bot.update({
-          where: { id: account.id },
-          data: { avatar, username },
-        });
+        await prisma.$transaction([
+          prisma.bot.update({ where: { id: account.id }, data: { avatar, username } }),
+          prisma.user.update({ where: { id: account.id }, data: { avatar, username } }),
+        ]);
 
         return res.status(200).json({ ...account, username, avatar });
       }
 
-      // New accounts via invite (unclaimed account) have null email and null password.
-      // By genius Discord engineering if they claim an account it does not use new_password it uses password.
+      const stored = await prisma.user.findUnique({
+        where: { id: account.id },
+        select: { ...SELF_SELECT, password: true },
+      });
 
-      const previousEmail = account.email;
-      const username = body.username ?? account.username;
-      const discriminator = body.discriminator ?? account.discriminator;
+      if (!stored) {
+        return res.status(401).json(errors.response_401.UNAUTHORIZED);
+      }
 
-      let email: string | null = null;
-      let newEmail: string | null = null;
-      let password: string | null = null;
-      let newPassword: string | null = null;
+      const hasEmail = !!stored.email;
+      const hasPassword = !!stored.password;
 
-      if (account.email) {
-        if (body.email) {
-          email = account.email;
+      const username = body.username ?? stored.username;
+      const discriminator = body.discriminator ?? stored.discriminator;
+      const newEmail = body.email && body.email !== stored.email ? body.email : null;
 
-          if (body.email !== account.email) {
-            newEmail = body.email;
+      const currentPassword = hasPassword ? (body.password ?? null) : null;
+      const newPassword = hasPassword ? (body.new_password ?? null) : (body.password ?? null);
+
+      const identityChanged =
+        username !== stored.username || discriminator !== stored.discriminator;
+      const sensitive = identityChanged || newEmail !== null || newPassword !== null;
+
+      if (sensitive) {
+        // an account without a password has to set one, and claiming needs email + password
+        if (!hasPassword && !newPassword) {
+          return res.status(400).json(fieldRequired('password'));
+        }
+
+        if (!hasEmail && !newEmail) {
+          return res.status(400).json(fieldRequired('email'));
+        }
+
+        if (hasEmail && !body.email) {
+          return res.status(400).json(fieldRequired('email'));
+        }
+
+        if (hasPassword) {
+          if (!currentPassword) {
+            return res.status(400).json(fieldRequired('password'));
+          }
+
+          // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+          if (!compareSync(currentPassword, stored.password!)) {
+            return res.status(400).json({ code: 400, password: 'Incorrect password' });
           }
         }
-      } else {
-        newEmail = body.email ?? null;
-      }
 
-      if (account.password) {
-        password = body.password ?? null;
-        newPassword = body.new_password ?? null;
-      } else {
-        newPassword = body.password ?? null;
-      }
+        if (username !== stored.username) {
+          const goodUsername = globalUtils.checkUsername(username);
 
-      // to claim an acc you need both the email and pw, never just one of them
-      if (!account.email && !account.password) {
-        if (newPassword && !newEmail) {
-          return res.status(400).json({ code: 400, email: 'This field is required' });
+          if (goodUsername.code !== 200) {
+            return res.status(goodUsername.code).json(goodUsername);
+          }
         }
 
-        if (newEmail && !newPassword) {
-          return res.status(400).json({ code: 400, password: 'This field is required' });
+        if (newEmail) {
+          if (await globalUtils.badEmail(newEmail)) {
+            return res.status(400).json({
+              code: 400,
+              email: 'That email address is not allowed. Try another.',
+            });
+          }
+
+          if (await prisma.user.findUnique({ where: { email: newEmail }, select: { id: true } })) {
+            return res.status(400).json({ code: 400, email: 'Email is already registered.' });
+          }
         }
       }
 
-      // avatar change
-      if ((email ?? null) === (account.email ?? null) && newPassword === null && password === null && username === account.username && discriminator === account.discriminator) {
-        const tryUpdate = await globalUtils.updateAccount(account, body.avatar ?? null, account.username, account.discriminator, null, null, null);
-
-        if (tryUpdate !== 3 && tryUpdate !== 2) {
-          return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
-        }
-
-        const retAccount = await prisma.user.findUnique({
-          where: { id: account.id },
-          select: {
-            token: true,
-            avatar: true,
-            discriminator: true,
-            email: true,
-            flags: true,
-            id: true,
-            username: true,
-            verified: true,
-            mfa_enabled: true,
-          },
-        });
-
-        if (!retAccount) {
-          return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
-        }
-
-        const payload = selfPayload(retAccount as Account);
-
-        await dispatcher.dispatchEventTo(retAccount.id, 'USER_UPDATE', payload);
-
-        dispatcher.dispatchGuildMemberUpdateToAllTheirGuilds(retAccount.id, retAccount as Account);
-
-        return res.status(200).json(payload);
-      }
-
-      if (account.password && password === null) {
-        return res.status(400).json({ code: 400, password: 'This field is required' });
-      }
-
-      if (account.email && email === null) {
-        return res.status(400).json({ code: 400, email: 'This field is required' });
-      }
-
-      const goodUsername = globalUtils.checkUsername(username);
-
-      if (goodUsername.code !== 200) {
-        return res.status(goodUsername.code).json(goodUsername);
-      }
-
-      // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-      if (password && !compareSync(password, account.password!)) {
-        return res.status(400).json({ code: 400, password: 'Incorrect password' });
-      }
-
-      const attemptToUpdate = await globalUtils.updateAccount(
-        account,
+      const result = await globalUtils.updateAccount(
+        stored as unknown as Account,
         body.avatar ?? null,
-        username,
-        discriminator,
-        password,
-        newPassword,
-        newEmail,
+        sensitive ? username : stored.username,
+        sensitive ? discriminator : stored.discriminator,
+        sensitive ? currentPassword : null,
+        sensitive ? newPassword : null,
+        sensitive ? newEmail : null,
       );
 
-      if (attemptToUpdate !== 3) {
-        if (attemptToUpdate === -1) {
-          return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+      if (result !== UpdateAccountResult.Success) {
+        if (result === UpdateAccountResult.InvalidPassword) {
+          return res.status(400).json({ code: 400, password: 'Incorrect password' });
         }
 
-        if (attemptToUpdate === 2) {
-          return res.status(400).json({ code: 400, password: 'Incorrect password' }); //how?
+        if (result === UpdateAccountResult.InvalidDiscriminator) {
+          return res.status(400).json({ code: 400, username: 'Username#Tag combo already taken.' });
         }
 
-        if (attemptToUpdate === 0) {
-          return res.status(400).json({
-            code: 400,
-            username: 'Username#Tag combo already taken.',
-          }); //legacy response iirc
-        }
-
-        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-        if (attemptToUpdate === 1) {
+        if (result === UpdateAccountResult.UsernameFull) {
           return res.status(400).json(errors.response_400.TOO_MANY_USERS);
         }
-      }
 
-      const updated = await AccountService.getById(account.id);
-
-      if (!updated) {
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
       }
 
-      const newAcc = updated as Account;
-
-      // Email changed (or account just claimed): they need to verify the new address
-      if (previousEmail != newAcc.email) {
-        newAcc.verified = false;
-
-        await prisma.user.update({
-          where: { id: updated.id },
-          data: { verified: false },
-        });
+      // a new or changed email has to be verified again
+      if (newEmail) {
+        await prisma.user.update({ where: { id: stored.id }, data: { verified: false } });
       }
 
-      const payload = selfPayload(newAcc);
+      const row = await prisma.user.findUnique({ where: { id: stored.id }, select: SELF_SELECT });
 
-      await dispatcher.dispatchEventTo(updated.id, 'USER_UPDATE', payload);
+      if (!row) {
+        return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+      }
+
+      const payload = selfPayload(row as unknown as SelfFields);
+
+      await dispatcher.dispatchEventTo(row.id, 'USER_UPDATE', payload);
+
+      const full = await AccountService.getById(row.id);
+
+      if (full) {
+        dispatcher.dispatchGuildMemberUpdateToAllTheirGuilds(full.id, full as Account);
+      }
 
       return res.status(200).json(payload);
     } catch (error) {
@@ -372,51 +376,59 @@ router.patch(
 );
 
 //Or this
-router.get('/settings', cacheForMiddleware(60 * 5, "private", false), (req: Request, res: Response) => {
-  try {
-    const account = req.account;
+router.get(
+  '/settings',
+  cacheForMiddleware(60 * 5, 'private', false),
+  (req: Request, res: Response) => {
+    try {
+      const account = req.account;
 
-    return res.status(200).json(account.settings);
-  } catch (error) {
-    logText(error, 'error');
+      return res.status(200).json(account.settings);
+    } catch (error) {
+      logText(error, 'error');
 
-    return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
-  }
-});
-
-router.patch('/settings', validateBody(UserSettingsUpdateRequest), async (req: Request, res: Response) => {
-  try {
-    const account = req.account;
-    const body = req.body as UserSettingsUpdateRequest;
-
-    const new_settings: AccountSettings = { ...account.settings, ...body } as AccountSettings; //masterful move
-
-    await prisma.user.update({
-      where: { id: account.id },
-      data: { settings: new_settings as unknown as InputJsonValue },
-    });
-
-    await dispatcher.dispatchEventTo(account.id, 'USER_SETTINGS_UPDATE', new_settings);
-
-    if (body.status) {
-      const userSessions = ctx.userSessions.get(account.id);
-
-      if (userSessions && userSessions.length > 0) {
-        for (const session of userSessions) {
-          session.presence.status = body.status;
-        }
-
-        await userSessions[0].dispatchPresenceUpdate(body.status);
-      }
+      return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
     }
+  },
+);
 
-    return res.status(204).send();
-  } catch (error) {
-    logText(error, 'error');
+router.patch(
+  '/settings',
+  validateBody(UserSettingsUpdateRequest),
+  async (req: Request, res: Response) => {
+    try {
+      const account = req.account;
+      const body = req.body as UserSettingsUpdateRequest;
 
-    return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
-  }
-});
+      const new_settings: AccountSettings = { ...account.settings, ...body } as AccountSettings; //masterful move
+
+      await prisma.user.update({
+        where: { id: account.id },
+        data: { settings: new_settings as unknown as InputJsonValue },
+      });
+
+      await dispatcher.dispatchEventTo(account.id, 'USER_SETTINGS_UPDATE', new_settings);
+
+      if (body.status) {
+        const userSessions = ctx.userSessions.get(account.id);
+
+        if (userSessions && userSessions.length > 0) {
+          for (const session of userSessions) {
+            session.presence.status = body.status;
+          }
+
+          await userSessions[0].dispatchPresenceUpdate(body.status);
+        }
+      }
+
+      return res.status(204).send();
+    } catch (error) {
+      logText(error, 'error');
+
+      return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+    }
+  },
+);
 
 router.get(/\/settings-proto\/.*/, (_req: Request, res: Response) => {
   try {
@@ -460,91 +472,104 @@ router.patch(/\/settings-proto\/.*/, (_req: Request, res: Response) => {
   }
 });
 
-router.put('/notes/:userid', userMiddleware, validateBody(UserNoteUpdateRequest), async (req: Request, res: Response) => {
-  try {
-    const account = req.account;
-    const user = req.user;
-    const { note: new_notes } = req.body as UserNoteUpdateRequest;
+router.put(
+  '/notes/:userid',
+  userMiddleware,
+  validateBody(UserNoteUpdateRequest),
+  async (req: Request, res: Response) => {
+    try {
+      const account = req.account;
+      const user = req.user;
+      const { note: new_notes } = req.body as UserNoteUpdateRequest;
 
-    await prisma.userNote.upsert({
-      where: {
-        user_id_author_id: {
+      await prisma.userNote.upsert({
+        where: {
+          user_id_author_id: {
+            user_id: user.id,
+            author_id: account.id,
+          },
+        },
+        update: {
+          note: new_notes,
+        },
+        create: {
           user_id: user.id,
           author_id: account.id,
+          note: new_notes,
         },
-      },
-      update: {
+      });
+
+      await dispatcher.dispatchEventTo(account.id, 'USER_NOTE_UPDATE', {
+        id: user.id,
         note: new_notes,
-      },
-      create: {
-        user_id: user.id,
-        author_id: account.id,
-        note: new_notes,
-      },
-    });
+      });
 
-    await dispatcher.dispatchEventTo(account.id, 'USER_NOTE_UPDATE', {
-      id: user.id,
-      note: new_notes,
-    });
+      return res.status(204).send();
+    } catch (error) {
+      logText(error, 'error');
 
-    return res.status(204).send();
-  } catch (error) {
-    logText(error, 'error');
-
-    return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
-  }
-}); //too little for its own file
+      return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+    }
+  },
+); //too little for its own file
 
 //Leaving guilds in late 2016
 
-router.get('/mentions', cacheForMiddleware(60 * 5, "private", false), async (req: Request, res: Response) => {
-  try {
-    const account = req.account;
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-    const limit = parseInt(req.query.limit as string) ?? 25;
-    const guild_id = req.query.guild_id;
-    const include_roles = (req.query.roles ?? "") === 'true';
-    const include_everyone_mentions = req.query.everyone !== 'false';
-    const before = req.query.before;
+router.get(
+  '/mentions',
+  cacheForMiddleware(60 * 5, 'private', false),
+  async (req: Request, res: Response) => {
+    try {
+      const account = req.account;
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+      const limit = parseInt(req.query.limit as string) ?? 25;
+      const guild_id = req.query.guild_id;
+      const include_roles = (req.query.roles ?? '') === 'true';
+      const include_everyone_mentions = req.query.everyone !== 'false';
+      const before = req.query.before;
 
-    if (!guild_id) {
-      return res.status(200).json([]); //wtf why does this crash?
+      if (!guild_id) {
+        return res.status(200).json([]); //wtf why does this crash?
+      }
+
+      const recentMentions = await MessageService.getRecentMentions(
+        account.id,
+        before ? (before as string) : undefined,
+        limit,
+        include_roles,
+        include_everyone_mentions,
+        guild_id ? (guild_id as string) : undefined,
+      );
+
+      return res.status(200).json(recentMentions);
+    } catch (error) {
+      logText(error, 'error');
+
+      return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
     }
-
-    const recentMentions = await MessageService.getRecentMentions(
-      account.id,
-      before ? before as string : undefined,
-      limit,
-      include_roles,
-      include_everyone_mentions,
-      guild_id ? guild_id as string : undefined,
-    );
-
-    return res.status(200).json(recentMentions);
-  } catch (error) {
-    logText(error, 'error');
-
-    return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
-  }
-});
+  },
+);
 
 router.get('/activities', (_req: Request, res: Response) => {
   return res.status(200).json([]);
 });
 
-router.get('/applications/:applicationid/entitlements', applicationMiddleware, (req: Request, res: Response) => {
-  return res.status(200).json([
-    {
-      id: "1523600000000000000",
-      sku_id: "521842865731534868",
-      application_id: req.params.applicationid,
-      user_id: req.account.id || "0",
-      type: 1,
-      deleted: false
-    }
-  ]);
-});
+router.get(
+  '/applications/:applicationid/entitlements',
+  applicationMiddleware,
+  (req: Request, res: Response) => {
+    return res.status(200).json([
+      {
+        id: '1523600000000000000',
+        sku_id: '521842865731534868',
+        application_id: req.params.applicationid,
+        user_id: req.account.id || '0',
+        type: 1,
+        deleted: false,
+      },
+    ]);
+  },
+);
 
 router.get('/activities/statistics/applications', (_req: Request, res: Response) => {
   return res.status(200).json([]);
@@ -569,35 +594,43 @@ router.get('/feed/settings', (_req: Request, res: Response) => {
 
 router.get('/entitlements/gifts', (_req: Request, res: Response) => {
   return res.status(200).json([]);
+  /*
+
+  */
 });
 
-router.post('/entitlements/redeem-code', validateBody(RedeemCodeRequest), (req: Request, res: Response) => {
-  const { code: codeRedeemed } = req.body as RedeemCodeRequest;
+router.post(
+  '/entitlements/redeem-code',
+  validateBody(RedeemCodeRequest),
+  (req: Request, res: Response) => {
+    const { code: codeRedeemed } = req.body as RedeemCodeRequest;
 
-  const successfulEntitlementResponse = 
-  [{
-    id: "1523600000000000000",
-    sku_id: "521842865731534868",
-    application_id: "333647312157016074",
-    user_id: req.account.id,
-    type: 1,
-    deleted: false,
-    gift_code: codeRedeemed,
-    application: {
-      id: "333647312157016074",
-      name: "JASON CITRON SIMULATOR 2024 GOTY EDITION",
-      icon: "b542aea677d84898766fb46f3c510665",
-      description: "jasey"
-    }, //WUMP-AAAA-BBBB-CCCC
-    sku: {
-      id: "521842865731534868",
-      name: "JASON CITRON SIMULATOR 2024 GOTY EDITION",
-      type: 1
-    }
-  }];
+    const successfulEntitlementResponse = [
+      {
+        id: '1523600000000000000',
+        sku_id: '521842865731534868',
+        application_id: '333647312157016074',
+        user_id: req.account.id,
+        type: 1,
+        deleted: false,
+        gift_code: codeRedeemed,
+        application: {
+          id: '333647312157016074',
+          name: 'JASON CITRON SIMULATOR 2024 GOTY EDITION',
+          icon: 'b542aea677d84898766fb46f3c510665',
+          description: 'jasey',
+        }, //WUMP-AAAA-BBBB-CCCC
+        sku: {
+          id: '521842865731534868',
+          name: 'JASON CITRON SIMULATOR 2024 GOTY EDITION',
+          type: 1,
+        },
+      },
+    ];
 
-  return res.status(200).json(successfulEntitlementResponse);
-});
+    return res.status(200).json(successfulEntitlementResponse);
+  },
+);
 
 router.get('/affinities/users', (_req: Request, res: Response) => {
   return res.status(200).json({
@@ -614,10 +647,8 @@ router.get('/affinities/guilds', (_req: Request, res: Response) => {
 
 router.post(
   '/mfa/totp/enable',
-  rateLimitMiddleware(
-    "registration",
-  ),
-  validateBody(TotpEnableRequest, totpFieldErrors),  //Needs to use its own RL
+  rateLimitMiddleware('registration'),
+  validateBody(TotpEnableRequest, totpFieldErrors), //Needs to use its own RL
   async (req: Request, res: Response) => {
     try {
       const { code, secret } = req.body as TotpEnableRequest;
@@ -636,7 +667,7 @@ router.post(
         secret: user_mfa.mfa_secret ?? secret,
         encoding: 'base32',
         token: code,
-      });  //I KNOW I KNOW
+      }); //I KNOW I KNOW
 
       if (!valid) {
         return res.status(400).json(errors.response_400.INVALID_TWOFA_CODE);
@@ -644,12 +675,12 @@ router.post(
 
       await prisma.user.update({
         where: {
-          id: account.id
+          id: account.id,
         },
         data: {
           mfa_enabled: true,
-          mfa_secret: secret
-        }
+          mfa_secret: secret,
+        },
       });
 
       account.token = undefined;
@@ -679,9 +710,7 @@ router.post(
 
 router.post(
   '/mfa/totp/disable',
-  rateLimitMiddleware(
-    "registration",
-  ),
+  rateLimitMiddleware('registration'),
   validateBody(TotpDisableRequest, { code: errors.response_400.INVALID_TWOFA_CODE }),
   async (req: Request, res: Response) => {
     try {
@@ -698,13 +727,13 @@ router.post(
         },
         select: {
           mfa_enabled: true,
-          mfa_secret: true
-        }
+          mfa_secret: true,
+        },
       });
 
       user_mfa ??= {
-          mfa_enabled: false,
-          mfa_secret: null,
+        mfa_enabled: false,
+        mfa_secret: null,
       };
 
       if (!user_mfa.mfa_enabled) {
@@ -716,7 +745,7 @@ router.post(
         secret: user_mfa.mfa_secret!,
         encoding: 'base32',
         token: code,
-      });  //I KNOW I KNOW
+      }); //I KNOW I KNOW
 
       if (!valid) {
         return res.status(400).json(errors.response_400.INVALID_TWOFA_CODE);
@@ -724,12 +753,12 @@ router.post(
 
       await prisma.user.update({
         where: {
-          id: account.id
+          id: account.id,
         },
         data: {
           mfa_enabled: false,
-          mfa_secret: null
-        }
+          mfa_secret: null,
+        },
       });
 
       account.token = undefined;

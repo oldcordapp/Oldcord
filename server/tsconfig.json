@@ -27,5 +27,5 @@
       "@/*": ["./*"]
     }
   },
-  "include": ["**/*.ts", "**/*.js", "**/*.json"]
+  "include": ["**/*.ts", "**/*.js", "**/*.json", "api/desktop.ts.old"]
 }

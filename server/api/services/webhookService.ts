@@ -6,7 +6,7 @@ import { prisma } from '../../prisma.ts';
 import type { Webhook } from '../../types/webhook.ts';
 import { UploadService } from './uploadService.ts';
 
-type WebhookWithCreator = Prisma.WebhookGetPayload<{ include: { creator: true } }>;
+export type WebhookWithCreator = Prisma.WebhookGetPayload<{ include: { creator: true } }>;
 
 export const WebhookService = {
   _formatInternalWebhook(webhook: WebhookWithCreator): Webhook | null {
@@ -86,7 +86,12 @@ export const WebhookService = {
     }
   },
 
-  async updateWebhook(webhookId: string, channelId: string, name: string, avatarData?: string) {
+  async updateWebhook(
+    webhookId: string,
+    channelId: string,
+    name: string,
+    avatarData?: string | null,
+  ) {
     try {
       let finalAvatarValue = avatarData;
 

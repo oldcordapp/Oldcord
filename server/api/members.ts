@@ -1,5 +1,6 @@
-import type { Request,Response } from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import { Router } from 'express';
+import type { ZodType } from 'zod';
 
 import ctx from '../context.ts';
 import dispatcher from '../helpers/dispatcher.js';
@@ -7,13 +8,24 @@ import errors from '../helpers/errors.ts';
 import globalUtils from '../helpers/globalutils.ts';
 import lazyRequest from '../helpers/lazyRequest.js';
 import { logText } from '../helpers/logger.ts';
-import { cacheForMiddleware, guildPermissionsMiddleware, memberMiddleware,rateLimitMiddleware } from '../helpers/middlewares.js';
+import {
+  cacheForMiddleware,
+  guildPermissionsMiddleware,
+  memberMiddleware,
+  rateLimitMiddleware,
+  validateBody,
+} from '../helpers/middlewares.js';
 import permissions from '../helpers/permissions.ts';
 import { prisma } from '../prisma.ts';
 import { AuditLogActionType, type AuditLogChange } from '../types/auditlog.ts';
 import type { Guild } from '../types/guild.ts';
 import type { Member } from '../types/member.ts';
-import type { Role } from '../types/role.ts';
+import {
+  buildMemberUpdateRequest,
+  buildNicknameUpdateRequest,
+  type MemberUpdateRequest,
+  type NicknameUpdateRequest,
+} from '../types/requests/memberRequests.ts';
 import type { User } from '../types/user.ts';
 import { PUBLIC_USER_SELECT } from './services/accountService.ts';
 import { AuditLogService } from './services/auditLogService.ts';
@@ -22,54 +34,77 @@ import { RoleService } from './services/roleService.ts';
 
 const router = Router({ mergeParams: true });
 
-router.get('/:memberid', memberMiddleware, cacheForMiddleware(60 * 30, "private", false), (req: Request, res: Response) => {
-  return res.status(200).json(req.member);
-});
+type GuildPermission = Parameters<typeof permissions.hasGuildPermissionTo>[2];
+type MemberUser = Parameters<typeof globalUtils.miniUserObject>[0];
+
+const auditReason = (req: Request) =>
+  (req.headers['x-audit-log-reason'] as string | undefined) ?? null;
+const nickFieldErrors = { nick: errors.response_400.INVALID_NICKNAME_LENGTH };
+
+const validateWithNicknameLimit =
+  (build: (limit: { min: number; max: number }) => ZodType) =>
+  (req: Request, res: Response, next: NextFunction): void => {
+    const limit = ctx.config?.limits.nickname;
+
+    if (!limit) {
+      logText('Failed to get configured limits for member routes', 'error');
+      res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+      return;
+    }
+
+    validateBody(build(limit), nickFieldErrors)(req, res, next);
+  };
+
+router.get(
+  '/:memberid',
+  memberMiddleware,
+  cacheForMiddleware(60 * 30, 'private', false),
+  (req: Request, res: Response) => {
+    return res.status(200).json(req.member);
+  },
+);
 
 router.delete(
   '/:memberid',
   memberMiddleware,
   guildPermissionsMiddleware('KICK_MEMBERS'),
-  rateLimitMiddleware(
-    "kickMember"
-  ),
+  rateLimitMiddleware('kickMember'),
   async (req: Request, res: Response) => {
     try {
       const sender = req.account;
       const member = req.member;
+      const guild = req.guild;
 
       if (!member.joined_at) {
         return res.status(404).json(errors.response_404.UNKNOWN_MEMBER);
       }
 
       await AuditLogService.insertEntry(
-        req.params.guildid as string,
+        guild.id,
         sender.id,
         member.user.id,
         AuditLogActionType.MEMBER_KICK,
-        req.headers['x-audit-log-reason'] as string || null,
+        auditReason(req),
         [],
-        {}
+        {},
       );
 
-      const attempt = await GuildService.leave(member.user.id, req.params.guildid as string);
+      const attempt = await GuildService.leave(member.user.id, guild.id);
 
       if (!attempt) {
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
       }
 
-      await dispatcher.dispatchEventTo(member.user.id, 'GUILD_DELETE', {
-        id: req.params.guildid as string,
-      });
+      await dispatcher.dispatchEventTo(member.user.id, 'GUILD_DELETE', { id: guild.id });
 
-      await dispatcher.dispatchEventInGuild(req.guild.id, 'GUILD_MEMBER_REMOVE', {
+      await dispatcher.dispatchEventInGuild(guild.id, 'GUILD_MEMBER_REMOVE', {
         type: 'kick',
         moderator: globalUtils.miniUserObject(sender),
         user: globalUtils.miniUserObject(member.user),
-        guild_id: String(req.params.guildid),
+        guild_id: guild.id,
       });
 
-      await lazyRequest.syncMemberList(req.guild.id, sender.id);
+      await lazyRequest.syncMemberList(guild.id, sender.id);
 
       return res.status(204).send();
     } catch (error) {
@@ -80,94 +115,84 @@ router.delete(
   },
 );
 
-async function updateMember(guild_id: string, member: {
-  user_id: string,
-  roles: Role[] | string[],
-  nick: string | null,
-  user: User
-}, roles?: (string | { id: string })[], nick?: string) {
-  let rolesChanged = false;
-  let nickChanged = false;
+interface UpdateMemberInput {
+  user_id: string;
+  roles: string[];
+  nick: string | null;
+  user: MemberUser;
+}
 
-  if (roles) {
-    const newRoles: string[] = roles.map((r) => (typeof r === 'object' ? r.id : r));
-
-    const currentRoles = [...member.roles].sort();
-    const incomingRoles = [...newRoles].sort();
-
-    if (JSON.stringify(currentRoles) !== JSON.stringify(incomingRoles)) {
-      rolesChanged = true;
-
-      const success = await RoleService.setRoles(guild_id, newRoles, member.user_id);
-
-      if (!success) {
-        return errors.response_500.INTERNAL_SERVER_ERROR;
-      }
-
-      member.roles = newRoles;
-    }
-  }
-
-  const limits = ctx.config?.limits;
-
-  if (!limits?.nickname) {
-     return {
-      code: 400,
-      message: 'Failed to get configured limits for updateMember route'
-     }
-  }
-
-  const nicknameLimit = limits.nickname;
-
-  if (nick !== undefined && nick !== member.nick) {
-    if (nick === '' || nick === member.user.username) {
-      nick = null as unknown as string;
-    }
-    if (
-      nick &&
-      (nick.length < nicknameLimit.min ||
-        nick.length >= nicknameLimit.max)
-    ) {
-      return errors.response_400.INVALID_NICKNAME_LENGTH;
-    }
-
-    nickChanged = true;
-
-    const success = await GuildService.updateGuildMemberNick(guild_id, member.user_id, nick);
-
-    if (!success) {
-      return errors.response_500.INTERNAL_SERVER_ERROR;
-    }
-
-    member.nick = nick;
-  }
-
-  if (rolesChanged || nickChanged) {
-    const updatePayload = {
-      roles: member.roles,
-      user: globalUtils.miniUserObject(member.user),
-      guild_id: guild_id,
-      nick: member.nick,
+type UpdateMemberResult =
+  | { error: typeof errors.response_500.INTERNAL_SERVER_ERROR }
+  | {
+      roles: string[];
+      nick: string | null;
+      user: ReturnType<typeof globalUtils.miniUserObject>;
+      guild_id: string;
     };
 
-    await dispatcher.dispatchEventInGuild(guild_id, 'GUILD_MEMBER_UPDATE', updatePayload);
-    await lazyRequest.syncMemberList(guild_id, member.user.id);
+async function updateMember(
+  guild_id: string,
+  member: UpdateMemberInput,
+  changes: { roles?: string[]; nick?: string | null },
+): Promise<UpdateMemberResult> {
+  let roles = member.roles;
+  let nick = member.nick;
+  let changed = false;
+
+  if (changes.roles) {
+    const current = [...roles].sort();
+    const incoming = [...changes.roles].sort();
+
+    if (JSON.stringify(current) !== JSON.stringify(incoming)) {
+      const success = await RoleService.setRoles(guild_id, changes.roles, member.user_id);
+
+      if (!success) {
+        return { error: errors.response_500.INTERNAL_SERVER_ERROR };
+      }
+
+      roles = changes.roles;
+      changed = true;
+    }
   }
 
-  return {
-    roles: member.roles,
-    user: globalUtils.miniUserObject(member.user),
-    guild_id: guild_id,
-    nick: member.nick,
-  };
+  if (changes.nick !== undefined) {
+    // a nickname equal to the username is the same as having none
+    const newNick = changes.nick === member.user.username ? null : changes.nick;
+
+    if (newNick !== nick) {
+      const success = await GuildService.updateGuildMemberNick(guild_id, member.user_id, newNick);
+
+      if (!success) {
+        return { error: errors.response_500.INTERNAL_SERVER_ERROR };
+      }
+
+      nick = newNick;
+      changed = true;
+    }
+  }
+
+  const user = globalUtils.miniUserObject(member.user);
+
+  if (changed) {
+    await dispatcher.dispatchEventInGuild(guild_id, 'GUILD_MEMBER_UPDATE', {
+      roles,
+      user,
+      guild_id,
+      nick,
+    });
+    await lazyRequest.syncMemberList(guild_id, member.user_id);
+  }
+
+  return { roles, user, guild_id, nick };
 }
 
 const getMemberHighestRole = (member: Member, guild: Guild) => {
   if (member.user.id === guild.owner_id) return 9999; //holy shit
 
-  const memberRoles = guild.roles?.filter((r) => member.roles.includes(r.id));
+  const memberRoles = guild.roles.filter((r) => member.roles.includes(r.id));
 
-  if (!memberRoles || memberRoles.length === 0) return 0;
+  if (memberRoles.length === 0) return 0;
 
   return Math.max(...memberRoles.map((r) => r.position));
 };
@@ -177,182 +202,188 @@ router.patch(
   memberMiddleware,
   guildPermissionsMiddleware('MANAGE_ROLES'),
   guildPermissionsMiddleware('MANAGE_NICKNAMES'),
-  rateLimitMiddleware(
-    "updateMember"
-  ),
+  rateLimitMiddleware('updateMember'),
+  validateWithNicknameLimit(buildMemberUpdateRequest),
   async (req: Request, res: Response) => {
     try {
       const member = req.member;
       const guild = req.guild;
       const actorId = req.account.id;
+      const body = req.body as MemberUpdateRequest;
+      const reason = auditReason(req);
+      const voiceState = ctx.guild_voice_states
+        .get(guild.id)
+        ?.find((v) => v.user_id === member.user.id);
+      const can = (permission: GuildPermission) =>
+        permissions.hasGuildPermissionTo(guild.id, actorId, permission);
       const auditChanges: AuditLogChange[] = [];
-      const voiceStates = ctx.guild_voice_states.get(guild.id) ?? [];
-      const existingIndex = voiceStates.findIndex(v => v.user_id === member.user.id);
-      const voiceState = voiceStates[existingIndex] ?? null;
 
-      if (req.body.nick !== undefined && req.body.nick !== member.nick) {
-        const hasNickPerm = await permissions.hasGuildPermissionTo(guild.id, actorId, 'MANAGE_NICKNAMES');
-        if (!hasNickPerm) return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
+      let moving = false;
 
-        auditChanges.push({
-          key: 'nick',
-          old_value: member.nick ?? null,
-          new_value: req.body.nick ?? null
-        });
-      }
-
-      if (req.body.mute !== undefined && req.body.mute !== member.mute) {
-        const hasMutePerm = await permissions.hasGuildPermissionTo(guild.id, actorId, 'MUTE_MEMBERS');
-        if (!hasMutePerm) return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
-
-        auditChanges.push({
-          key: 'mute',
-          old_value: member.mute,
-          new_value: req.body.mute
-        });
-      }
-
-      if (req.body.deaf !== undefined && req.body.deaf !== member.deaf) {
-        const hasDeafPerm = await permissions.hasGuildPermissionTo(guild.id, actorId, 'DEAFEN_MEMBERS');
-        if (!hasDeafPerm) return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
-
-        auditChanges.push({
-          key: 'deaf',
-          old_value: member.deaf,
-          new_value: req.body.deaf
-        });
-      }
-
-      if (req.body.channel_id !== undefined) {
-        if (!voiceState.channel_id) {
-          return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR); //uhh get a voice state loser
+      if (body.nick !== undefined && body.nick !== (member.nick ?? null)) {
+        if (!(await can('MANAGE_NICKNAMES'))) {
+          return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
         }
 
-        if (req.body.channel_id !== voiceState.channel_id) {
-          const hasMovePerm = await permissions.hasGuildPermissionTo(guild.id, actorId, 'MOVE_MEMBERS');
-          if (!hasMovePerm) return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
+        auditChanges.push({ key: 'nick', old_value: member.nick ?? null, new_value: body.nick });
+      }
 
-          auditChanges.push({
-            key: 'channel_id',
-            old_value: voiceState.channel_id || null,
-            new_value: req.body.channel_id ?? null
-          });
+      if (body.mute !== undefined && body.mute !== member.mute) {
+        if (!(await can('MUTE_MEMBERS'))) {
+          return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
+        }
 
-          voiceState.channel_id = req.body.channel_id;
+        auditChanges.push({ key: 'mute', old_value: member.mute, new_value: body.mute });
+      }
 
-          const sessions = ctx.userSessions.get(member.user.id);
-          const session = sessions && sessions.length > 0 ? sessions[0] : null;
+      if (body.deaf !== undefined && body.deaf !== member.deaf) {
+        if (!(await can('DEAFEN_MEMBERS'))) {
+          return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
+        }
 
-          await dispatcher.dispatchEventTo(member.user.id, 'VOICE_STATE_UPDATE', {
-            channel_id: null,
-            guild_id: guild.id,
-            user_id: member.user.id,
-            session_id: session ? session.id : null,
-            deaf: false,
-            mute: false,
-            self_deaf: voiceState.self_deaf,
-            self_mute: voiceState.self_mute,
-            self_video: false,
-            suppress: false,
+        auditChanges.push({ key: 'deaf', old_value: member.deaf, new_value: body.deaf });
+      }
+
+      if (body.channel_id !== undefined) {
+        if (!voiceState?.channel_id) {
+          return res.status(400).json({
+            code: 400,
+            message: 'Target user is not connected to voice.',
           });
         }
-      }
 
-      if (auditChanges.length > 0) {
-        await AuditLogService.insertEntry(
-          req.params.guildid as string,
-          req.account.id,
-          member.user.id,
-          AuditLogActionType.MEMBER_UPDATE,
-          req.headers['x-audit-log-reason'] as string || null,
-          auditChanges,
-          {}
-        );
-      }
-
-      if (req.body.roles !== undefined) {
-         const hasRolesPerm = await permissions.hasGuildPermissionTo(guild.id, actorId, 'MANAGE_ROLES');
-          if (!hasRolesPerm) {
+        if (body.channel_id !== voiceState.channel_id) {
+          if (!(await can('MOVE_MEMBERS'))) {
             return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
           }
 
+          moving = true;
+          auditChanges.push({
+            key: 'channel_id',
+            old_value: voiceState.channel_id,
+            new_value: body.channel_id,
+          });
+        }
+      }
+
+      const roleAuditChanges: AuditLogChange[] = [];
+
+      if (body.roles !== undefined) {
+        if (!(await can('MANAGE_ROLES'))) {
+          return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
+        }
+
+        const knownRoleIds = new Set(guild.roles.map((r) => r.id));
+
+        if (!body.roles.every((id) => knownRoleIds.has(id))) {
+          return res.status(404).json(errors.response_404.UNKNOWN_ROLE);
+        }
+
         const oldRoleIds = member.roles;
-        const newRoleIds = req.body.roles;
-        const addedRoles = newRoleIds.filter((id: string) => !oldRoleIds.includes(id));
-        const removedRoles = oldRoleIds.filter((id: string) => !newRoleIds.includes(id));
-        const affectedRoles = [...addedRoles, ...removedRoles];
-        const roleAuditLogChanges: AuditLogChange[] = [];
-        const ourMember = guild.members?.find(x => x.user.id === actorId);
+        const addedRoles = body.roles.filter((id) => !oldRoleIds.includes(id));
+        const removedRoles = oldRoleIds.filter((id) => !body.roles?.includes(id));
+        const ourMember = guild.members.find((x) => x.user.id === actorId);
 
         if (!ourMember) {
           return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR); //???
         }
 
-        const actorHighest = getMemberHighestRole(ourMember, guild);
-        const targetHighest = getMemberHighestRole(member, guild);
+        if (actorId !== guild.owner_id) {
+          const actorHighest = getMemberHighestRole(ourMember, guild);
+          const targetHighest = getMemberHighestRole(member, guild);
 
-        if (actorId !== guild.owner_id && actorHighest <= targetHighest) {
-          return res.status(403).json(errors.response_403.MISSING_PERMISSIONS); //Find a more appropriate error here
-        }
+          if (actorHighest <= targetHighest) {
+            return res.status(403).json(errors.response_403.MISSING_PERMISSIONS); //Find a more appropriate error here
+          }
 
-        for (const roleId of affectedRoles) {
-          const role = guild.roles?.find(r => r.id === roleId);
+          for (const roleId of [...addedRoles, ...removedRoles]) {
+            const role = guild.roles.find((r) => r.id === roleId);
 
-          if (role && role.position >= actorHighest && actorId !== guild.owner_id) {
-            return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
+            if (role && role.position >= actorHighest) {
+              return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
+            }
           }
         }
 
+        const describe = (ids: string[]) =>
+          ids.map((id) => ({
+            id,
+            name: guild.roles.find((r) => r.id === id)?.name ?? 'Unknown Role',
+          }));
+
         if (addedRoles.length > 0) {
-          roleAuditLogChanges.push({
-            key: '$add',
-            new_value: addedRoles.map((id: string) => ({
-              id,
-              name: guild.roles?.find(r => r.id === id)?.name ?? "Unknown Role"
-            }))
-          });
+          roleAuditChanges.push({ key: '$add', new_value: describe(addedRoles) });
         }
 
         if (removedRoles.length > 0) {
-          roleAuditLogChanges.push({
-            key: '$remove',
-            new_value: removedRoles.map((id: string) => ({
-              id,
-              name: guild.roles?.find(r => r.id === id)?.name ?? "Unknown Role"
-            }))
-          });
-        }
-
-        if (roleAuditLogChanges.length > 0) {
-          await AuditLogService.insertEntry(
-            guild.id,
-            actorId,
-            member.user.id,
-            AuditLogActionType.MEMBER_ROLE_UPDATE,
-            req.headers['x-audit-log-reason'] as string || null,
-            roleAuditLogChanges,
-            {}
-          );
+          roleAuditChanges.push({ key: '$remove', new_value: describe(removedRoles) });
         }
       }
 
-      const newMember = await updateMember(guild.id, {
-        user: globalUtils.miniUserObject(member.user),
-        user_id: member.user.id,
-        roles: member.roles,
-        nick: member.nick
-      }, req.body.roles ?? member.roles, req.body.nick !== undefined ? req.body.nick : member.nick);
+      const result = await updateMember(
+        guild.id,
+        {
+          user: member.user,
+          user_id: member.user.id,
+          roles: member.roles,
+          nick: member.nick ?? null,
+        },
+        { roles: body.roles, nick: body.nick },
+      );
 
-      if ("code" in newMember) {
-        return res.status(newMember.code).json(newMember);
+      if ('error' in result) {
+        return res.status(result.error.code).json(result.error);
+      }
+
+      if (moving && voiceState) {
+        voiceState.channel_id = body.channel_id ?? null;
+
+        const session = ctx.userSessions.get(member.user.id)?.[0];
+
+        await dispatcher.dispatchEventTo(member.user.id, 'VOICE_STATE_UPDATE', {
+          channel_id: null,
+          guild_id: guild.id,
+          user_id: member.user.id,
+          session_id: session ? session.id : null,
+          deaf: false,
+          mute: false,
+          self_deaf: voiceState.self_deaf,
+          self_mute: voiceState.self_mute,
+          self_video: false,
+          suppress: false,
+        });
+      }
+
+      if (auditChanges.length > 0) {
+        await AuditLogService.insertEntry(
+          guild.id,
+          actorId,
+          member.user.id,
+          AuditLogActionType.MEMBER_UPDATE,
+          reason,
+          auditChanges,
+          {},
+        );
+      }
+
+      if (roleAuditChanges.length > 0) {
+        await AuditLogService.insertEntry(
+          guild.id,
+          actorId,
+          member.user.id,
+          AuditLogActionType.MEMBER_ROLE_UPDATE,
+          reason,
+          roleAuditChanges,
+          {},
+        );
       }
 
       return res.status(200).json({
-        user: globalUtils.miniUserObject(newMember.user),
-        nick: newMember.nick,
-        guild_id: req.guild.id,
-        roles: newMember.roles,
-        channel_id: voiceState.channel_id ?? null,
+        user: result.user,
+        nick: result.nick,
+        guild_id: guild.id,
+        roles: result.roles,
+        channel_id: voiceState?.channel_id ?? null,
         joined_at: member.joined_at,
         deaf: member.deaf,
         mute: member.mute,
@@ -368,51 +399,44 @@ router.patch(
 router.patch(
   '/@me/nick',
   guildPermissionsMiddleware('CHANGE_NICKNAME'),
-  rateLimitMiddleware(
-    "updateNickname"
-  ),
+  rateLimitMiddleware('updateNickname'),
+  validateWithNicknameLimit(buildNicknameUpdateRequest),
   async (req: Request, res: Response) => {
     try {
       const account = req.account;
+      const guild = req.guild;
+      const { nick } = req.body as NicknameUpdateRequest;
+
       const member = await prisma.member.findUnique({
-        where: {
-          guild_id_user_id: {
-            guild_id: req.params.guildid as string,
-            user_id: account.id
-          }
-        },
+        where: { guild_id_user_id: { guild_id: guild.id, user_id: account.id } },
         select: {
-          user: {
-            select: PUBLIC_USER_SELECT
-          },
+          user: { select: PUBLIC_USER_SELECT },
           nick: true,
           roles: true,
-          guild: {
-            select: {
-              id: true
-            }
-          }
-        }
+          guild: { select: { id: true } },
+        },
       });
 
       if (!member) {
-        return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+        return res.status(404).json(errors.response_404.UNKNOWN_MEMBER);
       }
 
-      const newMember = await updateMember(member.guild.id, {
-        user: globalUtils.miniUserObject(member.user as User),
-        user_id: member.user.id,
-        roles: member.roles as unknown as string[],
-        nick: member.nick ?? null
-      }, undefined, req.body.nick);
+      const result = await updateMember(
+        member.guild.id,
+        {
+          user: member.user as User,
+          user_id: member.user.id,
+          roles: member.roles as unknown as string[],
+          nick: member.nick ?? null,
+        },
+        { nick },
+      );
 
-      if ("code" in newMember) {
-        return res.status(newMember.code).json(newMember);
+      if ('error' in result) {
+        return res.status(result.error.code).json(result.error);
       }
 
-      return res.status(200).json({
-        nick: req.body.nick,
-      });
+      return res.status(200).json({ nick: result.nick });
     } catch (error) {
       logText(error, 'error');
 
