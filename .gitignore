@@ -11,6 +11,8 @@ oldplunger/src/plugins/plugins.js
 *.swp
 *.pem
 *.log
+*.ogg
+*.mp3
 
 /server/generated/prisma/
 /server/prisma/migrations
