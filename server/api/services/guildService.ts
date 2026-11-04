@@ -272,6 +272,17 @@ export const GuildService = {
       members: [...guild.members, memberObj],
     });
 
+    await dispatcher.dispatchEventInGuild(guild_id, 'GUILD_MEMBER_ADD', {
+      ...memberObj,
+      guild_id: guild_id,
+    });
+
+    await dispatcher.dispatchEventInGuild(guild.id, 'PRESENCE_UPDATE', {
+      ...globalUtils.getUserPresence(memberObj as Member),
+      roles: [],
+      guild_id: guild.id,
+    });
+
     await dispatcher.dispatchEventTo(user_id, 'GUILD_CREATE', (session: Session) => {
       return {
         ...fullGuildData,
@@ -284,18 +295,7 @@ export const GuildService = {
       };
     });
 
-    await dispatcher.dispatchEventInGuild(guild_id, 'GUILD_MEMBER_ADD', {
-      ...memberObj,
-      guild_id: guild_id,
-    });
-
-    await lazyRequest.syncMemberList(guild_id, memberObj.user_id);
-
-    await dispatcher.dispatchEventInGuild(guild.id, 'PRESENCE_UPDATE', {
-      ...globalUtils.getUserPresence(memberObj as Member),
-      roles: [],
-      guild_id: guild.id,
-    });
+    await lazyRequest.syncMemberList(guild_id, user_id);
 
     if (guild.system_channel_id != null) {
       const join_msg = await MessageService.createSystemMessage(

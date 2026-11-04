@@ -4,9 +4,14 @@ import type { WebSocket } from 'ws';
 import { PUBLIC_USER_SELECT } from '../api/services/accountService.ts';
 import { GuildService } from '../api/services/guildService.ts';
 import ctx from '../context.ts';
+import type {
+  Channel as PrismaChannel,
+  Guild as PrismaGuild,
+  Member as PrismaMember,
+  Role as PrismaRole,
+} from '../generated/prisma/client/client.ts';
 import { prisma } from '../prisma.ts';
 import type { Channel, PermissionOverwrite } from '../types/channel.ts';
-import type { Guild } from '../types/guild.ts';
 import type { Member } from '../types/member.ts';
 import type { Presence, StatusType } from '../types/presence.ts';
 import type { Role } from '../types/role.ts';
@@ -150,21 +155,21 @@ const lazyRequest = {
     return murmur3(perms.sort().join(','), 0).toString();
   },
   computePermissionsSync: (
-    member: Member,
-    guild: Guild,
-    channel: Channel,
-    roles: Role[],
+    member: PrismaMember,
+    guild: PrismaGuild,
+    channel: PrismaChannel,
+    roles: PrismaRole[],
   ): bigint => {
-    if (guild.owner_id === member.user.id) return BigInt(8) | BigInt(104193089);
+    if (guild.owner_id === member.user_id) return BigInt(8) | BigInt(104193089);
 
-    const everyoneRole = roles.find((r) => r.id === guild.id);
+    const everyoneRole = roles.find((r) => r.role_id === guild.id);
 
     let perms = BigInt(everyoneRole?.permissions ?? 0);
 
-    const memberRoleIds = member.roles;
+    const memberRoleIds = member.roles as unknown as string[];
 
     for (const roleId of memberRoleIds) {
-      const role = roles.find((r) => r.id === roleId);
+      const role = roles.find((r) => r.role_id === roleId);
 
       if (role) perms |= BigInt(role.permissions);
     }
@@ -173,7 +178,7 @@ const lazyRequest = {
 
     if ((perms & ADMIN_BIT) === ADMIN_BIT) return perms;
 
-    const overwrites = channel.permission_overwrites ?? [];
+    const overwrites = channel.permission_overwrites as unknown as PermissionOverwrite[];
     const everyoneOverwrite = overwrites.find((o) => o.id === guild.id);
 
     if (everyoneOverwrite) {
@@ -196,7 +201,7 @@ const lazyRequest = {
     perms &= ~roleDeny;
     perms |= roleAllow;
 
-    const memberOverwrite = overwrites.find((o) => o.id === member.user.id);
+    const memberOverwrite = overwrites.find((o) => o.id === member.user_id);
 
     if (memberOverwrite) {
       perms &= ~BigInt(memberOverwrite.deny);
@@ -265,12 +270,7 @@ const lazyRequest = {
       .filter((m) => {
         if (bypassPerms) return true;
 
-        const perms = lazyRequest.computePermissionsSync(
-          m as unknown as Member,
-          guildData as unknown as Guild,
-          channel as unknown as Channel,
-          roles as unknown as Role[],
-        );
+        const perms = lazyRequest.computePermissionsSync(m, guildData, channel, roles);
 
         return (perms & READ_MESSAGES) === READ_MESSAGES || (perms & BigInt(8)) === BigInt(8);
       })
@@ -466,7 +466,7 @@ const lazyRequest = {
 
     await dispatcher.dispatchEventInGuildToThoseSubscribedTo(
       guild_id,
-      'LIST_RELOAD',
+      'GUILD_MEMBER_LIST_UPDATE',
       async function (this: Session) {
         // eslint-disable-next-line @typescript-eslint/no-this-alias
         const otherSession = this;
@@ -569,6 +569,16 @@ const lazyRequest = {
           otherSession.memberListCache[channelId] = newItems;
 
           if (ops.length > 0) {
+            console.log(
+              JSON.stringify({
+                guild_id: guild_id,
+                id: listId,
+                ops: ops,
+                groups: groups,
+                member_count: count,
+                online_count: totalOnline,
+              }),
+            );
             return {
               guild_id: guild_id,
               id: listId,
@@ -582,8 +592,6 @@ const lazyRequest = {
 
         return null;
       },
-      false,
-      'GUILD_MEMBER_LIST_UPDATE',
     );
   },
   fire: async (socket: WebSocket, packet: MemberListSubscribePacket) => {
@@ -615,7 +623,7 @@ const lazyRequest = {
             guild_id: guild.id,
           });
         }
-      }
+      } //to-do fix uh nicks clearing on member click
     }
 
     if (channels) {

@@ -168,8 +168,8 @@ async function handlePresence(socket: WebSocket, packet: GatewayPresencePacket) 
     gameField = d.activities[0];
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
   const activitiesField: Activity[] =
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
     d.activities && d.activities.length > 0 ? d.activities : gameField ? [gameField] : [];
 
   if (!gameField && activitiesField.length > 0) {

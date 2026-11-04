@@ -143,8 +143,6 @@ const dispatcher = {
     guild_id: string,
     type: string,
     payload: T | ((this: Session) => Promise<T | null | undefined> | T | null | undefined),
-    ignorePayload = false,
-    typeOverride: string | null = null,
   ): Promise<boolean> => {
     const guild = await prisma.guild.findUnique({
       where: { id: guild_id },
@@ -163,7 +161,7 @@ const dispatcher = {
             guild_id: guild.id,
           },
         },
-        select: { user_id: true },
+        select: { user_id: true, nick: true },
       });
 
       const isInGuild = !!member;
@@ -171,7 +169,7 @@ const dispatcher = {
       if (!isInGuild) return;
 
       let finalPayload: unknown = payload;
-      let finalType = typeOverride ?? type;
+      let finalType = type;
 
       if (typeof payload === 'function') {
         try {
@@ -189,48 +187,6 @@ const dispatcher = {
 
           logText(`Error executing dynamic payload: ${errorMessage}`, 'error');
           return;
-        }
-      } else if (type === 'PRESENCE_UPDATE' && isObjectWithUser(payload)) {
-        const presencePayload = { ...(payload as unknown as MutablePresence) };
-        const guildMember = guild.members.find((m) => m.user_id === presencePayload.user.id);
-
-        if (guildMember) {
-          presencePayload.nick = guildMember.nick;
-          presencePayload.roles = guildMember.roles as unknown as string[];
-        }
-
-        const buildDate = session.socket.client_build_date;
-        const isLegacyClient =
-          buildDate?.getFullYear() === 2015 ||
-          (buildDate?.getFullYear() === 2016 && buildDate.getMonth() < 8) ||
-          (buildDate?.getFullYear() === 2016 &&
-            buildDate.getMonth() === 8 &&
-            buildDate.getDate() < 26);
-
-        if (isLegacyClient && typeof presencePayload.status === 'string') {
-          const current_status = presencePayload.status.toLowerCase();
-
-          if (['offline', 'invisible'].includes(current_status)) {
-            presencePayload.status = 'offline';
-          } else if (current_status === 'dnd') {
-            presencePayload.status = 'online';
-          }
-
-          const gameId = presencePayload.game
-            ? (presencePayload.game.application_id ?? presencePayload.game.name)
-            : null;
-
-          const legacyPayload = { ...(presencePayload as Record<string, unknown>) };
-
-          delete legacyPayload.game;
-          delete legacyPayload.activities;
-
-          finalPayload = {
-            ...legacyPayload,
-            game_id: gameId,
-          };
-        } else {
-          finalPayload = presencePayload;
         }
       }
 
@@ -260,9 +216,7 @@ const dispatcher = {
         }
       }
 
-      if (!ignorePayload) {
-        await session.dispatch(finalType, finalPayload);
-      }
+      await session.dispatch(finalType, finalPayload);
     });
 
     await Promise.all(updatePromises);
