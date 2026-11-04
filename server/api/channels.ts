@@ -300,6 +300,7 @@ router.post(
   async (req: Request, res: Response) => {
     try {
       const channel = req.channel;
+      const actor = req.account;
 
       if (channel.guild_id) {
         return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
@@ -309,7 +310,7 @@ router.post(
         null,
         channel.id,
         MessageType.CALL,
-        [req.account],
+        [actor],
       );
 
       if (!call_msg) {
@@ -318,9 +319,7 @@ router.post(
 
       await dispatcher.dispatchEventInPrivateChannel(channel.id, 'MESSAGE_CREATE', call_msg);
 
-      const otherRecipients = (channel.recipients ?? []).filter(
-        (user) => user.id !== req.account.id,
-      );
+      const otherRecipients = (channel.recipients ?? []).filter((user) => user.id !== actor.id);
 
       if (otherRecipients.length === 0) {
         return res.status(204).send();
@@ -340,7 +339,30 @@ router.post(
       return res.status(204).send();
     } catch (error) {
       logText(error, 'error');
+      return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+    }
+  },
+);
 
+router.post(
+  '/:channelid/call/stop-ringing',
+  channelMiddleware,
+  privateChannelAccessMiddleware,
+  async (req: Request, res: Response) => {
+    try {
+      const channel = req.channel;
+
+      await Promise.all(
+        (channel.recipients ?? []).map((r) =>
+          dispatcher.dispatchEventTo(r.id, 'CALL_DELETE', {
+            channel_id: channel.id,
+          }),
+        ),
+      );
+
+      return res.status(204).send();
+    } catch (error) {
+      logText(error, 'error');
       return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
     }
   },

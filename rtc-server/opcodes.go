@@ -12,7 +12,9 @@ const (
 	OpAnswer // 4
 	OpSpeaking // 5
 	OpHeartbeatAck // 6
+	OpResume = 7
 	OpHello = 8
+	OpResumed = 9
 	OpSignal = 10 // webrtc-p2p
 	OpSSRCUpdate = 12
 	OpDisconnect = 13
@@ -55,6 +57,13 @@ type SyncData struct {
 	Token string `json:"token"`
 }
 
+type UpdateSyncData struct {
+	UserID   string `json:"user_id"`
+	ServerID string `json:"server_id"`
+	Mute     bool   `json:"mute"`
+	Deaf     bool   `json:"deaf"`
+}
+
 type SelectProtocol struct {
 	Protocol string `json:"protocol"`
 	Data json.RawMessage `json:"data"`
@@ -80,4 +89,10 @@ type Ready struct {
 	Port	int		`json:"port"`
 	Modes 	[]string `json:"modes"`
 	HeartbeatInterval	int		`json:"heartbeat_interval"`
+}
+
+type Resume struct {
+	ServerID  string `json:"server_id"`
+	SessionID string `json:"session_id"`
+	Token     string `json:"token"`
 }

@@ -28,10 +28,14 @@ type SpeakingState struct {
 	speaking bool
 }
 
+var RecordAudio = false
+
 var (
 	pendingSessions = make(map[string]SyncData)
 	sessionMu       sync.RWMutex
 	clients         = make(map[string]*RTCClient)
+	resumableClients = make(map[string]*RTCClient)
+    resumableMu      sync.Mutex
 	rooms 			= make(map[string]*VoiceRoom)
 	roomsMu 		sync.RWMutex
 	rateLimits      = make(map[string]int64)
@@ -105,8 +109,12 @@ func TryBroadcastUDP(p *rtp.Packet, channelId string, senderID string, senderSSR
     senderClient, exists := clients[senderID]
     clientsMu.RUnlock()
 
-	if !exists {
-        return
+	if !exists || senderClient.ChannelID == "" || senderClient.ChannelID != channelId {
+        return // drop packets from users who are ghosts (WTF)
+    }
+
+	if senderClient.SelfMute || senderClient.ServerMute {
+        return 
     }
 
     if packetType == "audio" {
@@ -126,6 +134,8 @@ func TryBroadcastUDP(p *rtp.Packet, channelId string, senderID string, senderSSR
         speakingState[officialSSRC] = state
     }
 
+	state.speaking = true
+
     if now-state.lastSent > 500 {
         shouldSendSpeaking = true
         state.lastSent = now
@@ -139,12 +149,15 @@ func TryBroadcastUDP(p *rtp.Packet, channelId string, senderID string, senderSSR
 			continue
 		}
 
+		if client.SelfDeaf || client.ServerDeaf {
+			continue
+		}
+
 		out := p.Clone()
 		out.SSRC = officialSSRC
 
 		switch client.Protocol {
 			case "webrtc":
-				if client.SelfDeaf { continue }
 				if packetType == "audio" && client.masterWebRTCAudio != nil {
 					client.masterWebRTCAudio.WriteRTP(out)
 				} else if packetType == "video" && client.masterWebRTCVideo != nil {
@@ -155,7 +168,7 @@ func TryBroadcastUDP(p *rtp.Packet, channelId string, senderID string, senderSSR
 		}
 
 		if shouldSendSpeaking {
-			client.SendSpeakingEvent(senderID, officialSSRC)
+			go client.SendSpeakingEvent(senderID, officialSSRC, true)
 		}
 	}
 	clientsMu.RUnlock()
@@ -203,6 +216,7 @@ func handleIdentify(msgD json.RawMessage, c *websocket.Conn, currentUserID *stri
 	}
 
 	channelID := ""
+	serverID := d.ServerID
 
 	if ok {
 		channelID = sessionData.ChannelID
@@ -210,12 +224,16 @@ func handleIdentify(msgD json.RawMessage, c *websocket.Conn, currentUserID *stri
 		channelID = d.ChannelID
 	}
 
+	if d.ServerID == "" {
+		serverID = channelID
+	} // ??
+
 	fmt.Printf("User %s verified for server %s -> channel %s\n", d.UserID, d.ServerID, channelID)
 
 	audio_ssrc := generateSSRC()
 	video_ssrc := generateSSRC()
 
-	client := NewRTCClient(d.UserID, d.ServerID, channelID, d.SessionID, d.Token, audio_ssrc, video_ssrc, d.Video, c)
+	client := NewRTCClient(d.UserID, serverID, channelID, d.SessionID, d.Token, audio_ssrc, video_ssrc, d.Video, c)
 
 	if currentUserID != nil {
 		*currentUserID = d.UserID
@@ -327,11 +345,29 @@ func (c *RTCClient) setupOnWebRTCTrack() {
 					return
 				}
 
-				if c.SelfMute {
+				if c.SelfMute || c.ServerMute {
 					continue
 				}
 
 				rtpPkt.SSRC = ssrc
+
+				if trackType == "audio" {
+					now := time.Now().UnixMilli()
+					
+					lastRTPMu.Lock()
+					lastRTP[uint32(ssrc)] = now
+					lastRTPMu.Unlock()
+
+					speakingStateMu.Lock()
+					state, exists := speakingState[uint32(ssrc)]
+					if !exists {
+						state = &SpeakingState{}
+						speakingState[uint32(ssrc)] = state
+					}
+					state.speaking = true
+					state.lastSent = now
+					speakingStateMu.Unlock()
+				}
 
 				//rtpPkt.SSRC = uint32(ssrc)
 
@@ -344,7 +380,7 @@ func (c *RTCClient) setupOnWebRTCTrack() {
 				clientsMu.RLock()
 				for _, other := range clients {
 					
-					if other.SelfDeaf {
+					if other.SelfDeaf || other.ServerDeaf {
 						continue
 					}
 
@@ -465,6 +501,47 @@ func handleSelectProtocol(msgD json.RawMessage, c *websocket.Conn, currentUserID
 	}
 }
 
+func handleResume(msgD json.RawMessage, c *websocket.Conn, currentUserID *string) {
+	var d Resume
+
+	if err := json.Unmarshal(msgD, &d); err != nil {
+		fmt.Println("Resume Unmarshal error:", err)
+		return
+	}
+
+	resumableMu.Lock()
+	client, exists := resumableClients[d.SessionID]
+	resumableMu.Unlock()
+
+	if !exists || client.Token != d.Token || client.ServerID != d.ServerID {
+		c.Close(4004, "Session expired")
+		return
+	}
+
+	client.mu.Lock()
+
+	if client.Socket != nil {
+		client.Socket.Close(websocket.StatusNormalClosure, "Resumed on new connection")
+	}
+
+	client.Socket = c
+	client.mu.Unlock()
+
+	*currentUserID = client.UserID
+
+	err := client.SafeWrite(map[string]interface{}{
+		"op": OpResumed,
+		"d":  map[string]interface{}{},
+	})
+
+	if err != nil {
+		fmt.Printf("Failed to write OpResumed: %v\n", err)
+		return
+	}
+
+	fmt.Printf("User %s successfully resumed\n", client.UserID)
+}
+
 func handleSignal(msgD json.RawMessage, currentUserID string) {
 	var payload Signal
 
@@ -526,6 +603,33 @@ func handleSSRCUpdate(msgD json.RawMessage, currentUserID string) {
 	}
 }
 
+func StartSpeakingMonitor() {
+	ticker := time.NewTicker(150 * time.Millisecond)
+	for range ticker.C {
+		now := time.Now().UnixMilli()
+
+		speakingStateMu.Lock()
+		for ssrc, state := range speakingState {
+			if state.speaking && (now - state.lastSent > 500) {
+				state.speaking = false
+
+				speakerClient := FindClientBySSRC(ssrc)
+				if speakerClient != nil {
+					clientsMu.RLock()
+					for _, other := range clients {
+						if other.ChannelID == speakerClient.ChannelID && other.UserID != speakerClient.UserID && !other.SelfDeaf && !other.ServerDeaf {
+							other.SendSpeakingEvent(speakerClient.UserID, ssrc, false)
+						}
+					}
+					clientsMu.RUnlock()
+				}
+			}
+		}
+		speakingStateMu.Unlock()
+	}
+}
+
+
 func handleSpeaking(msgD json.RawMessage, c *websocket.Conn, currentUserID string) {
 	var payload Speaking
 
@@ -538,14 +642,16 @@ func handleSpeaking(msgD json.RawMessage, c *websocket.Conn, currentUserID strin
 	client := clients[currentUserID]
 	clientsMu.RUnlock()
 
-	if client == nil || client.Protocol == "Unchosen" {
+	if client == nil || client.Protocol == "Unchosen" || client.ChannelID == "" {
 		//how?
 		c.Close(4003, "Not authenticated")
-		client.Close()
+		if client != nil {
+			client.Close()
+		}
 		return
 	}
 
-	if client.SelfMute {
+	if client.SelfMute || client.ServerMute {
 		return //dont dispatch speaking packets from those who describe themselves as "muted"
 	}
 
@@ -558,9 +664,19 @@ func handleSpeaking(msgD json.RawMessage, c *websocket.Conn, currentUserID strin
 	lastRTP[payload.SSRC] = time.Now().UnixMilli()
 	lastRTPMu.Unlock()
 
+	speakingStateMu.Lock()
+	state, exists := speakingState[payload.SSRC]
+	if !exists {
+		state = &SpeakingState{}
+		speakingState[payload.SSRC] = state
+	}
+	state.speaking = true
+	state.lastSent = now
+	speakingStateMu.Unlock()
+
 	for _, other := range clients {
-		if other.ChannelID == client.ChannelID && other.AudioSSRC != client.AudioSSRC && !other.SelfDeaf {
-			other.SendSpeakingEvent(client.UserID, client.AudioSSRC)
+		if other.ChannelID == client.ChannelID && other.AudioSSRC != client.AudioSSRC && !other.SelfDeaf && !other.ServerDeaf {
+			other.SendSpeakingEvent(client.UserID, client.AudioSSRC, true)
 		}
 	}
 }
@@ -584,11 +700,24 @@ func handleSignaling(writer http.ResponseWriter, request *http.Request) {
 			clientsMu.Lock()
 			client, exists := clients[currentUserID]
 			if exists {
-				client.Close()
-				delete(clients, currentUserID)
+				resumableMu.Lock()
+				resumableClients[client.SessionID] = client
+				resumableMu.Unlock()
+
+				go func(sessionId string, targetUser string) {
+					time.Sleep(30 * time.Second)
+					resumableMu.Lock()
+					defer resumableMu.Unlock()
+					//They never resumed. Let's kill them. right fucking now.
+					if storedClient, ok := resumableClients[sessionId]; ok && storedClient.Socket == c {
+						storedClient.Close()
+						RemoveClient(targetUser)
+						delete(resumableClients, sessionId)
+						fmt.Printf("Session %s expired and was removed from the clients pool.\n", sessionId)
+					}
+				}(client.SessionID, currentUserID)
 			}
 			clientsMu.Unlock()
-			fmt.Printf("User %s disconnected.\n", currentUserID)
 		}
 	}()
 
@@ -665,6 +794,33 @@ func handleSync(writer http.ResponseWriter, request *http.Request) {
 	AddSession(data)
 	writer.WriteHeader(http.StatusOK)
 	fmt.Printf("Authorized new user: %s to join vc in %s with %s\n", data.UserID, data.ServerID, data.Token)
+}
+
+func handleInternalUpdate(writer http.ResponseWriter, request *http.Request) {
+	if RTC_SECRET_KEY == "" || request.Header.Get("Authorization") != "Bearer "+RTC_SECRET_KEY {
+		http.Error(writer, "Unauthorized", http.StatusUnauthorized)
+		return
+	}
+
+	var data UpdateSyncData
+	if err := json.NewDecoder(request.Body).Decode(&data); err != nil {
+		http.Error(writer, "Bad Request", http.StatusBadRequest)
+		return
+	}
+
+	clientsMu.Lock()
+	for _, client := range clients {
+		if client.UserID == data.UserID && client.ServerID == data.ServerID {
+			client.mu.Lock()
+			client.ServerMute = data.Mute
+			client.ServerDeaf = data.Deaf
+			client.mu.Unlock()
+			fmt.Printf("Updated server mute/deaf for user %s: mute=%v, deaf=%v\n", data.UserID, data.Mute, data.Deaf)
+		}
+	}
+	clientsMu.Unlock()
+
+	writer.WriteHeader(http.StatusOK)
 }
 
 func GetOutboundIP() net.IP {
@@ -745,6 +901,8 @@ func StartUDPHandler(port int) {
 	if err != nil {
 		log.Fatalf("failed to bind UDP socket on %d: %v", port, err)
 	}
+	
+	conn.SetReadBuffer(4 * 1024 * 1024)
 
 	go func() {
 		buf := make([]byte, 1500)
@@ -845,7 +1003,7 @@ func main() {
 
 	// debug logging, remove when done
 	logFactory := logging.NewDefaultLoggerFactory()
-	logFactory.DefaultLogLevel = logging.LogLevelDebug
+	logFactory.DefaultLogLevel = logging.LogLevelWarn
 	settingEngine.LoggerFactory = logFactory
 
 	// all of our traffic will be coming from a single port, and multiplexed
@@ -880,7 +1038,9 @@ func main() {
 
 	http.HandleFunc("/", handleSignaling)
 	http.HandleFunc("/internal/sync", handleSync)
+	http.HandleFunc("/internal/update", handleInternalUpdate)
 	StartUDPHandler(UDPPort)
+	go StartSpeakingMonitor()
 	fmt.Println("[OLDCORD] RTC Server v2.0 is up on " + IP + ":" + strconv.Itoa(Port))
 	log.Fatal(http.ListenAndServe(":"+strconv.Itoa(Port), nil))
 }

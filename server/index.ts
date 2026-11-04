@@ -76,7 +76,6 @@ import mrServer from './mrserver.ts';
 //import { prisma } from './prisma.ts';
 import type { Config } from './types/config.ts';
 import type { Session } from './types/session.ts';
-import udpServer from './udpserver.ts';
 
 // TODO: Replace all String() or "as type" conversions with better ones
 
@@ -104,7 +103,6 @@ void (async () => {
 ctx.gateway = gateway;
 ctx.slowmodeCache = new Map();
 ctx.gatewayIntentMap = new Map();
-ctx.udpServer = udpServer;
 ctx.using_media_relay = globalUtils.config.mr_server.enabled;
 
 if (globalUtils.config.email_config.enabled) {
@@ -163,8 +161,6 @@ if (config.port == config.ws_port) {
 }
 
 gateway.ready(gatewayServer, config.debug_logs?.gateway ?? true);
-
-void ctx.udpServer.start(config.udp_server_port, config.debug_logs?.udp ?? true);
 
 if (ctx.using_media_relay) {
   ctx.mrServer = mrServer;

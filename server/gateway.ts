@@ -231,6 +231,11 @@ export class GatewayServer extends EventEmitter {
       const possibleIndex = voiceStates.findIndex((x) => x.user_id === socket.user_id);
       const myVoiceState = voiceStates[possibleIndex];
 
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+      if (!myVoiceState) {
+        return;
+      }
+
       myVoiceState.channel_id = null;
 
       await dispatcher.dispatchEventInGuild(

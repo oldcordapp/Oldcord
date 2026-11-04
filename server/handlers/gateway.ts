@@ -8,7 +8,6 @@ import { logText } from '../helpers/logger.ts';
 import session from '../helpers/session.js';
 import { prisma } from '../prisma.ts';
 import type { Account, AccountSettings, GuildSettings } from '../types/account.ts';
-import { ChannelType } from '../types/channel.ts';
 import {
   type GatewayHeartbeatPacket,
   type GatewayIdentifyPacket,
@@ -234,8 +233,11 @@ function checkVerification(
 
   return { canAction: true };
 }
+
 async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePacket) {
-  const { guild_id, channel_id, self_mute, self_deaf } = packet.d;
+  // eslint-disable-next-line prefer-const
+  let { channel_id, self_mute, self_deaf } = packet.d;
+  let guild_id: string | null | undefined = packet.d.guild_id;
   const { user_id, session } = socket;
 
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
@@ -244,57 +246,71 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
     return;
   }
 
-  if (guild_id === null && channel_id === null) {
-    if (socket.current_guild_id && user_id) {
-      const voiceStates = ctx.guild_voice_states.get(socket.current_guild_id) ?? [];
+  guild_id = guild_id ?? socket.current_guild_id;
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+  if (channel_id === undefined) {
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+    channel_id = session.channel_id ?? null;
+  }
+
+  const callContextId = guild_id ?? channel_id;
+
+  if (channel_id === null) {
+    const targetContextId = callContextId ?? socket.current_guild_id;
+    if (targetContextId && user_id) {
+      const voiceStates = ctx.guild_voice_states.get(targetContextId) ?? [];
       const existingIndex = voiceStates.findIndex((v) => v.user_id === user_id);
 
-      const newState = {
-        user_id: user_id,
-        session_id: socket.session.id,
-        guild_id: guild_id,
-        channel_id: channel_id,
-        mute: false,
-        deaf: false,
-        self_deaf: self_deaf,
-        self_mute: self_mute,
-        self_video: false,
-        suppress: false,
-      };
-
       if (existingIndex !== -1) {
-        voiceStates[existingIndex] = newState;
-      } else {
-        voiceStates.push(newState);
+        voiceStates.splice(existingIndex, 1);
+        ctx.guild_voice_states.set(targetContextId, voiceStates);
       }
-      ctx.guild_voice_states.set(socket.current_guild_id, voiceStates);
 
-      await dispatcher.dispatchEventInGuild(socket.current_guild_id, 'VOICE_STATE_UPDATE', {
-        channel_id: null,
-        guild_id: socket.current_guild_id,
-        user_id: user_id,
-        session_id: session.id,
-        deaf: false,
-        mute: false,
-        self_deaf,
-        self_mute,
-        self_video: false,
-        suppress: false,
-      });
+      // Dispatch event appropriately depending on whether it's a guild or DM channel
+      if (guild_id) {
+        await dispatcher.dispatchEventInGuild(guild_id, 'VOICE_STATE_UPDATE', {
+          channel_id: null,
+          guild_id: guild_id,
+          user_id: user_id,
+          session_id: session.id,
+          deaf: false,
+          mute: false,
+          self_deaf: false,
+          self_mute: false,
+          self_video: false,
+          suppress: false,
+        });
+      } else {
+        // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+        await dispatcher.dispatchEventInPrivateChannel(channel_id!, 'VOICE_STATE_UPDATE', {
+          channel_id: null,
+          guild_id: null,
+          user_id: user_id,
+          session_id: session.id,
+          deaf: false,
+          mute: false,
+          self_deaf: false,
+          self_mute: false,
+          self_video: false,
+          suppress: false,
+        });
+      }
 
       socket.current_guild_id = null;
       socket.inCall = false;
+      session.channel_id = '0';
     }
 
     return;
   }
 
   session.guild_id = guild_id ?? '0';
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
   session.channel_id = channel_id ?? '0';
 
-  socket.current_guild_id ??= guild_id;
+  socket.current_guild_id ??= guild_id ?? channel_id; // Store context key for socket tracking
 
-  if (session.channel_id != '0' && socket.current_guild_id) {
+  if (session.channel_id != '0') {
     const channel = await prisma.channel.findUnique({
       where: {
         id: session.channel_id,
@@ -312,11 +328,8 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
       },
     });
 
-    if (channel?.type !== ChannelType.VOICE || !channel.guild) {
-      return;
-    }
-
-    if (channel.guild.verification_level && channel.guild.verification_level > 0) {
+    // Only check guild verification if it's a guild channel
+    if (channel?.guild?.verification_level && channel.guild.verification_level > 0) {
       const memberData = await prisma.member.findUnique({
         where: {
           guild_id_user_id: {
@@ -363,41 +376,64 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
     }
   }
 
-  if (socket.current_guild_id) {
-    await dispatcher.dispatchEventInGuild(socket.current_guild_id, 'VOICE_STATE_UPDATE', {
-      channel_id: channel_id,
-      guild_id: guild_id,
-      user_id: user_id,
-      session_id: socket.session.id,
-      deaf: false,
-      mute: false,
-      self_deaf: self_deaf,
-      self_mute: self_mute,
-      self_video: false,
-      suppress: false,
-    });
-  }
+  if (callContextId) {
+    const voiceStates = ctx.guild_voice_states.get(callContextId) ?? [];
 
-  if (socket.current_guild_id) {
-    const voiceStates = ctx.guild_voice_states.get(socket.current_guild_id);
+    let existingState = voiceStates.find((y) => y.user_id === socket.user_id);
 
-    if (voiceStates && !voiceStates.find((y) => y.user_id === socket.user_id)) {
-      voiceStates.push({
+    if (existingState) {
+      existingState.channel_id = channel_id;
+      existingState.guild_id = guild_id ?? null;
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+      if (self_mute !== undefined) existingState.self_mute = self_mute;
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+      if (self_deaf !== undefined) existingState.self_deaf = self_deaf;
+    } else {
+      existingState = {
         user_id: user_id,
         session_id: socket.session.id,
-        guild_id: guild_id,
+        guild_id: guild_id ?? null,
         channel_id: channel_id,
         mute: false,
         deaf: false,
-        self_deaf: self_deaf,
-        self_mute: self_mute,
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+        self_deaf: self_deaf ?? false,
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+        self_mute: self_mute ?? false,
         self_video: false,
         suppress: false,
-      });
+      };
+      voiceStates.push(existingState);
+    }
+
+    ctx.guild_voice_states.set(callContextId, voiceStates);
+
+    const voiceStatePayload = {
+      channel_id: channel_id,
+      guild_id: guild_id ?? null,
+      user_id: user_id,
+      session_id: socket.session.id,
+      deaf: existingState.deaf,
+      mute: existingState.mute,
+      self_deaf: existingState.self_deaf,
+      self_mute: existingState.self_mute,
+      self_video: existingState.self_video,
+      suppress: existingState.suppress,
+    };
+
+    if (guild_id) {
+      await dispatcher.dispatchEventInGuild(guild_id, 'VOICE_STATE_UPDATE', voiceStatePayload);
+    } else {
+      console.log('hello?');
+      await dispatcher.dispatchEventInPrivateChannel(
+        channel_id,
+        'VOICE_STATE_UPDATE',
+        voiceStatePayload,
+      );
     }
   }
 
-  if (!socket.inCall && socket.current_guild_id) {
+  if (!socket.inCall && callContextId) {
     const url = globalUtils.generateRTCServerURL();
 
     if (url === '') {
@@ -406,7 +442,7 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
         'warn',
       );
       return;
-    } //No support for RTC on this instance
+    }
 
     const token = globalUtils.generateString(30);
 
@@ -417,7 +453,7 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
       },
       body: JSON.stringify({
         user_id: socket.session.user.id,
-        server_id: guild_id,
+        server_id: guild_id ?? channel_id, //When you're dm calling someone you don't have a guild id lol
         channel_id: channel_id,
         session_id: session.id,
         token: token,
@@ -433,7 +469,7 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
 
     void socket.session.dispatch('VOICE_SERVER_UPDATE', {
       token: token,
-      guild_id: guild_id,
+      guild_id: guild_id ?? null,
       channel_id: channel_id,
       endpoint: url,
     });

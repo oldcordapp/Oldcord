@@ -24,6 +24,8 @@ type RTCClient struct {
 	UserID               string
 	SessionID            string
 	Token                string
+	ServerMute 			 bool
+    ServerDeaf 			 bool
 	Protocol             string
 	AudioSSRC            uint32
 	VideoSSRC            uint32
@@ -39,6 +41,8 @@ type RTCClient struct {
 	udpSocket            *net.UDPConn
 	mu                   sync.Mutex
 	pc                   *webrtc.PeerConnection
+	lastRTPArrival 		 time.Time
+	lastSeq				 uint16
 	udpAddr              *net.UDPAddr
 	audioWebRTCPublished *PublishedWebRTCTrack
 	videoWebRTCPublished *PublishedWebRTCTrack
@@ -113,6 +117,10 @@ func (c *RTCClient) Close() {
 }
 
 func (c *RTCClient) HandleUDP(payload []byte, packetType string) {
+	if c.ChannelID == "" {
+		return // ignore raw udp packets if not assigned a channel id
+	}
+
 	packet := &rtp.Packet{}
 
 	if err := packet.Unmarshal(payload); err != nil {
@@ -120,7 +128,20 @@ func (c *RTCClient) HandleUDP(payload []byte, packetType string) {
 		return
 	}
 
-	if TestMode {
+	now := time.Now()
+
+	if !c.lastRTPArrival.IsZero() {
+		gap := now.Sub(c.lastRTPArrival)
+
+		if gap > 35*time.Millisecond || gap < 5*time.Millisecond || packet.SequenceNumber != c.lastSeq+1 {
+			fmt.Printf("[ingress] %s gap=%v seq=%d (expected %d)\n", c.UserID, gap, packet.SequenceNumber, c.lastSeq+1)
+		}
+	}
+
+	c.lastRTPArrival = now
+	c.lastSeq = packet.SequenceNumber
+
+	if RecordAudio {
 		//fmt.Printf("Debug: SSRC=%d, Seq=%d, PayloadLen=%d\n", packet.SSRC, packet.SequenceNumber, len(packet.Payload))
 
 		c.recorderMutex.Lock()
@@ -156,13 +177,15 @@ func (c *RTCClient) HandleUDP(payload []byte, packetType string) {
 	TryBroadcastUDP(packet, c.ChannelID, c.UserID, uint32(ssrc), packetType)
 }
 
-func (c *RTCClient) SendSpeakingEvent(UserID string, SSRC uint32) {
+func (c *RTCClient) SendSpeakingEvent(UserID string, SSRC uint32, speaking bool) {
+	fmt.Println("Sending: ", speaking)
+
 	err := c.SafeWrite(map[string]interface{}{
 		"op": OpSpeaking,
 		"d": map[string]interface{}{
 			"user_id":  UserID,
 			"ssrc":     SSRC,
-			"speaking": true,
+			"speaking": speaking,
 		},
 	})
 	if err != nil {
@@ -316,8 +339,10 @@ func (c *RTCClient) SetupPC(sdpFragment string, codecs []Codec) {
         }
     }
 
+	legacyAnswer := strings.Contains(sdpFragment, "v=")
+
 	if opusType != 0 && c.AudioSSRC != 0 {
-		masterAudio := NewMultiplexTrack(webrtc.RTPCodecTypeAudio, "audio", c.UserID, webrtc.SSRC(c.AudioSSRC))
+		masterAudio := NewMultiplexTrack(webrtc.RTPCodecTypeAudio, "audio", c.UserID, webrtc.SSRC(c.AudioSSRC), !legacyAnswer)
 
 		if _, err := pc.AddTrack(masterAudio); err != nil {
 			fmt.Printf("AddTrack audio: %v\n", err)
@@ -328,7 +353,7 @@ func (c *RTCClient) SetupPC(sdpFragment string, codecs []Codec) {
 	}
 
 	if videoType != 0 && c.VideoSSRC != 0 {
-		masterVideo := NewMultiplexTrack(webrtc.RTPCodecTypeVideo, "video", c.UserID, webrtc.SSRC(c.VideoSSRC))
+		masterVideo := NewMultiplexTrack(webrtc.RTPCodecTypeVideo, "video", c.UserID, webrtc.SSRC(c.VideoSSRC), !legacyAnswer)
 
 		if _, err := pc.AddTrack(masterVideo); err != nil {
 			fmt.Printf("AddTrack video: %v\n", err)
@@ -337,6 +362,8 @@ func (c *RTCClient) SetupPC(sdpFragment string, codecs []Codec) {
 
 		c.masterWebRTCVideo = masterVideo
 	}
+
+	log.Printf("Client %s flow: fullSDP=%v", c.UserID, legacyAnswer)
 
 	c.subscriptions = make(map[string]bool)
 	c.pc = pc
@@ -355,8 +382,6 @@ func (c *RTCClient) SetupPC(sdpFragment string, codecs []Codec) {
 	})
 
 	log.Printf("Client %s joined", c.ServerID)
-
-	legacyAnswer := strings.Contains(sdpFragment, "v=")
 
 	var remoteSSRCs []RemoteSSRC
 

@@ -218,7 +218,7 @@ router.patch(
         permissions.hasGuildPermissionTo(guild.id, actorId, permission);
       const auditChanges: AuditLogChange[] = [];
 
-      let moving = false;
+      //let moving = false;
 
       if (body.nick !== undefined && body.nick !== (member.nick ?? null)) {
         if (!(await can('MANAGE_NICKNAMES'))) {
@@ -233,6 +233,11 @@ router.patch(
           return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
         }
 
+        await prisma.member.update({
+          where: { guild_id_user_id: { guild_id: guild.id, user_id: member.user.id } },
+          data: { mute: body.mute },
+        });
+
         auditChanges.push({ key: 'mute', old_value: member.mute, new_value: body.mute });
       }
 
@@ -240,6 +245,11 @@ router.patch(
         if (!(await can('DEAFEN_MEMBERS'))) {
           return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
         }
+
+        await prisma.member.update({
+          where: { guild_id_user_id: { guild_id: guild.id, user_id: member.user.id } },
+          data: { deaf: body.deaf },
+        });
 
         auditChanges.push({ key: 'deaf', old_value: member.deaf, new_value: body.deaf });
       }
@@ -257,7 +267,7 @@ router.patch(
             return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
           }
 
-          moving = true;
+          //moving = true;
           auditChanges.push({
             key: 'channel_id',
             old_value: voiceState.channel_id,
@@ -335,23 +345,50 @@ router.patch(
         return res.status(result.error.code).json(result.error);
       }
 
-      if (moving && voiceState) {
-        voiceState.channel_id = body.channel_id ?? null;
+      if (voiceState) {
+        voiceState.channel_id = body.channel_id ?? voiceState.channel_id ?? null;
+        voiceState.mute = body.mute ?? voiceState.mute;
+        voiceState.deaf = body.deaf ?? voiceState.deaf;
 
-        const session = ctx.userSessions.get(member.user.id)?.[0];
+        console.log(voiceState);
 
-        await dispatcher.dispatchEventTo(member.user.id, 'VOICE_STATE_UPDATE', {
-          channel_id: null,
+        await dispatcher.dispatchEventInGuild(guild.id, 'VOICE_STATE_UPDATE', {
           guild_id: guild.id,
+          channel_id: voiceState.channel_id ?? null,
           user_id: member.user.id,
-          session_id: session ? session.id : null,
-          deaf: false,
-          mute: false,
+          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+          session_id: voiceState.session_id ?? null,
+          deaf: body.deaf ?? member.deaf,
+          mute: body.mute ?? member.mute,
           self_deaf: voiceState.self_deaf,
           self_mute: voiceState.self_mute,
-          self_video: false,
-          suppress: false,
+          self_video: voiceState.self_video,
+          suppress: voiceState.suppress,
         });
+
+        const rtcUrl = globalUtils.generateRTCServerURL();
+
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+        if (rtcUrl && voiceState) {
+          await fetch(`http://${rtcUrl}/internal/update`, {
+            //to-do handle voice moving
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${process.env.RTC_SECRET_KEY ?? 'CHANGEME'}`,
+            },
+            body: JSON.stringify({
+              user_id: member.user.id,
+              channel_id: voiceState.channel_id,
+              server_id: guild.id,
+              mute: body.mute ?? member.mute,
+              deaf: body.deaf ?? member.deaf,
+            }),
+            signal: AbortSignal.timeout(3000),
+          }).catch((_err: unknown) => {
+            logText(`Failed to sync mute/deaf state on RTC server`, 'error');
+          });
+        }
       }
 
       if (auditChanges.length > 0) {
@@ -385,8 +422,8 @@ router.patch(
         roles: result.roles,
         channel_id: voiceState?.channel_id ?? null,
         joined_at: member.joined_at,
-        deaf: member.deaf,
-        mute: member.mute,
+        deaf: body.deaf ?? member.deaf,
+        mute: body.mute ?? member.mute,
       });
     } catch (error) {
       logText(error, 'error');

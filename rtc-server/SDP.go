@@ -496,16 +496,20 @@ func generateSessionDescription(isFirefox bool, sdpType string, baseSDP string, 
 			}
 		}
 
-		audioDir := "sendonly"
+		//audioDir := "sendonly"
+		audioDir := direction
+
+		/*
 		if len(audioSSRCs) > 0 {
 			audioDir = "sendrecv"
 		}
+		*/
 		videoDir := "inactive"
 		if len(videoSSRCs) > 0 {
 			videoDir = "sendrecv"
 		}
 
-		 mediaList = append(mediaList, makeMedia("audio", "audio", setup, audioDir, baseSDP, audioPayload, audioBitrate, audioSSRCs))
+		mediaList = append(mediaList, makeMedia("audio", "audio", setup, audioDir, baseSDP, audioPayload, audioBitrate, audioSSRCs))
     
 		if videoPayload != 0 {
 			mediaList = append(mediaList, makeMedia("video", "video", setup, videoDir, baseSDP, videoPayload, videoBitrate, videoSSRCs))

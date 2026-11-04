@@ -24,14 +24,12 @@ type MultiplexTrack struct {
 	kind     webrtc.RTPCodecType
 	ssrc     webrtc.SSRC
 	bindings map[webrtc.SSRC]*trackBinding
+	keepSSRC bool
 }
 
-func NewMultiplexTrack(kind webrtc.RTPCodecType, id, streamID string, ssrc webrtc.SSRC) *MultiplexTrack {
+func NewMultiplexTrack(kind webrtc.RTPCodecType, id, streamID string, ssrc webrtc.SSRC, keepSSRC bool) *MultiplexTrack {
 	return &MultiplexTrack{
-		id:       id,
-		streamID: streamID,
-		kind:     kind,
-		ssrc:     ssrc,
+		id: id, streamID: streamID, kind: kind, ssrc: ssrc, keepSSRC: keepSSRC,
 		bindings: make(map[webrtc.SSRC]*trackBinding),
 	}
 }
@@ -93,9 +91,14 @@ func (t *MultiplexTrack) WriteRTP(p *rtp.Packet) error {
 	// keeping the sender SSRC simplifies our signaling work. However, payload type 
 	// must be kept from the receiver client offer since each browser uses a different one
 	for _, b := range t.bindings {
-		p.Header.PayloadType = b.payloadType
+		h := p.Header.Clone()
+		h.PayloadType = b.payloadType
 
-		if _, err := b.writeStream.WriteRTP(&p.Header, p.Payload); err != nil {
+		if !t.keepSSRC {
+			h.SSRC = b.ssrc
+		}
+
+		if _, err := b.writeStream.WriteRTP(&h, p.Payload); err != nil {
 			return err
 		}
 	}
