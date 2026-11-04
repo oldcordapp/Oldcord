@@ -569,16 +569,6 @@ const lazyRequest = {
           otherSession.memberListCache[channelId] = newItems;
 
           if (ops.length > 0) {
-            console.log(
-              JSON.stringify({
-                guild_id: guild_id,
-                id: listId,
-                ops: ops,
-                groups: groups,
-                member_count: count,
-                online_count: totalOnline,
-              }),
-            );
             return {
               guild_id: guild_id,
               id: listId,

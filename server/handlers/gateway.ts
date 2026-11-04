@@ -424,7 +424,6 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
     if (guild_id) {
       await dispatcher.dispatchEventInGuild(guild_id, 'VOICE_STATE_UPDATE', voiceStatePayload);
     } else {
-      console.log('hello?');
       await dispatcher.dispatchEventInPrivateChannel(
         channel_id,
         'VOICE_STATE_UPDATE',

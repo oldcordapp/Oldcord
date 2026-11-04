@@ -350,8 +350,6 @@ router.patch(
         voiceState.mute = body.mute ?? voiceState.mute;
         voiceState.deaf = body.deaf ?? voiceState.deaf;
 
-        console.log(voiceState);
-
         await dispatcher.dispatchEventInGuild(guild.id, 'VOICE_STATE_UPDATE', {
           guild_id: guild.id,
           channel_id: voiceState.channel_id ?? null,
