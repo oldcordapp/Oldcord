@@ -592,17 +592,12 @@ const lazyRequest = {
 
     if (!guild_id) return;
 
-    const guild = await GuildService.getById(guild_id);
-
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-    if (!guild) {
-      return;
-    }
+    if (!(await GuildService.isMemberIn(socket.session.user.id, guild_id))) return;
 
     socket.session.subscriptions[guild_id] = {};
 
     if (memberIds && Array.isArray(memberIds) && memberIds.length > 0) {
-      const presences = await globalUtils.getGuildPresences(guild.id); //cant trust guild.presences
+      const presences = await globalUtils.getGuildPresences(guild_id);
 
       for (const id of memberIds) {
         const presence = presences.find((p) => p.user.id === id);
@@ -610,13 +605,17 @@ const lazyRequest = {
         if (presence) {
           void socket.session.dispatch('PRESENCE_UPDATE', {
             ...presence,
-            guild_id: guild.id,
+            guild_id: guild_id,
           });
         }
-      } //to-do fix uh nicks clearing on member click
+      }
     }
 
     if (channels) {
+      const guild = await GuildService.getById(guild_id);
+
+      socket.session.subscriptions[guild_id] = {};
+
       for (const [channelId, ranges] of Object.entries(channels)) {
         const channel = guild.channels.find((x) => x.id === channelId);
 

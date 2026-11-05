@@ -315,8 +315,6 @@ const globalUtils = {
     };
   },
   getGuildPresences: async (guild_id: string): Promise<Presence[]> => {
-    const presences: Presence[] = [];
-
     const guildMembers = await prisma.member.findMany({
       where: {
         guild_id: guild_id,
@@ -326,15 +324,10 @@ const globalUtils = {
       },
     }); //??
 
-    for (const member of guildMembers) {
-      const presence = globalUtils.getUserPresence(member as Member);
-
-      presences.push(presence);
-    }
-
     return guildMembers.map((guildMember) => {
       return {
         ...globalUtils.getUserPresence(guildMember as Member),
+        nick: guildMember.nick ?? null,
         roles: guildMember.roles as unknown as string[],
       };
     });

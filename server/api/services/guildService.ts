@@ -281,6 +281,7 @@ export const GuildService = {
       ...globalUtils.getUserPresence(memberObj as Member),
       roles: [],
       guild_id: guild.id,
+      nick: null,
     });
 
     await dispatcher.dispatchEventTo(user_id, 'GUILD_CREATE', (session: Session) => {

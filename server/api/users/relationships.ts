@@ -141,6 +141,11 @@ router.put(
           user: globalUtils.miniUserObject(account),
         });
 
+        await RelationshipService.exchangePresences(
+          globalUtils.miniUserObject(user),
+          globalUtils.miniUserObject(account),
+        );
+
         return res.status(204).send();
       }
 

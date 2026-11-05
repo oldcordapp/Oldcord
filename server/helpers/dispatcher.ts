@@ -297,6 +297,10 @@ const dispatcher = {
               game_id: gameId,
             };
           } else {
+            if (['offline', 'invisible'].includes(presencePayload.status.toLowerCase())) {
+              presencePayload.status = 'offline';
+            } //just extra thing i should probably put above in case it isnt handled elsewhere
+
             finalPayload = presencePayload;
           }
         }

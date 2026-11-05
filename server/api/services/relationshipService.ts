@@ -3,6 +3,7 @@ import globalUtils from '../../helpers/globalutils.ts';
 import { logText } from '../../helpers/logger.ts';
 import { prisma } from '../../prisma.ts';
 import type { Account, AccountSettings } from '../../types/account.ts';
+import type { Member } from '../../types/member.ts';
 import { type Relationship, RelationshipType } from '../../types/relationship.ts';
 import type { User } from '../../types/user.ts';
 import { GuildService } from './guildService.ts';
@@ -97,6 +98,17 @@ export const RelationshipService = {
       logText(error, 'error');
       return false;
     }
+  },
+
+  async exchangePresences(a: User, b: User) {
+    const send = (to: string, about: User) =>
+      dispatcher.dispatchEventTo(to, 'PRESENCE_UPDATE', {
+        ...globalUtils.getUserPresence({ user: about } as Member),
+        guild_id: null,
+        roles: [],
+      });
+
+    await Promise.all([send(a.id, b), send(b.id, a)]);
   },
 
   async handleFriendRequest(accountId: string, targetId: string) {

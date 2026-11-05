@@ -18,6 +18,7 @@ import { type Guild } from '../types/guild.ts';
 import type { Member } from '../types/member.ts';
 import type { Activity, Game, Presence, StatusType } from '../types/presence.ts';
 import type { ReadState } from '../types/readState.ts';
+import { RelationshipType } from '../types/relationship.ts';
 import type { Session, UserSubscriptions } from '../types/session.ts';
 import type { User } from '../types/user.ts';
 import type { Webhook } from '../types/webhook.ts';
@@ -112,7 +113,7 @@ class session implements Session {
   }
   onClose() {
     this.dead = true;
-    this.timeout = setTimeout(() => this.terminate.bind(this), SESSION_TIMEOUT);
+    this.timeout = setTimeout(() => void this.terminate(), SESSION_TIMEOUT);
   }
 
   isSameGame(g1: Activity, g2: Activity): boolean {
@@ -262,11 +263,16 @@ class session implements Session {
   async dispatchPresenceUpdate(presenceOverride: string | null = null) {
     if (this.type !== 'gateway') return;
 
-    const broadcastStatus = (presenceOverride ??
+    let broadcastStatus = (presenceOverride ??
       (this.presence.status === 'invisible' ? 'offline' : this.presence.status)) as StatusType;
+
+    if (broadcastStatus === 'invisible') {
+      broadcastStatus = 'offline';
+    } // poor practice i know. we should probably remove the presence override anyhow.
+
     const memberships = await prisma.member.findMany({
       where: { user_id: this.user.id },
-      select: { guild_id: true, roles: true },
+      select: { guild_id: true, roles: true, nick: true },
     });
 
     const user = globalUtils.miniUserObject(this.user);
@@ -278,6 +284,7 @@ class session implements Session {
         activities: this.presence.activities,
         guild_id: membership.guild_id,
         user,
+        nick: membership.nick ?? null,
         roles: membership.roles,
       });
 
@@ -729,6 +736,23 @@ class session implements Session {
       const relationships = await RelationshipService.getRelationshipsByUserId(this.user.id);
 
       this.application = await OAuthService.getApplicationById(this.user.id);
+
+      // friends' current presences, so friends with no mutual guild don't look offline until they change
+      for (const rel of relationships) {
+        if (rel.type !== RelationshipType.FRIEND) {
+          continue;
+        }
+
+        if (this.presences.some((p) => p.user.id === rel.id)) {
+          continue;
+        }
+
+        const presence = globalUtils.getUserPresence({ user: rel.user } as Member);
+
+        if (presence.status !== 'offline' && presence.status !== 'invisible') {
+          this.presences.push(presence);
+        }
+      }
 
       this.readyUp({
         v: this.apiVersion,
