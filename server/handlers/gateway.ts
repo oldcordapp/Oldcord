@@ -236,7 +236,7 @@ function checkVerification(
 
 async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePacket) {
   // eslint-disable-next-line prefer-const
-  let { channel_id, self_mute, self_deaf } = packet.d;
+  let { channel_id, self_mute, self_deaf, self_video } = packet.d;
   let guild_id: string | null | undefined = packet.d.guild_id;
   const { user_id, session } = socket;
 
@@ -388,6 +388,8 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
       if (self_mute !== undefined) existingState.self_mute = self_mute;
       // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
       if (self_deaf !== undefined) existingState.self_deaf = self_deaf;
+
+      if (self_video !== undefined) existingState.self_video = self_video;
     } else {
       existingState = {
         user_id: user_id,
@@ -400,7 +402,7 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
         self_deaf: self_deaf ?? false,
         // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
         self_mute: self_mute ?? false,
-        self_video: false,
+        self_video: self_video ?? false,
         suppress: false,
       };
       voiceStates.push(existingState);

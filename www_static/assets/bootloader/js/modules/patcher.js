@@ -89,6 +89,16 @@ const patcher = {
       `{OfferToReceiveAudio:!0,OfferToReceiveVideo:!1};`,
     ); //2015 - first 2017 build fix (webrtc)
 
+    script = script.replace('null!=window.chrome', 'null!=window.fuckChromelol');
+
+    script = script.replace('!_.default.supports(p.Features.DESKTOP_CAPTURE)', 'false');
+    script = script.replace('window.chrome.app.isInstalled', 'true');
+
+    script = script.replace(
+      /case (\w+\.Features\.VIDEO):((?:case \w+\.Features\.\w+:)*return"Chrome"===\w+\.default\.name)/,
+      'case $1:return!0;$2',
+    );
+
     if (!utils.isOldplungerEnabled()) {
 
       script = script.replaceAll(`n.play(),t(n)`, `n.muted=!0,n.onloadedmetadata=function(){n.play(),t(n)}`)

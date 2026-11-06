@@ -57,8 +57,8 @@ model Relationship {
   type      Int      @default(0)
   createdAt DateTime @default(now())
 
-  sender   User @relation("RelationshipSender", fields: [user_id_1], references: [id])
-  receiver User @relation("RelationshipReceiver", fields: [user_id_2], references: [id])
+  sender   User @relation("RelationshipSender", fields: [user_id_1], references: [id], onDelete: Cascade)
+  receiver User @relation("RelationshipReceiver", fields: [user_id_2], references: [id], onDelete: Cascade)
 
   @@id([user_id_1, user_id_2])
   @@map("relationships")
