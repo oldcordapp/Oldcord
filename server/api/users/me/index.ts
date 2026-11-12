@@ -1,7 +1,11 @@
 import type { NextFunction, Request, Response } from 'express';
 import { Router } from 'express';
 
-import globalUtils, { generateString, UpdateAccountResult } from '../../../helpers/globalutils.ts';
+import globalUtils, {
+  generateString,
+  UpdateAccountResult,
+  verifyPassword,
+} from '../../../helpers/globalutils.ts';
 import { logText } from '../../../helpers/logger.ts';
 import {
   applicationMiddleware,
@@ -27,6 +31,7 @@ import errors from '../../../helpers/errors.ts';
 import md5 from '../../../helpers/md5.ts';
 import { prisma } from '../../../prisma.ts';
 import type { Account, AccountSettings } from '../../../types/account.ts';
+import { DisableDeleteRequest } from '../../../types/requests/disableDeleteRequest.ts';
 import { RedeemCodeRequest } from '../../../types/requests/redeemCodeRequest.ts';
 import { TotpDisableRequest, TotpEnableRequest } from '../../../types/requests/totpRequest.ts';
 import { UserNoteUpdateRequest } from '../../../types/requests/userNoteUpdateRequest.ts';
@@ -594,9 +599,6 @@ router.get('/feed/settings', (_req: Request, res: Response) => {
 
 router.get('/entitlements/gifts', (_req: Request, res: Response) => {
   return res.status(200).json([]);
-  /*
-
-  */
 });
 
 router.post(
@@ -707,6 +709,88 @@ router.post(
     }
   },
 );
+
+router.post('/delete', validateBody(DisableDeleteRequest), async (req: Request, res: Response) => {
+  try {
+    const { password } = req.body as DisableDeleteRequest;
+    const dbPassword = await prisma.user.findUnique({
+      where: {
+        token: req.headers.authorization,
+      },
+      select: {
+        password: true,
+        id: true,
+      },
+    });
+
+    if (!dbPassword?.password) {
+      return res.status(400).json(errors.response_400.INVALID_PASSWORD);
+    }
+
+    if (!verifyPassword(password, dbPassword.password)) {
+      return res.status(400).json(errors.response_400.INVALID_PASSWORD);
+    }
+
+    dispatcher.dispatchLogoutTo(dbPassword.id);
+
+    await prisma.user.delete({
+      where: {
+        token: req.headers.authorization,
+      },
+    });
+
+    return res.status(204).send();
+  } catch (error) {
+    logText(error, 'error');
+
+    return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+  }
+});
+
+router.post('/disable', validateBody(DisableDeleteRequest), async (req: Request, res: Response) => {
+  try {
+    const { password } = req.body as DisableDeleteRequest;
+    const dbPassword = await prisma.user.findUnique({
+      where: {
+        token: req.headers.authorization,
+      },
+      select: {
+        password: true,
+        id: true,
+      },
+    });
+
+    if (!dbPassword?.password) {
+      return res.status(400).json(errors.response_400.INVALID_PASSWORD);
+    }
+
+    if (!verifyPassword(password, dbPassword.password)) {
+      return res.status(400).json(errors.response_400.INVALID_PASSWORD);
+    }
+
+    const disabledUntilDate = new Date(Date.now());
+
+    disabledUntilDate.setMonth(disabledUntilDate.getMonth() + 1);
+
+    dispatcher.dispatchLogoutTo(dbPassword.id);
+
+    await prisma.user.update({
+      where: {
+        token: req.headers.authorization,
+      },
+      data: {
+        disabled_reason: `Self disable until ${disabledUntilDate.toISOString()} then deletion.`,
+        disabled_until: disabledUntilDate.toISOString(),
+      },
+    });
+
+    return res.status(204).send();
+  } catch (error) {
+    logText(error, 'error');
+
+    return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+  }
+});
 
 router.post(
   '/mfa/totp/disable',

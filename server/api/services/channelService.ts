@@ -136,7 +136,7 @@ export const ChannelService = {
           recipientUsers.push(globalUtils.miniUserObject(user as Account));
         }
       } else {
-        recipientUsers.push(recipient);
+        recipientUsers.push(globalUtils.miniUserObject(recipient));
       }
     }
     return recipientUsers;

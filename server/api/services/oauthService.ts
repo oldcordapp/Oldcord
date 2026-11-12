@@ -1,3 +1,5 @@
+/* eslint-disable @typescript-eslint/no-misused-promises */
+/* eslint-disable @typescript-eslint/no-unnecessary-condition */
 import { genSalt, hash } from 'bcrypt';
 
 import type { Prisma } from '../../generated/prisma/client/client.ts';
@@ -203,7 +205,6 @@ export const OAuthService = {
       },
     });
 
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition, @typescript-eslint/no-misused-promises
     const authorizedGuilds = guilds
       .filter((guild) => {
         const isOwner = guild.owner_id === account_id;

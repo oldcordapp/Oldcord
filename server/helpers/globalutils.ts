@@ -100,7 +100,7 @@ function saveAvatar(accountId: string, dataUri: string): string {
   return nameHash;
 }
 
-function verifyPassword(plain: string | null, hashed: string | null): boolean {
+export function verifyPassword(plain: string | null, hashed: string | null): boolean {
   if (plain === null || hashed === null) {
     throw new Error('Wtf? How?');
   }
@@ -935,7 +935,7 @@ const globalUtils = {
           permission_overwrites:
             private_channel.permission_overwrites as unknown as PermissionOverwrite[],
           recipients: private_channel.recipients.map((user) => ({
-            ...user,
+            id: user.id,
             username: user.username,
             discriminator: user.discriminator,
             avatar: user.avatar ?? null,

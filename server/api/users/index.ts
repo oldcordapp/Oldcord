@@ -101,17 +101,22 @@ router.post(
         if (dm) {
           const row = await prisma.channel.findUnique({
             where: { id: dm.id },
-            include: { recipients: true },
           });
 
           if (row) {
+            const recipientUsers = await prisma.user.findMany({
+              where: { id: { in: [dm.user1, dm.user2] } },
+              select: PUBLIC_USER_SELECT,
+            });
+
             channel = {
               id: row.id,
               type: ChannelType.DM,
               guild_id: null,
               last_message_id: row.last_message_id,
-              recipients: row.recipients.map((r) => globalUtils.miniUserObject(r as User)),
-            };
+              recipients: recipientUsers.map((r) => globalUtils.miniUserObject(r as User)),
+              is_private: true,
+            } as Channel;
           }
         }
       }

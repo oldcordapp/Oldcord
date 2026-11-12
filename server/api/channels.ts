@@ -763,7 +763,7 @@ router.put(
 
         await dispatcher.dispatchEventInPrivateChannel(group.id, 'MESSAGE_CREATE', add_msg);
 
-        return res.status(200).json(globalUtils.personalizeChannelObject(req, group, sender));
+        return res.status(204).send();
       }
 
       const recipients = [...current, miniRecipient];
@@ -905,7 +905,9 @@ router.delete(
         });
 
         if (isGroupDm(req)) {
-          const remaining = (channel.recipients ?? []).filter((r) => r.id !== sender.id);
+          const remaining = (channel.recipients ?? [])
+            .filter((r) => r.id !== sender.id)
+            .map((r) => globalUtils.miniUserObject(r));
 
           if (remaining.length === 0) {
             await ChannelService.deleteChannel(channel.id); //delete group channel to free up the db
