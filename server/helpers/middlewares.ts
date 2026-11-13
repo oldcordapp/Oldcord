@@ -814,6 +814,13 @@ async function messageMiddleware(req: Request, res: Response, next: NextFunction
       return res.status(404).json(errors.response_404.UNKNOWN_MESSAGE);
     }
 
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+    const channelId = req.channel?.id ?? req.params.channelid;
+
+    if (channelId && rawMessage.channel_id !== channelId) {
+      return res.status(404).json(errors.response_404.UNKNOWN_MESSAGE);
+    }
+
     const [message] = await MessageService._formatMessageBatch([rawMessage], req.account.id);
 
     req.message = message;
@@ -1024,7 +1031,7 @@ function channelPermissionsMiddleware(permission: string) {
     }
 
     if (!channel.guild_id && channel.recipients) {
-      if (permission == 'MANAGE_MESSAGES' && !channel.recipients.includes(sender)) {
+      if (permission == 'MANAGE_MESSAGES') {
         return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
       }
 

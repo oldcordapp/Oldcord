@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"log"
 	"net"
 	"net/http"
@@ -69,8 +70,34 @@ func VerifyConnection(serverId string, userId string, sessionId string, token st
 
 func AddClient(client *RTCClient) {
 	clientsMu.Lock()
+	if old, ok := clients[client.UserID]; ok && old != client {
+		// one entry per user: the old session's ssrcs stop being recognised from here on
+		log.Printf("User %s identified again: replacing session (audio %d, video %d) with (audio %d, video %d)",
+			client.UserID, old.AudioSSRC, old.VideoSSRC, client.AudioSSRC, client.VideoSSRC)
+	}
 	clients[client.UserID] = client
 	clientsMu.Unlock()
+}
+
+// unknownSSRCLogged rate-limits the "UDP RTP for unknown SSRC" log: once per ssrc per 10 seconds
+var unknownSSRCLogged = map[uint32]time.Time{}
+
+func logUnknownUDPSSRC(ssrc uint32, from *net.UDPAddr) {
+	if t, ok := unknownSSRCLogged[ssrc]; ok && time.Since(t) < 10*time.Second {
+		return
+	}
+	unknownSSRCLogged[ssrc] = time.Now()
+
+	owner := "nobody"
+	clientsMu.RLock()
+	for _, c := range clients {
+		if c.udpAddr != nil && from != nil && c.udpAddr.String() == from.String() {
+			owner = fmt.Sprintf("%s's udp address (it should use audio %d / video %d)", c.UserID, c.AudioSSRC, c.VideoSSRC)
+		}
+	}
+	clientsMu.RUnlock()
+
+	log.Printf("UDP RTP for unknown SSRC %d from %v, which is %s (logged every 10s)", ssrc, from, owner)
 }
 
 func RemoveClient(userID string) {
@@ -136,9 +163,13 @@ func TryBroadcastUDP(p *rtp.Packet, channelId string, senderID string, senderSSR
 
 	state.speaking = true
 
-    if now-state.lastSent > 500 {
+    // video packets must not drive speaking: clients take op 5's ssrc as the user's *audio* ssrc
+    if packetType == "audio" && now-state.lastSent > 500 {
         shouldSendSpeaking = true
         state.lastSent = now
+    }
+    if packetType != "audio" {
+        state.speaking = false
     }
     speakingStateMu.Unlock()
 
@@ -249,6 +280,8 @@ func handleIdentify(msgD json.RawMessage, c *websocket.Conn, currentUserID *stri
 		"op": OpReady,
 		"d": map[string]interface{}{
 			"ssrc": audio_ssrc,
+			// not in the original protocol; lets udp clients (bots) publish video under the ssrc we announce
+			"video_ssrc": video_ssrc,
 			"ip":   IP,
 			"port": UDPPort,
 			"modes": []string{
@@ -262,50 +295,55 @@ func handleIdentify(msgD json.RawMessage, c *websocket.Conn, currentUserID *stri
 	//CheckAndForwardExistingTracks(client.ServerID, client.UserID)
 }
 
-func subscribeAndNotifyOthers(subKey string, userID string, audio_ssrc uint32, video_ssrc uint32, isVideo bool) {
-	clientsMu.Lock()
-	publisher := clients[userID]
-	clientsMu.Unlock()
-
+// subscribeAndNotifyOthers runs when a publisher's track starts arriving: every webrtc client in the
+// same channel gets subscribed and told the publisher's ssrcs (op 12). Video always re-announces, since
+// it can be toggled on and off while the subscription stays.
+func subscribeAndNotifyOthers(subKey string, userID string, isVideo bool) {
 	clientsMu.RLock()
-	defer clientsMu.RUnlock()
-
-	for _, other := range clients {
-		if other.Protocol == "webrtc" && other.UserID != userID {
-			other.mu.Lock()
-
-			if other.subscriptions[subKey] {
-				other.mu.Unlock()
-				continue
+	publisher := clients[userID]
+	var others []*RTCClient
+	if publisher != nil {
+		for _, other := range clients {
+			if other.Protocol == "webrtc" && other.UserID != userID && other.ChannelID == publisher.ChannelID {
+				others = append(others, other)
 			}
-
-			other.subscriptions[subKey] = true
-			other.mu.Unlock()
-
-			other.SafeWrite(map[string]interface{}{
-				"op": OpSSRCUpdate,
-				"d": map[string]interface{}{
-					"user_id":    userID,
-					"audio_ssrc": audio_ssrc,
-					"video_ssrc": video_ssrc,
-				},
-			})
-
-			if isVideo && publisher != nil {
-                publisher.RequestKeyFrame(video_ssrc)
-            }
 		}
 	}
+	clientsMu.RUnlock()
+
+	if publisher == nil {
+		return
+	}
+
+	payload := publisher.SSRCUpdatePayload()
+
+	for _, other := range others {
+		other.mu.Lock()
+		alreadySubscribed := other.subscriptions[subKey]
+		other.subscriptions[subKey] = true
+		other.mu.Unlock()
+
+		if !alreadySubscribed || isVideo {
+			other.SafeWrite(payload)
+		}
+	}
+
+	if isVideo && len(others) > 0 {
+		publisher.RequestKeyFrameBurst()
+	}
 }
+
+// debug: fan-out skips logged once per (track, viewer)
+var skipLogged sync.Map
 
 func (c *RTCClient) setupOnWebRTCTrack() {
 	c.pc.OnTrack(func(remoteTrack *webrtc.TrackRemote, receiver *webrtc.RTPReceiver) {
 		var ssrc uint32
 		var trackType string
-		if remoteTrack.Kind() == webrtc.RTPCodecTypeAudio && remoteTrack.Codec().MimeType == webrtc.MimeTypeOpus {
+		if remoteTrack.Kind() == webrtc.RTPCodecTypeAudio && strings.EqualFold(remoteTrack.Codec().MimeType, webrtc.MimeTypeOpus) {
 			trackType = "audio"
 			ssrc = c.AudioSSRC
-		} else if remoteTrack.Kind() == webrtc.RTPCodecTypeVideo && remoteTrack.Codec().MimeType == webrtc.MimeTypeH264 {
+		} else if remoteTrack.Kind() == webrtc.RTPCodecTypeVideo && strings.EqualFold(remoteTrack.Codec().MimeType, webrtc.MimeTypeVP8) {
 			trackType = "video"
 			ssrc = c.VideoSSRC
 		} else {
@@ -316,19 +354,26 @@ func (c *RTCClient) setupOnWebRTCTrack() {
 		//ssrc := webrtc.SSRC(remoteTrack.SSRC())
 
 		pt := &PublishedWebRTCTrack{
-			ssrc: webrtc.SSRC(ssrc),
-			stop: make(chan struct{}),
+			ssrc:       webrtc.SSRC(ssrc),
+			remoteSSRC: remoteTrack.SSRC(),
+			stop:       make(chan struct{}),
 		}
 
 		c.mu.Lock()
 		c.setPublishedWebRTCTrack(trackType, pt)
+		if trackType == "video" {
+			c.VideoActive = true // media is flowing, whatever op 12 said
+		}
 		c.mu.Unlock()
 
-		log.Printf("Client %s started publishing %s (SSRC: %d)", c.UserID, trackType, ssrc)
+		log.Printf("Client %s started publishing %s (SSRC: %d, browser SSRC: %d)", c.UserID, trackType, ssrc, remoteTrack.SSRC())
 
 		subKey := c.UserID + "_" + trackType
 
-		go subscribeAndNotifyOthers(subKey, c.UserID, c.AudioSSRC, c.VideoSSRC, trackType == "video")
+		go subscribeAndNotifyOthers(subKey, c.UserID, trackType == "video")
+		if trackType == "video" {
+			go c.periodicKeyFrames(pt.stop)
+		}
 		// Forward RTP packets to all subscribed peers
 		go func() {
 
@@ -379,7 +424,10 @@ func (c *RTCClient) setupOnWebRTCTrack() {
 
 				clientsMu.RLock()
 				for _, other := range clients {
-					
+					if other.UserID == c.UserID || other.ChannelID != c.ChannelID {
+						continue
+					}
+
 					if other.SelfDeaf || other.ServerDeaf {
 						continue
 					}
@@ -393,6 +441,12 @@ func (c *RTCClient) setupOnWebRTCTrack() {
 						masterTrack = other.masterWebRTCVideo
 					}
 					other.mu.Unlock()
+
+					if other.Protocol == "webrtc" && (!isSubscribed || masterTrack == nil) {
+						if _, seen := skipLogged.LoadOrStore(subKey+">"+other.UserID, true); !seen {
+							log.Printf("[fanout] not sending %s to %s (subscribed=%v, track=%v)", subKey, other.UserID, isSubscribed, masterTrack != nil)
+						}
+					}
 
 					if isSubscribed && masterTrack != nil && other.Protocol == "webrtc" {
 						if writeErr := masterTrack.WriteRTP(rtpPkt); writeErr != nil {
@@ -587,19 +641,37 @@ func handleSSRCUpdate(msgD json.RawMessage, currentUserID string) {
 	client := clients[currentUserID]
 	clientsMu.RUnlock()
 
-	if client != nil && client.Protocol == "webrtc" {
-		for _, other := range clients {
-			if other.ChannelID == client.ChannelID && other.UserID != client.UserID {
-				other.SafeWrite(map[string]interface{}{
-					"op": OpSSRCUpdate,
-					"d": map[string]interface{}{
-						"user_id":    client.UserID,
-						"audio_ssrc": client.AudioSSRC,
-						"video_ssrc": client.VideoSSRC,
-					},
-				})
-			}
+	// udp clients (e.g. bots) can publish video too: they send with our official video ssrc
+	if client == nil || (client.Protocol != "webrtc" && client.Protocol != "udp") {
+		return
+	}
+
+	// The client reports its *browser* ssrcs here; we only care whether video is on (non-zero) or off.
+	// Others are always told our official ssrcs, which is what MultiplexTrack puts on the wire.
+	client.mu.Lock()
+	wasActive := client.VideoActive
+	client.VideoActive = payload.VideoSSRC != 0
+	client.mu.Unlock()
+
+	log.Printf("Client %s video %v -> %v (browser video ssrc %d)", client.UserID, wasActive, payload.VideoSSRC != 0, payload.VideoSSRC)
+
+	update := client.SSRCUpdatePayload()
+
+	clientsMu.RLock()
+	var others []*RTCClient
+	for _, other := range clients {
+		if other.ChannelID == client.ChannelID && other.UserID != client.UserID {
+			others = append(others, other)
 		}
+	}
+	clientsMu.RUnlock()
+
+	for _, other := range others {
+		other.SafeWrite(update)
+	}
+
+	if !wasActive && payload.VideoSSRC != 0 {
+		go client.RequestKeyFrameBurst() // no-op until the video track has actually arrived
 	}
 }
 
@@ -845,31 +917,28 @@ func createMediaEngine() (*webrtc.MediaEngine, error) {
 			Channels:    2,
 			SDPFmtpLine: "minptime=10;usedtx=1;useinbandfec=1",
 		},
-		PayloadType: 111,
+		PayloadType: 109, // matches Firefox; Chrome offers are remapped to 109 by the bootloader shim
 	}, webrtc.RTPCodecTypeAudio); err != nil {
 		return nil, err
 	}
 
 	if err := m.RegisterCodec(webrtc.RTPCodecParameters{
 		RTPCodecCapability: webrtc.RTPCodecCapability{
-			MimeType:     webrtc.MimeTypeH264,
-			ClockRate:    90000,
-			SDPFmtpLine:  "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f;x-google-max-bitrate=2500",
-			RTCPFeedback: nil,
+			// VP8 is the only video codec the 2017-era web clients use (SDP.js hardcodes it). The PT here is
+			// only a default: Pion answers with the client's own PT and MultiplexTrack rewrites per receiver.
+			// No RTX: the client's generated SDP never declares it, so it would never be negotiated.
+			MimeType:    webrtc.MimeTypeVP8,
+			ClockRate:   90000,
+			SDPFmtpLine: "",
+			// same feedback the client puts on its own video m-lines (SDP.js makeMedia)
+			RTCPFeedback: []webrtc.RTCPFeedback{
+				{Type: "ccm", Parameter: "fir"},
+				{Type: "nack"},
+				{Type: "nack", Parameter: "pli"},
+				{Type: "goog-remb"},
+			},
 		},
-		PayloadType: 103,
-	}, webrtc.RTPCodecTypeVideo); err != nil {
-		return nil, err
-	}
-
-	if err := m.RegisterCodec(webrtc.RTPCodecParameters{
-		RTPCodecCapability: webrtc.RTPCodecCapability{
-			MimeType:     webrtc.MimeTypeRTX,
-			ClockRate:    90000,
-			SDPFmtpLine:  "apt=103",
-			RTCPFeedback: nil,
-		},
-		PayloadType: 104,
+		PayloadType: 96,
 	}, webrtc.RTPCodecTypeVideo); err != nil {
 		return nil, err
 	}
@@ -930,7 +999,7 @@ func StartUDPHandler(port int) {
 				} else if client := FindClientByVideoSSRC(ssrc); client != nil {
 					client.HandleUDP(buf[:n], "video")
 				} else {
-					fmt.Printf("UDP RTP for unknown SSRC %d\n", ssrc)
+					logUnknownUDPSSRC(ssrc, remoteAddr)
 				}
 			}
 		}

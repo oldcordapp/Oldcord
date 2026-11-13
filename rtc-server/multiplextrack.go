@@ -4,6 +4,8 @@ package main
 
 import (
 	"fmt"
+	"log"
+	"strings"
 	"sync"
 
 	"github.com/pion/rtp"
@@ -25,12 +27,17 @@ type MultiplexTrack struct {
 	ssrc     webrtc.SSRC
 	bindings map[webrtc.SSRC]*trackBinding
 	keepSSRC bool
+
+	// debug: log the first packet / first error per (binding, source ssrc) once
+	logMu  sync.Mutex
+	logged map[string]bool
 }
 
 func NewMultiplexTrack(kind webrtc.RTPCodecType, id, streamID string, ssrc webrtc.SSRC, keepSSRC bool) *MultiplexTrack {
 	return &MultiplexTrack{
 		id: id, streamID: streamID, kind: kind, ssrc: ssrc, keepSSRC: keepSSRC,
 		bindings: make(map[webrtc.SSRC]*trackBinding),
+		logged:   make(map[string]bool),
 	}
 }
 
@@ -46,13 +53,13 @@ func (t *MultiplexTrack) Bind(ctx webrtc.TrackLocalContext) (webrtc.RTPCodecPara
 	var found bool
 	expectedMime := webrtc.MimeTypeOpus
 	if t.kind == webrtc.RTPCodecTypeVideo {
-		expectedMime = webrtc.MimeTypeH264
+		expectedMime = webrtc.MimeTypeVP8
 	}
 
 	for _, c := range ctx.CodecParameters() {
 		// pion/webrtc MimeType strings are case-insensitive or generally exact match,
 		// but we can just use the constants which match natively.
-		if c.MimeType == expectedMime {
+		if strings.EqualFold(c.MimeType, expectedMime) {
 			negotiatedCodec = c
 			found = true
 			break
@@ -63,6 +70,7 @@ func (t *MultiplexTrack) Bind(ctx webrtc.TrackLocalContext) (webrtc.RTPCodecPara
 		return webrtc.RTPCodecParameters{}, fmt.Errorf("could not find compatible codec for track")
 	}
 
+	log.Printf("[mux %s/%s] bound sender ssrc %d, %s pt %d", t.streamID, t.id, ctx.SSRC(), negotiatedCodec.MimeType, negotiatedCodec.PayloadType)
 	t.bindings[ctx.SSRC()] = &trackBinding{
 		payloadType: uint8(negotiatedCodec.PayloadType),
 		ssrc:        uint32(ctx.SSRC()),
@@ -90,6 +98,10 @@ func (t *MultiplexTrack) WriteRTP(p *rtp.Packet) error {
 	// write without rewriting the SSRC, but DO rewrite the Payload Type!
 	// keeping the sender SSRC simplifies our signaling work. However, payload type 
 	// must be kept from the receiver client offer since each browser uses a different one
+	if len(t.bindings) == 0 {
+		t.logOnce(fmt.Sprintf("nobind-%d", p.SSRC), "[mux %s/%s] dropping ssrc %d: track not bound (section not negotiated as send?)", t.streamID, t.id, p.SSRC)
+	}
+
 	for _, b := range t.bindings {
 		h := p.Header.Clone()
 		h.PayloadType = b.payloadType
@@ -99,8 +111,20 @@ func (t *MultiplexTrack) WriteRTP(p *rtp.Packet) error {
 		}
 
 		if _, err := b.writeStream.WriteRTP(&h, p.Payload); err != nil {
+			t.logOnce(fmt.Sprintf("err-%d-%d", b.ssrc, p.SSRC), "[mux %s/%s] write ssrc %d failed: %v", t.streamID, t.id, p.SSRC, err)
 			return err
 		}
+		t.logOnce(fmt.Sprintf("ok-%d-%d", b.ssrc, p.SSRC), "[mux %s/%s] forwarding ssrc %d as pt %d (keepSSRC=%v)", t.streamID, t.id, h.SSRC, h.PayloadType, t.keepSSRC)
 	}
 	return nil
+}
+
+func (t *MultiplexTrack) logOnce(key, format string, args ...interface{}) {
+	t.logMu.Lock()
+	defer t.logMu.Unlock()
+	if t.logged[key] {
+		return
+	}
+	t.logged[key] = true
+	log.Printf(format, args...)
 }

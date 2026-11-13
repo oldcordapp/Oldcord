@@ -580,14 +580,26 @@ router.get('/activities/statistics/applications', (_req: Request, res: Response)
   return res.status(200).json([]);
 });
 
-router.get('/library', (_req: Request, res: Response) => {
-  return res.status(200).json([
+router.get('/library', (_req, res) =>
+  res.json([
     {
-      id: '1279311572212178955',
-      name: 'Jason Citron Simulator 2024',
+      application: {
+        id: '333647312157016074',
+        name: 'JASON CITRON SIMULATOR 2024 GOTY EDITION',
+        icon: 'b542aea677d84898766fb46f3c510665',
+        description: 'jasey',
+        summary: 'jason boy',
+        primary_sku_id: '333647312157016074',
+        verify_key: '93661a9eefe452d12f51e129e8d9340e7ca53a770158c0ec7970e701534b7420',
+      },
+      branch_id: '333647312157016074',
+      branch: { id: '333647312157016074', name: 'master' },
+      sku_id: '333647312157016074',
+      flags: 8,
+      created_at: '2018-12-01T00:00:00.000000+00:00',
     },
-  ]);
-});
+  ]),
+);
 
 router.get('/feed', (_req: Request, res: Response) => {
   return res.status(200).json([]);

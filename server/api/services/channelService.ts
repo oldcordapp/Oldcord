@@ -4,6 +4,7 @@
 
 import type { Channel as PrismaChannel, Prisma } from '../../generated/prisma/client/client.ts';
 import type { InputJsonValue } from '../../generated/prisma/client/internal/prismaNamespace.ts';
+import dispatcher from '../../helpers/dispatcher.ts';
 import globalUtils, { parseMentions } from '../../helpers/globalutils.ts';
 import { logText } from '../../helpers/logger.ts';
 import { generate } from '../../helpers/snowflake.ts';
@@ -17,6 +18,49 @@ import { EXTENSIONS_BY_TYPE, hasAttachmentWithExtension } from './guildService.t
 import { InviteService } from './inviteService.ts';
 import { MessageService } from './messageService.ts';
 import { UploadService } from './uploadService.ts';
+
+export function parsePrivateChannelIds(raw: unknown): string[] {
+  let value = raw;
+
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return [];
+    }
+  }
+
+  if (!Array.isArray(value)) return [];
+
+  const ids: string[] = [];
+  for (const entry of value) {
+    const id =
+      typeof entry === 'string'
+        ? entry
+        : entry && typeof entry === 'object' && typeof (entry as { id?: unknown }).id === 'string'
+          ? (entry as { id: string }).id
+          : null;
+
+    if (id && !ids.includes(id)) ids.push(id);
+  }
+
+  return ids;
+}
+
+export function isNormalizedPrivateChannels(raw: unknown, ids: string[]): boolean {
+  return (
+    Array.isArray(raw) && raw.length === ids.length && raw.every((entry, i) => entry === ids[i])
+  );
+}
+
+async function getPrivateChannelIds(userId: string): Promise<string[]> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { private_channels: true },
+  });
+
+  return parsePrivateChannelIds(user?.private_channels);
+}
 
 export const ChannelService = {
   async _formatChannelObject(channel: PrismaChannel): Promise<Channel> {
@@ -550,36 +594,53 @@ export const ChannelService = {
     }
   },
 
-  async getPrivateChannels(userId: string): Promise<string[]> {
+  async isPrivateChannelOpen(userId: string, channelId: string): Promise<boolean> {
+    return (await getPrivateChannelIds(userId)).includes(channelId);
+  },
+
+  async closePrivateChannel(userId: string, channelId: string): Promise<boolean> {
+    try {
+      const channels = (await getPrivateChannelIds(userId)).filter((id) => id !== channelId);
+
+      await prisma.user.update({
+        where: { id: userId },
+        data: {
+          private_channels: channels,
+        },
+      });
+
+      await dispatcher.dispatchEventTo(userId, 'CHANNEL_DELETE', {
+        id: channelId,
+        guild_id: null,
+      });
+
+      return true;
+    } catch (error) {
+      logText(error, 'error');
+      return false;
+    }
+  },
+
+  async openPrivateChannel(userId: string, privateChannel: Channel): Promise<boolean> {
     try {
       const user = await prisma.user.findUnique({
         where: { id: userId },
         select: { private_channels: true },
       });
 
-      if (!user?.private_channels) {
-        return [];
+      const current = parsePrivateChannelIds(user?.private_channels);
+      const channels = current.includes(privateChannel.id)
+        ? current
+        : [privateChannel.id, ...current];
+
+      if (!isNormalizedPrivateChannels(user?.private_channels, channels)) {
+        await prisma.user.update({
+          where: { id: userId },
+          data: {
+            private_channels: channels,
+          },
+        });
       }
-
-      const channels = Array.isArray(user.private_channels)
-        ? user.private_channels
-        : JSON.parse(user.private_channels as string);
-
-      return (channels as string[]) ?? [];
-    } catch (error) {
-      logText(error, 'error');
-      return [];
-    }
-  },
-
-  async setPrivateChannels(userId: string, privateChannels: string[]): Promise<boolean> {
-    try {
-      await prisma.user.update({
-        where: { id: userId },
-        data: {
-          private_channels: privateChannels,
-        },
-      });
 
       return true;
     } catch (error) {

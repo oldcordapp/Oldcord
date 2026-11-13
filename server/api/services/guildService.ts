@@ -274,6 +274,7 @@ export const GuildService = {
 
     await dispatcher.dispatchEventInGuild(guild_id, 'GUILD_MEMBER_ADD', {
       ...memberObj,
+      user: globalUtils.miniUserObject(user as User),
       guild_id: guild_id,
     });
 

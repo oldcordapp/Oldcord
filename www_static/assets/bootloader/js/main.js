@@ -2,6 +2,7 @@ import { Config } from './modules/config.js';
 import { LOADING_QUOTES } from './modules/quotes.js';
 import { ResourceLoader } from './modules/resource_loader.js';
 import { shim } from './modules/shim.js';
+import { patchWebRTC } from './modules/webrtc_compat.js';
 import { utils } from './modules/utils.js';
 
 class Bootloader {
@@ -227,6 +228,7 @@ class Bootloader {
     this.setupResourceInterceptor();
 
     shim();
+    patchWebRTC();
 
     this.setProgress(0, 1, false);
     this.setLoadingText('READY');

@@ -195,6 +195,25 @@ router.patch(
           personalizedFor(outcome),
         );
 
+        // "<user> changed the channel name: <name>" / "<user> changed the channel icon."
+        const systemMessages: [MessageType, unknown[]][] = [];
+
+        if (updated.name !== channel.name && updated.name) {
+          systemMessages.push([MessageType.CHANNEL_NAME_CHANGE, [req.account, updated.name]]);
+        }
+
+        if (updated.icon !== channel.icon) {
+          systemMessages.push([MessageType.CHANNEL_ICON_CHANGE, [req.account]]);
+        }
+
+        for (const [type, props] of systemMessages) {
+          const message = await MessageService.createSystemMessage(null, channel.id, type, props);
+
+          if (message) {
+            await dispatcher.dispatchEventInPrivateChannel(channel.id, 'MESSAGE_CREATE', message);
+          }
+        }
+
         return res.status(200).json(outcome);
       }
 
@@ -847,6 +866,8 @@ router.delete(
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
       }
 
+      await ChannelService.closePrivateChannel(recipient.id, channel.id);
+
       //Notify everyone else
       await dispatcher.dispatchEventInPrivateChannel(
         channel.id,
@@ -884,25 +905,7 @@ router.delete(
       const channel = req.channel;
 
       if (!channel.guild_id) {
-        const userPrivateChannels = await ChannelService.getPrivateChannels(sender.id);
-
-        if (!userPrivateChannels.includes(channel.id)) {
-          return res.status(404).json(errors.response_404.UNKNOWN_CHANNEL);
-        }
-
-        if (
-          !(await ChannelService.setPrivateChannels(
-            sender.id,
-            userPrivateChannels.filter((id) => id !== channel.id),
-          ))
-        ) {
-          return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
-        }
-
-        await dispatcher.dispatchEventTo(sender.id, 'CHANNEL_DELETE', {
-          id: channel.id,
-          guild_id: null,
-        });
+        await ChannelService.closePrivateChannel(sender.id, channel.id);
 
         if (isGroupDm(req)) {
           const remaining = (channel.recipients ?? [])

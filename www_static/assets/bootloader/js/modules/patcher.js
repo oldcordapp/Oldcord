@@ -1,4 +1,5 @@
 import { utils } from './utils.js';
+import { patchWebRTCScript } from './webrtc_compat.js';
 
 function getEnabledPatches() {
   const cookie = document.cookie.split('; ').find((row) => row.startsWith('enabled_patches='));
@@ -33,25 +34,15 @@ const patcher = {
   },
 
   js(script, kind, config) {
-    script = script.replaceAll(`^a=ice|opus|VP8`, `^a=ice|a=extmap|a=fingerprint|opus|VP8`); //2017-2018 fix
-    script = script.replaceAll(`^a=ice|opus|VP9`, `^a=ice|a=extmap|a=fingerprint|opus|VP9`); //2017-2018 fix
-    script = script.replaceAll(`"sdparta_"+`, ``); //firefox webrtc doesnt like non numeric values as mid
-    script = script.replaceAll(`sdparta_`, ``);
+    // All voice / video / screenshare (WebRTC) replacements live in webrtc_compat.js
+    script = patchWebRTCScript(script, {
+      oldplunger: utils.isOldplungerEnabled(),
+      forceP2P: getEnabledPatches().includes('forceWebRtcP2P'),
+    });
 
     // Fix client misidentification
     script = script.replace('__[STANDALONE]__', '');
 
-    //script = script.replace(/[A-Za-z_$][\w$]*\[(["'])default\1\]\.createSessionDescription\(e,this\.payloadType,this\.remoteSDP,t,n(?:,this\.bitrate)?\)/g, `new RTCSessionDescription({type:e,sdp:this.remoteSDP})`);
-    script = script.replace(`E["default"].createSessionDescription(e,this.payloadType,this.remoteSDP,t,n)`, `new RTCSessionDescription({type:e,sdp:this.remoteSDP})`); //fix for dec 2015
-    script = script.replace(`c["default"].createSessionDescription(e,this.payloadType,this.remoteSDP,t,n,this.bitrate)`, `new RTCSessionDescription({type:e,sdp:this.remoteSDP})`); //fix 2016 sdp handling - theres no munging, no plan-b, so simple in 2015-2016, its beautiful
-    script = script.replace(`.src=URL.createObjectURL`, `.srcObject=`) //fix webrtc audio playback deprecation on 2015-2016
-    script = script.replace(`d(e,t,n,o,r)`, `n`) //fix sdp munging on 2015, other than that the existing code is unified-plan compliant. its beautiful. why the fuck did you mess up 2017 :sob:
-
-    //jan 23 2017 needs these deprecation fixes for webrtc:
-    //WebRTC: RTCIceServer.url is deprecated! Use urls instead. b8031ac2-091b-4669-9ff5-182d545ab162:65
-    //WebRTC: onaddstream is deprecated! Use peerConnection.ontrack instead.
-
-    //E["default"].createSessionDescription(e,this.payloadType,this.remoteSDP,t,n)
     // Recaptcha support
     if (config.captcha_options.enabled)
       script = script.replaceAll(
@@ -74,51 +65,7 @@ const patcher = {
       't.analyticsTrackingStoreMaker=function(e){return;',
     );
 
-    //script = script.replaceAll(
-      //`"Firefox"===o.default.name`,
-      //`true`
-   // ); //force unified plan
-
-    script = script.replaceAll(
-      /new\s+RTCPeerConnection\s*\(({\s*iceServers\s*:\s*\w+\s*})\s*,\s*{\s*optional\s*:\s*\[\s*{\s*DtlsSrtpKeyAgreement\s*:\s*(?:!0|true)\s*}\s*]\s*}\)/g,
-      'new RTCPeerConnection($1)',
-    ); //2015 - first 2017 build fix (webrtc)
-
-    script = script.replaceAll(
-      `{mandatory:{OfferToReceiveAudio:!0,OfferToReceiveVideo:!1},optional:[{VoiceActivityDetection:!0}]};`,
-      `{OfferToReceiveAudio:!0,OfferToReceiveVideo:!1};`,
-    ); //2015 - first 2017 build fix (webrtc)
-
-    script = script.replace('null!=window.chrome', 'null!=window.fuckChromelol');
-
-    script = script.replace('!_.default.supports(p.Features.DESKTOP_CAPTURE)', 'false');
-    script = script.replace('window.chrome.app.isInstalled', 'true');
-
-    script = script.replace(
-      /case (\w+\.Features\.VIDEO):((?:case \w+\.Features\.\w+:)*return"Chrome"===\w+\.default\.name)/,
-      'case $1:return!0;$2',
-    );
-
     if (!utils.isOldplungerEnabled()) {
-
-      script = script.replaceAll(`n.play(),t(n)`, `n.muted=!0,n.onloadedmetadata=function(){n.play(),t(n)}`)
-      
-      if (getEnabledPatches().includes('forceWebRtcP2P')) {
-        script = script.replaceAll(/.p2p=./g, `.p2p=true`);
-      }
-
-      script = script.replaceAll(
-        `.src=URL.createObjectURL(this._stream)`,
-        `.srcObject=this._stream`,
-      ); //  deprecation for webrtc fix
-
-      if (/Firefox/.test(navigator.userAgent)) {
-        script = script.replaceAll(
-          `URL.revokeObjectURL(this._audioElement.src))`,
-          `this._audioElement.srcObject = null)`,
-        ); //firefox is very finnicky about these
-      }
-
       // Allow emojis anywhere if patch enabled
       if (getEnabledPatches().includes('emojiAnywhere')) {
         script = script.replace(/isEmojiDisabled:function\([^)]*\){/, '$&return false;');
@@ -293,6 +240,9 @@ const patcher = {
       script = script.replaceAll(/discord.gg/g, escapedLink);
       script = script.replaceAll(/discordapp.com/g, location.host);
       script = script.replaceAll(/([a-z]+\.)?discord.media/g, location.host);
+
+
+      script = script.replace(/isOldcordApplication/g, 'isDiscordApplication'); //fix library
 
       script = script.replaceAll(/e\.exports=n\.p/g, `e.exports="${window.assets_cdn_url}/assets/"`);
 

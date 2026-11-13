@@ -5,11 +5,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import type { WebSocket } from 'ws';
 import { z } from 'zod';
 
+import { ChannelService } from '../api/services/channelService.ts';
 import { MessageService } from '../api/services/messageService.ts';
 import ctx from '../context.ts';
 import { prisma } from '../prisma.ts';
 import type { Account } from '../types/account.ts';
-import { type Channel, ChannelType, type PermissionOverwrite } from '../types/channel.ts';
+import { type Channel, ChannelType } from '../types/channel.ts';
 import type { Config } from '../types/config.ts';
 import type { Emoji } from '../types/emoji.ts';
 import type { GuildRegion } from '../types/guild.ts';
@@ -891,65 +892,99 @@ const globalUtils = {
   pingPrivateChannelUser: async (private_channel_id: string, recipient_id: string) => {
     const user = await prisma.user.findUnique({
       where: { id: recipient_id },
-      select: { private_channels: true },
+      select: { id: true },
     });
 
     if (!user) {
       return;
     }
 
-    let userPrivChannels: string[] = Array.isArray(user.private_channels)
-      ? (user.private_channels as string[])
-      : [];
-
-    const sendCreate = !userPrivChannels.includes(private_channel_id);
-
-    userPrivChannels = [
+    // only users who don't have the channel open yet get a CHANNEL_CREATE
+    const sendCreate = !(await ChannelService.isPrivateChannelOpen(
+      recipient_id,
       private_channel_id,
-      ...userPrivChannels.filter((id) => id !== private_channel_id),
-    ];
-
-    await prisma.user.update({
-      where: { id: recipient_id },
-      data: { private_channels: JSON.stringify(userPrivChannels) },
-    });
+    ));
 
     if (sendCreate) {
       const private_channel = await prisma.channel.findUnique({
         where: { id: private_channel_id },
-        include: { recipients: true },
       });
 
       if (private_channel) {
+        let recipientUsers: User[] = [];
+
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-comparison
+        if (private_channel.type === ChannelType.DM) {
+          const dmInfo = await prisma.dmChannel.findUnique({
+            where: { id: private_channel_id },
+          });
+          if (dmInfo) {
+            const recipientIds = [dmInfo.user1, dmInfo.user2].filter(Boolean);
+
+            recipientUsers = (await prisma.user.findMany({
+              where: { id: { in: recipientIds } },
+            })) as User[];
+          }
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-comparison
+        } else if (private_channel.type === ChannelType.GROUPDM) {
+          const groupInfo = await prisma.groupChannel.findUnique({
+            where: { id: private_channel_id },
+          });
+          if (groupInfo) {
+            let recipientIds: string[] = [];
+            if (Array.isArray(groupInfo.recipients)) {
+              recipientIds = groupInfo.recipients as string[];
+            } else if (typeof groupInfo.recipients === 'string') {
+              recipientIds = JSON.parse(groupInfo.recipients) as string[];
+            }
+
+            recipientUsers = (await prisma.user.findMany({
+              where: { id: { in: recipientIds } },
+            })) as User[];
+          }
+        }
+
+        let groupOwnerId: string | undefined = undefined;
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-comparison
+        if (private_channel.type === ChannelType.GROUPDM) {
+          const groupChannelEntry = await prisma.groupChannel.findUnique({
+            where: { id: private_channel.id },
+          });
+
+          groupOwnerId = groupChannelEntry?.owner_id;
+        }
+
         const formattedChannel: Channel = {
-          // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-assignment
-          ...private_channel,
+          id: private_channel.id,
+          guild_id: null,
+          last_message_id: private_channel.last_message_id,
           // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-assignment
           type: private_channel.type,
           name: private_channel.name ?? undefined,
-          position: private_channel.position ?? undefined,
-          nsfw: private_channel.nsfw ?? undefined,
-          bitrate: private_channel.bitrate ?? undefined,
-          user_limit: private_channel.user_limit ?? undefined,
-          rate_limit_per_user: private_channel.rate_limit_per_user ?? undefined,
-          permission_overwrites:
-            private_channel.permission_overwrites as unknown as PermissionOverwrite[],
-          recipients: private_channel.recipients.map((user) => ({
-            id: user.id,
-            username: user.username,
-            discriminator: user.discriminator,
-            avatar: user.avatar ?? null,
-            bot: user.bot ?? false,
-            premium: user.premium,
-            flags: user.flags,
+          owner_id: groupOwnerId,
+          recipients: recipientUsers.map((u) => ({
+            id: u.id,
+            username: u.username,
+            discriminator: u.discriminator,
+            avatar: u.avatar ?? null,
+            // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+            bot: u.bot ?? false,
+            premium: u.premium,
+            flags: u.flags,
           })),
         };
+
+        await ChannelService.openPrivateChannel(recipient_id, formattedChannel);
 
         await dispatcher.dispatchEventTo(
           recipient_id,
           'CHANNEL_CREATE',
           function (session: Session) {
-            return globalUtils.personalizeChannelObject(session.socket, formattedChannel);
+            return globalUtils.personalizeChannelObject(
+              session.socket,
+              formattedChannel,
+              session.user,
+            );
           },
         );
       }

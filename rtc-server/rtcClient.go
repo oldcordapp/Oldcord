@@ -33,6 +33,7 @@ type RTCClient struct {
 	RtxAudioSSRC         uint32 //when the SFU detects a sequence number jump, assign this to the last ssrc
 	RtxVideoSSRC         uint32
 	Video                bool
+	VideoActive          bool // client last reported a non-zero video ssrc (op 12); guarded by mu
 	SelfMute             bool
 	SelfDeaf             bool
 	masterWebRTCAudio    *MultiplexTrack
@@ -53,9 +54,35 @@ type RTCClient struct {
 }
 
 type PublishedWebRTCTrack struct {
-	track *webrtc.TrackLocalStaticRTP
-	ssrc  webrtc.SSRC
-	stop  chan struct{}
+	track      *webrtc.TrackLocalStaticRTP
+	ssrc       webrtc.SSRC // our "official" ssrc, what other clients see
+	remoteSSRC webrtc.SSRC // the ssrc the browser actually sends with (what RTCP must target)
+	stop       chan struct{}
+}
+
+// AnnouncedVideoSSRC is the video ssrc other clients should be told about: our official one while the
+// client is sending video, 0 otherwise (0 makes the receiving client drop the user's video m-line).
+func (c *RTCClient) AnnouncedVideoSSRC() uint32 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.VideoActive {
+		return c.VideoSSRC
+	}
+
+	return 0
+}
+
+// SSRCUpdatePayload is the op 12 that tells other clients which ssrcs belong to this user.
+func (c *RTCClient) SSRCUpdatePayload() map[string]interface{} {
+	return map[string]interface{}{
+		"op": OpSSRCUpdate,
+		"d": map[string]interface{}{
+			"user_id":    c.UserID,
+			"audio_ssrc": c.AudioSSRC,
+			"video_ssrc": c.AnnouncedVideoSSRC(),
+		},
+	}
 }
 
 func NewRTCClient(userID string, serverID string, channelID string, sessionId string, token string, audio_ssrc uint32, video_ssrc uint32, video bool, socket *websocket.Conn) *RTCClient {
@@ -82,11 +109,19 @@ func (c *RTCClient) SafeWrite(v interface{}) error {
 	return wsjson.Write(context.Background(), c.Socket, v)
 }
 
+// setPublishedWebRTCTrack must be called with p.mu held. A browser can start a new ssrc for the same
+// kind (e.g. after swapping the camera), so stop the forwarder of the track being replaced.
 func (p *RTCClient) setPublishedWebRTCTrack(trackType string, pt *PublishedWebRTCTrack) {
+	var old *PublishedWebRTCTrack
+
 	if trackType == "audio" {
-		p.audioWebRTCPublished = pt
+		old, p.audioWebRTCPublished = p.audioWebRTCPublished, pt
 	} else {
-		p.videoWebRTCPublished = pt
+		old, p.videoWebRTCPublished = p.videoWebRTCPublished, pt
+	}
+
+	if old != nil && old != pt {
+		close(old.stop)
 	}
 }
 
@@ -125,6 +160,12 @@ func (c *RTCClient) HandleUDP(payload []byte, packetType string) {
 
 	if err := packet.Unmarshal(payload); err != nil {
 		fmt.Printf("Failed to unmarshal to RTP: %v\n", err)
+		return
+	}
+
+	if packetType != "audio" {
+		// video: no audio-cadence diagnostics or opus recording
+		TryBroadcastUDP(packet, c.ChannelID, c.UserID, c.VideoSSRC, packetType)
 		return
 	}
 
@@ -210,81 +251,86 @@ func (c *RTCClient) SendUDP(p *rtp.Packet, SSRC uint32) {
 	}
 }
 
+// SubscribeToExistingTracks runs once this client's PeerConnection is up: it subscribes the client to
+// every webrtc user already in the channel and tells it their ssrcs (op 12), so it builds m-lines for
+// them. Without this, someone joining late never receives users who started publishing before them.
 func (c *RTCClient) SubscribeToExistingTracks() {
 	clientsMu.RLock()
-
-	defer clientsMu.RUnlock()
-
+	var others []*RTCClient
 	for _, other := range clients {
-		if other.UserID == c.UserID {
-			continue
+		// udp users too (bots): their media goes out under the official ssrcs announced here
+		if other.UserID != c.UserID && other.ChannelID == c.ChannelID && (other.Protocol == "webrtc" || other.Protocol == "udp") {
+			others = append(others, other)
 		}
+	}
+	clientsMu.RUnlock()
 
-		if other.ChannelID != c.ChannelID {
-			continue
+	for _, other := range others {
+		c.mu.Lock()
+		c.subscriptions[other.UserID+"_audio"] = true
+		c.subscriptions[other.UserID+"_video"] = true
+		c.mu.Unlock()
+
+		c.SafeWrite(other.SSRCUpdatePayload())
+
+		if other.AnnouncedVideoSSRC() != 0 {
+			log.Printf("Subscribed new client %s to existing video from %s", c.UserID, other.UserID)
+			go other.RequestKeyFrameBurst() // the new viewer can't decode anything until the next keyframe
 		}
-
-		var videoSSRC uint32 = 0
-		var audioSSRC uint32 = 0
-
-		other.mu.Lock()
-
-		if other.masterWebRTCAudio != nil {
-			subKeyAudio := other.UserID + "_audio"
-
-			audioSSRC = uint32(other.masterWebRTCAudio.ssrc)
-			c.mu.Lock()
-			c.subscriptions[subKeyAudio] = true
-			c.mu.Unlock()
-		}
-
-		if other.masterWebRTCVideo != nil {
-			subKeyVideo := other.UserID + "_video"
-
-			videoSSRC = uint32(other.masterWebRTCVideo.ssrc)
-			c.mu.Lock()
-			c.subscriptions[subKeyVideo] = true
-			c.mu.Unlock()
-
-			log.Printf("Subscribed New Client %s to existing %s track from %s", c.UserID, "video", other.UserID)
-		}
-
-		c.SafeWrite(map[string]interface{}{
-			"op": OpSSRCUpdate,
-			"d": map[string]interface{}{
-				"user_id":    other.UserID,
-				"audio_ssrc": audioSSRC,
-				"video_ssrc": videoSSRC,
-			},
-		})
-
-		other.mu.Unlock()
 	}
 }
 
-func (c *RTCClient) RequestKeyFrame(ssrc uint32) {
+// RequestKeyFrame asks this client's browser for a new VP8 keyframe (PLI). Viewers need one to start
+// decoding, so this is sent whenever someone subscribes and whenever a viewer reports picture loss.
+func (c *RTCClient) RequestKeyFrame() {
 	c.mu.Lock()
-    now := time.Now()
+	now := time.Now()
 
-    if now.Sub(c.lastPLITime) < time.Second {
-        c.mu.Unlock()
-        return
-    }
+	if now.Sub(c.lastPLITime) < time.Second || c.videoWebRTCPublished == nil || c.pc == nil {
+		c.mu.Unlock()
+		return
+	}
 
-    c.lastPLITime = now
-    c.mu.Unlock()
+	c.lastPLITime = now
+	// the PLI has to name the ssrc the browser sends with, not our rewritten official one
+	mediaSSRC := uint32(c.videoWebRTCPublished.remoteSSRC)
+	pc := c.pc
+	c.mu.Unlock()
 
-    if c.pc == nil {
-        return
-    }
-
-    // "Someone needs a full frame right fucking now."
-    err := c.pc.WriteRTCP([]rtcp.Packet{
-        &rtcp.PictureLossIndication{MediaSSRC: ssrc},
-    })
+	// "Someone needs a full frame right fucking now."
+	err := pc.WriteRTCP([]rtcp.Packet{
+		&rtcp.PictureLossIndication{MediaSSRC: mediaSSRC},
+	})
     if err != nil {
         fmt.Printf("Error sending PLI: %v\n", err)
     }
+}
+
+// Viewer PLIs/FIRs never reach us: MultiplexTrack sends with the publisher's official ssrc, and pion
+// only routes RTCP to a sender whose own ssrc it names (the rest is dropped as "unhandled RTCP").
+// So the server has to supply keyframes itself.
+
+// RequestKeyFrameBurst covers the renegotiation gap after op 12: viewers only add the m-line for a
+// publisher's ssrc a moment after being told about it, and any keyframe sent before that is lost.
+func (c *RTCClient) RequestKeyFrameBurst() {
+	for _, d := range []time.Duration{0, 1100 * time.Millisecond, 2200 * time.Millisecond, 4 * time.Second} {
+		time.AfterFunc(d, c.RequestKeyFrame)
+	}
+}
+
+// periodicKeyFrames is the loss recovery: while the video track is published, ask for a keyframe
+// every few seconds so a viewer that dropped packets (or joined mid-stream) recovers on its own.
+func (c *RTCClient) periodicKeyFrames(stop <-chan struct{}) {
+	ticker := time.NewTicker(3 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-ticker.C:
+			c.RequestKeyFrame()
+		}
+	}
 }
 
 func (c *RTCClient) SetupPC(sdpFragment string, codecs []Codec) {
@@ -314,10 +360,13 @@ func (c *RTCClient) SetupPC(sdpFragment string, codecs []Codec) {
         }
     }
 
-	if opusType == 0 {
+	// The codecs list may name only some codecs (or none, on 2017 builds), so fill each missing payload
+	// type from the SDP on its own. Skipping this whenever opus was listed left such clients without a
+	// video track, so they never received anyone's camera.
+	if opusType == 0 || videoType == 0 {
         lines := strings.Split(sdpFragment, "\n")
         for _, line := range lines {
-            if strings.Contains(line, "opus/48000") {
+            if opusType == 0 && strings.Contains(line, "opus/48000") {
                 parts := strings.Split(line, " ")
                 if len(parts) > 0 {
                     ptStr := strings.TrimPrefix(parts[0], "a=rtpmap:")
@@ -327,7 +376,7 @@ func (c *RTCClient) SetupPC(sdpFragment string, codecs []Codec) {
                     }
                 }
             }
-            if strings.Contains(line, "VP8/90000") {
+            if videoType == 0 && strings.Contains(line, "VP8/90000") {
                  parts := strings.Split(line, " ")
                  if len(parts) > 0 {
                     ptStr := strings.TrimPrefix(parts[0], "a=rtpmap:")
@@ -339,15 +388,23 @@ func (c *RTCClient) SetupPC(sdpFragment string, codecs []Codec) {
         }
     }
 
+	log.Printf("Client %s codecs: opus pt %d, vp8 pt %d (%d listed in select_protocol)", c.UserID, opusType, videoType, len(codecs))
+	if videoType == 0 {
+		log.Printf("Client %s offered no VP8: it can't send or receive video", c.UserID)
+	}
+
 	legacyAnswer := strings.Contains(sdpFragment, "v=")
 
 	if opusType != 0 && c.AudioSSRC != 0 {
 		masterAudio := NewMultiplexTrack(webrtc.RTPCodecTypeAudio, "audio", c.UserID, webrtc.SSRC(c.AudioSSRC), !legacyAnswer)
 
-		if _, err := pc.AddTrack(masterAudio); err != nil {
+		audioSender, err := pc.AddTrack(masterAudio)
+		if err != nil {
 			fmt.Printf("AddTrack audio: %v\n", err)
 			return
 		}
+
+		go drainRTCP(audioSender) // RTCP must be read for the interceptors (reports, TWCC) to work
 
 		c.masterWebRTCAudio = masterAudio
 	}
@@ -355,10 +412,14 @@ func (c *RTCClient) SetupPC(sdpFragment string, codecs []Codec) {
 	if videoType != 0 && c.VideoSSRC != 0 {
 		masterVideo := NewMultiplexTrack(webrtc.RTPCodecTypeVideo, "video", c.UserID, webrtc.SSRC(c.VideoSSRC), !legacyAnswer)
 
-		if _, err := pc.AddTrack(masterVideo); err != nil {
+		videoSender, err := pc.AddTrack(masterVideo)
+		if err != nil {
 			fmt.Printf("AddTrack video: %v\n", err)
 			return
 		}
+
+		// viewers send PLI/FIR on this sender when they lose the picture; pass it on to the publisher
+		go forwardKeyFrameRequests(videoSender)
 
 		c.masterWebRTCVideo = masterVideo
 	}
@@ -383,41 +444,18 @@ func (c *RTCClient) SetupPC(sdpFragment string, codecs []Codec) {
 
 	log.Printf("Client %s joined", c.ServerID)
 
-	var remoteSSRCs []RemoteSSRC
-
-	clientsMu.RLock()
-	defer clientsMu.RUnlock()
-
-	for _, client := range clients {
-		if client.UserID != c.UserID && client.Protocol == "webrtc" {
-			if client.masterWebRTCAudio != nil {
-				remoteSSRCs = append(remoteSSRCs, RemoteSSRC{
-					SSRC:   int(client.AudioSSRC),
-					CName:  client.UserID,
-					Typ:    "audio",
-					Active: true,
-				})
-			}
-
-			if client.masterWebRTCVideo != nil {
-				remoteSSRCs = append(remoteSSRCs, RemoteSSRC{
-					SSRC:   int(client.VideoSSRC),
-					CName:  client.UserID,
-					Typ:    "video",
-					Active: true,
-				})
-			}
-		}
-	}
-
-	isPlanB := !strings.Contains(sdpFragment, "a=mid:") || 
-           strings.Contains(sdpFragment, "a=mid:audio") ||
-           strings.Contains(sdpFragment, "a=mid:video")
-
-	fmt.Printf("%d", opusType)
-	
+	// The offer we hand Pion stands in for *this client's* SDP, so it only describes what the client
+	// sends: one audio and one video section, with no a=ssrc lines. It is the same for every browser.
+	// Unified plan vs plan-b is purely the browser's business: the 2017 client builds its own remote
+	// description (one m-line per remote SSRC on the unified path) and the browser demuxes our
+	// MultiplexTrack output by SSRC, so nothing about that layout reaches Pion.
+	//
+	// Other users' SSRCs must NOT be declared here. They never arrive from this client, and since we
+	// don't negotiate the MID header extension, Pion can only bind the client's real (browser-chosen,
+	// undeclared) SSRC through handleUndeclaredSSRC, which refuses any section that has a=ssrc lines.
+	// That used to break uploads for everyone who joined after the first webrtc user.
 	fullOffer := generateSessionDescription(
-		!isPlanB,
+		false,
 		"offer",
 		sdpFragment,
 		"sendrecv",
@@ -425,7 +463,9 @@ func (c *RTCClient) SetupPC(sdpFragment string, codecs []Codec) {
 		opusBitrate,
 		videoType,
 		videoBitrate,
-		remoteSSRCs,
+		nil,
+		// video section is live when this client publishes video (VP8, same codec as the client offers)
+		c.masterWebRTCVideo != nil,
 	)
 
 	fmt.Printf("%s\n", fullOffer)
@@ -442,11 +482,11 @@ func (c *RTCClient) SetupPC(sdpFragment string, codecs []Codec) {
 
 	answer, err := c.pc.CreateAnswer(nil)
 	if err != nil {
-		fmt.Println("failed to set local description")
+		fmt.Printf("failed to create answer: %v\n", err)
 		return
 	}
 	if err = c.pc.SetLocalDescription(answer); err != nil {
-		fmt.Println("failed to set local description")
+		fmt.Printf("failed to set local description: %v\n", err)
 		return
 	}
 
@@ -473,4 +513,45 @@ func (c *RTCClient) SetupPC(sdpFragment string, codecs []Codec) {
 			"video_codec": "VP8",
 		},
 	})
+
+	c.SubscribeToExistingTracks()
+}
+
+func drainRTCP(sender *webrtc.RTPSender) {
+	buf := make([]byte, 1500)
+	for {
+		if _, _, err := sender.Read(buf); err != nil {
+			return
+		}
+	}
+}
+
+// forwardKeyFrameRequests reads RTCP from a viewer's outgoing video sender. MultiplexTrack keeps each
+// publisher's official ssrc on the wire, so a PLI/FIR's media ssrc tells us whose stream it is for.
+func forwardKeyFrameRequests(sender *webrtc.RTPSender) {
+	for {
+		packets, _, err := sender.ReadRTCP()
+		if err != nil {
+			return
+		}
+
+		for _, p := range packets {
+			var ssrcs []uint32
+
+			switch pkt := p.(type) {
+			case *rtcp.PictureLossIndication:
+				ssrcs = append(ssrcs, pkt.MediaSSRC)
+			case *rtcp.FullIntraRequest:
+				for _, e := range pkt.FIR {
+					ssrcs = append(ssrcs, e.SSRC)
+				}
+			}
+
+			for _, ssrc := range ssrcs {
+				if publisher := FindClientByVideoSSRC(ssrc); publisher != nil {
+					go publisher.RequestKeyFrame()
+				}
+			}
+		}
+	}
 }

@@ -4,7 +4,11 @@ import type { WebSocket } from 'ws';
 import { constants, deflateSync, type InputType } from 'zlib';
 
 import { AccountService } from '../api/services/accountService.ts';
-import { ChannelService } from '../api/services/channelService.ts';
+import {
+  ChannelService,
+  isNormalizedPrivateChannels,
+  parsePrivateChannelIds,
+} from '../api/services/channelService.ts';
 import { guildInclude, GuildService } from '../api/services/guildService.ts';
 import { OAuthService } from '../api/services/oauthService.ts';
 import { RelationshipService } from '../api/services/relationshipService.ts';
@@ -694,11 +698,15 @@ class session implements Session {
           select: { private_channels: true },
         });
 
-        if (result?.private_channels) {
-          const rawChannels = result.private_channels;
-          chans = (
-            typeof rawChannels === 'string' ? JSON.parse(rawChannels) : rawChannels
-          ) as Channel[];
+        const ids = parsePrivateChannelIds(result?.private_channels);
+
+        chans = ids;
+
+        if (result && !isNormalizedPrivateChannels(result.private_channels, ids)) {
+          await prisma.user.update({
+            where: { id: this.user.id },
+            data: { private_channels: ids },
+          });
         }
       }
 
@@ -714,11 +722,15 @@ class session implements Session {
           chan = entry;
         }
 
-        if (!chan) continue;
+        if (!chan) {
+          continue;
+        }
 
         chan = globalUtils.personalizeChannelObject(this.socket, chan);
 
-        if (!chan) continue;
+        if (!chan) {
+          continue;
+        }
 
         // thanks spacebar
 
@@ -809,7 +821,7 @@ class session implements Session {
         users: Array.from(users),
         notification_settings: { flags: null },
         game_relationships: [],
-        application: this.application,
+        application: this.application ? { id: this.application.id, flags: 0 } : null,
         _trace: [JSON.stringify(['oldcord-v4', { micros: 0, calls: ['oldcord-v4'] }])],
       });
 

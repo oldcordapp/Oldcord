@@ -377,10 +377,24 @@ func makeMedia(mid string, typ string, setup string, direction string, baseSDP s
 	baseMediaList, _ := parseMedia(baseSDP)
 
 	var template Media
+	foundType := false
 	for _, m := range baseMediaList {
 		if m.typ == typ {
 			template = m
+			foundType = true
 			break
+		}
+	}
+
+	// Fragment-style SDPs (no m= lines) get parsed as a single audio section, so there is no
+	// video template. Borrow transport info (fingerprint/ice/protocol) from the first section.
+	if !foundType && len(baseMediaList) > 0 {
+		first := baseMediaList[0]
+		template = Media{
+			protocol:    first.protocol,
+			fingerprint: first.fingerprint,
+			iceUfrag:    first.iceUfrag,
+			icePwd:      first.icePwd,
 		}
 	}
 
@@ -404,19 +418,23 @@ func makeMedia(mid string, typ string, setup string, direction string, baseSDP s
 		icePwd:      template.icePwd,
 	}
 
-	for _, r := range template.rtp {
-		if r.payload == payload {
-			m.rtp = append(m.rtp, r)
+	// Codec lines for this payload may live in any parsed section (see fragment note above),
+	// so search all of them. Payload types are unique across a BUNDLE, so this is safe.
+	for _, src := range baseMediaList {
+		for _, r := range src.rtp {
+			if r.payload == payload {
+				m.rtp = append(m.rtp, r)
+			}
 		}
-	}
-	for _, f := range template.fmtp {
-		if f.payload == payload {
-			m.fmtp = append(m.fmtp, f)
+		for _, f := range src.fmtp {
+			if f.payload == payload {
+				m.fmtp = append(m.fmtp, f)
+			}
 		}
-	}
-	for _, fb := range template.rtcpFb {
-		if fb.payload == strconv.Itoa(payload) || fb.payload == "*" {
-			m.rtcpFb = append(m.rtcpFb, fb)
+		for _, fb := range src.rtcpFb {
+			if fb.payload == strconv.Itoa(payload) || (fb.payload == "*" && src.typ == typ) {
+				m.rtcpFb = append(m.rtcpFb, fb)
+			}
 		}
 	}
 
@@ -432,7 +450,7 @@ func makeMedia(mid string, typ string, setup string, direction string, baseSDP s
 	return m
 }
 
-func generateSessionDescription(isFirefox bool, sdpType string, baseSDP string, direction string, audioPayload int, audioBitrate int, videoPayload int, videoBitrate int, remoteSSRCs []RemoteSSRC) string {
+func generateSessionDescription(isFirefox bool, sdpType string, baseSDP string, direction string, audioPayload int, audioBitrate int, videoPayload int, videoBitrate int, remoteSSRCs []RemoteSSRC, videoActive bool) string {
 	if strings.Contains(baseSDP, "v=") {
 		return baseSDP
 	} //full SDP - legacy offer/answer system
@@ -505,14 +523,21 @@ func generateSessionDescription(isFirefox bool, sdpType string, baseSDP string, 
 		}
 		*/
 		videoDir := "inactive"
-		if len(videoSSRCs) > 0 {
-			videoDir = "sendrecv"
+		if len(videoSSRCs) > 0 || videoActive {
+			videoDir = direction
 		}
 
 		mediaList = append(mediaList, makeMedia("audio", "audio", setup, audioDir, baseSDP, audioPayload, audioBitrate, audioSSRCs))
     
 		if videoPayload != 0 {
-			mediaList = append(mediaList, makeMedia("video", "video", setup, videoDir, baseSDP, videoPayload, videoBitrate, videoSSRCs))
+			videoMedia := makeMedia("video", "video", setup, videoDir, baseSDP, videoPayload, videoBitrate, videoSSRCs)
+
+			// Without an rtpmap for the payload, Pion rejects the whole offer ("payload type not found").
+			if len(videoMedia.rtp) > 0 {
+				mediaList = append(mediaList, videoMedia)
+			} else {
+				fmt.Printf("No rtpmap for video payload %d in client SDP, omitting video section\n", videoPayload)
+			}
 		}
 	}
 

@@ -21,6 +21,7 @@ import { CreatePrivateChannelRequest } from '../../types/requests/createPrivateC
 import type { Session } from '../../types/session.ts';
 import type { User } from '../../types/user.ts';
 import { PUBLIC_USER_SELECT } from '../services/accountService.ts';
+import { ChannelService } from '../services/channelService.ts';
 import me from './me/index.js';
 
 const router = Router({
@@ -134,6 +135,8 @@ router.post(
         await globalUtils.pingPrivateChannel(channel); // CHANNEL_CREATE to every member
       } else {
         const dmChannel = channel;
+
+        await ChannelService.openPrivateChannel(account.id, dmChannel);
 
         await dispatcher.dispatchEventTo(account.id, 'CHANNEL_CREATE', (session: Session) =>
           globalUtils.personalizeChannelObject(session.socket, dmChannel, account),

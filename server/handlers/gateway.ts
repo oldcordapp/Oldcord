@@ -1,13 +1,16 @@
 import type WebSocket from 'ws';
 
+import { ChannelService } from '../api/services/channelService.ts';
 import ctx from '../context.ts';
 import dispatcher from '../helpers/dispatcher.ts';
 import globalUtils from '../helpers/globalutils.ts';
 import lazyRequest from '../helpers/lazyRequest.ts';
 import { logText } from '../helpers/logger.ts';
+import permissions from '../helpers/permissions.ts';
 import session from '../helpers/session.js';
 import { prisma } from '../prisma.ts';
 import type { Account, AccountSettings, GuildSettings } from '../types/account.ts';
+import { ChannelType } from '../types/channel.ts';
 import {
   type GatewayHeartbeatPacket,
   type GatewayIdentifyPacket,
@@ -234,6 +237,56 @@ function checkVerification(
   return { canAction: true };
 }
 
+async function resolveVoiceChannelAccess(
+  userId: string,
+  channelId: string,
+): Promise<{ guildId: string | null } | null> {
+  const channel = await prisma.channel.findUnique({
+    where: { id: channelId },
+    select: { id: true, type: true, guild_id: true, user_limit: true },
+  });
+
+  if (!channel) return null;
+
+  const guildId = channel.guild_id;
+
+  if (guildId) {
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-comparison
+    if (channel.type !== ChannelType.VOICE) return null;
+
+    const member = await prisma.member.findUnique({
+      where: { guild_id_user_id: { guild_id: guildId, user_id: userId } },
+      select: { user_id: true },
+    });
+
+    if (!member) return null;
+
+    const can = (key: 'READ_MESSAGES' | 'CONNECT' | 'MOVE_MEMBERS') =>
+      permissions.hasChannelPermissionTo(channel.id, guildId, userId, key);
+
+    if (!(await can('READ_MESSAGES')) || !(await can('CONNECT'))) return null;
+
+    if (channel.user_limit && channel.user_limit > 0) {
+      const inChannel = (ctx.guild_voice_states.get(guildId) ?? []).filter(
+        (s) => s.channel_id === channel.id && s.user_id !== userId,
+      ).length;
+
+      if (inChannel >= channel.user_limit && !(await can('MOVE_MEMBERS'))) return null;
+    }
+
+    return { guildId };
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-comparison
+  if (channel.type !== ChannelType.DM && channel.type !== ChannelType.GROUPDM) return null;
+
+  const privateChannel = await ChannelService.getChannelById(channel.id);
+
+  if (!privateChannel?.recipients?.some((r) => r.id === userId)) return null;
+
+  return { guildId: null };
+}
+
 async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePacket) {
   // eslint-disable-next-line prefer-const
   let { channel_id, self_mute, self_deaf, self_video } = packet.d;
@@ -253,7 +306,7 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
     channel_id = session.channel_id ?? null;
   }
 
-  const callContextId = guild_id ?? channel_id;
+  let callContextId = guild_id ?? channel_id;
 
   if (channel_id === null) {
     const targetContextId = callContextId ?? socket.current_guild_id;
@@ -304,11 +357,26 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
     return;
   }
 
+  const access = await resolveVoiceChannelAccess(session.user.id, channel_id);
+
+  if (!access) {
+    void session.dispatch('VOICE_STATE_UPDATE', {
+      guild_id: guild_id ?? null,
+      channel_id: null,
+      user_id: session.user.id,
+      session_id: session.id,
+    });
+    return;
+  }
+
+  guild_id = access.guildId;
+  callContextId = guild_id ?? channel_id;
+
   session.guild_id = guild_id ?? '0';
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
   session.channel_id = channel_id ?? '0';
 
-  socket.current_guild_id ??= guild_id ?? channel_id; // Store context key for socket tracking
+  socket.current_guild_id ??= guild_id ?? channel_id;
 
   if (session.channel_id != '0') {
     const channel = await prisma.channel.findUnique({
@@ -715,14 +783,7 @@ async function handleResume(socket: WebSocket, packet: GatewayResumePacket) {
       }),
     );
 
-    setTimeout(() => {
-      try {
-        socket.close(4000, 'Session invalidated');
-      } catch {
-        //Shut up eslint
-      }
-    }, 500);
-
+    socket.close(4009, 'Session invalidated');
     return;
   }
 
