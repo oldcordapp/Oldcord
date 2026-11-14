@@ -2,7 +2,7 @@
 
 <!-- Oldcord: bring back the past -->
 
-# OldcordV3
+# OldcordV4
 
 An open-source reimplementation of the old (2015-2018) Discord backend, including an on-demand client patcher. <br>
 Contributions are highly encouraged! We'd love your help to clean and refactor the codebase!
@@ -11,49 +11,44 @@ Contributions are highly encouraged! We'd love your help to clean and refactor t
 
 **Database Migrations**:
 
-- The database schema can change between updates. When this happens, we will provide SQL migration scripts to upgrade existing databases, **some of these scripts may run automatically on start**.
+- Since V4 is now live, anyone who had a Database created from when V3 was still active, needs to drop their whole setup and make a new database.
 
 **Configuration File**:
 
-- **Always ensure your config.json file matches the structure and entries in config.example.json when you pull new updates.** Instances created before November 14, 2024, must update their configuration file to the new format to function.
+- **Always ensure your config.json file matches the structure and entries in config.example.json when you pull new updates.** Instances created before November 14, 2026, must update their configuration file to the new format to function.
 
 **Node.js update**:
 
-- **If you have your own Oldcord instance before October 5, 2025, please update your Node.js version to either the latest LTS version or the latest version.** This is because of the new Selector update requiring the latest Node.js version to build.
+- **Please update your Node.js version to either the latest LTS version or the latest version.** This is because of the new Selector update requiring the latest Node.js version to build.
 
 **Help Wanted**! <br>
 There are some features we need help with, if you're up for the task, feel free to submit a PR!
 
-- Audit Logs
-- Giphy Integration
 - The other social media platforms (not just Twitch) for account connections
-- Refactor/Improve code
 - Full fledged Discord mod to replace the current patching system (Oldplunger)
 - Admin panel
-- Reworking the existing webhooks implementation & webhook overrides.
 
 ## Project Status & Features
 
 **Support Status for Features from Client Year**:
 
 - 🟢 **2015 - 2016**: Full support.
-- 🟠 **2017 - 2018**: In development, mostly supported. (To-dos like giphy support, etc)
-- ❎ **2019+**: No plans for support. Too much commercial crap in these versions, we're focused on preserving the classic Discord experience, completely free from telemetry and bloat.
+- 🟢 **2017 - 2018**: Full support.
+- ❎ **2019+**: No plans for support.
 
 **Voice & Video**:
 
-- **Voice**: 🟠 Work in progress, but functional via WebRTC P2P, standard WebRTC (Browser), and UDP (Desktop Client).
-  - **Known Issues**: Minor bugs like speaker indicators not showing, firefox not working, or needing to rejoin a call to hear/speak to others are being actively worked on.
-  - **Note**: Running Oldcord behind a firewall like Cloudflare would not work well with UDP (affecting both standard WebRTC and Desktop Client) and will disconnect upon joining unless [MediaProxyAgent](https://github.com/oldcordapp/MediaProxyAgent) has been set up and configured in `config.json`.
-- **Video**: 🔴 Not yet supported. Our current focus is on ensuring voice chat works 100% of the time with little to no issues.
-- **Moderation Features**: 🔴Server mute and deafen are planned and actively being worked on.
+- **Voice**: 🟢 Functional via WebRTC P2P, standard WebRTC (Firefox/Chrome browser), and UDP (Desktop Client/Bots).
+  - **Note**: Running Oldcord behind a firewall like Cloudflare would not work well with UDP (affecting both standard WebRTC and Desktop Client) and will disconnect upon joining unless [MediaProxyAgent](https://git.dere.net/oldcord/MediaProxyAgent) has been set up and configured in `config.json`.
+- **Video**: 🟢 Supported.
+- **Moderation Features**: 🟢 Server mute and deafen are supported.
 
 **Alternative Clients**:
 
 - **Quick note**: Creating/editing servers, editing profile options and other things might cause issues due to our focus on v2-v6 and supporting multiple different API versions.
 - **Compatibility**:
-  - **Fermi**: 🟠 Loads, but things are not working still. Work in progress
-  - **Endcord**: 🟠 Loads, but things are not working still. Work in progress
+  - **Fermi**: 🟢 Mostly functional. Work in progress
+  - **Flicker**: 🟢 Completely functional with what it supports.
 
 **Mobile Clients**:
 
@@ -76,9 +71,10 @@ There are some features we need help with, if you're up for the task, feel free 
 
 **Installation**:
 
-1. **Setup the Database**: Create a new database via PgAdmin or commandline for PostgreSQL, make sure this database (user & password login as well) matches what's in your future config.json file.
+1. **Setup the Database**: Create a new database via PgAdmin or commandline for PostgreSQL, make sure this database (user & password login as well) matches what's in your future .env file.
 2. **Install Dependencies**: In the project directory, run the command `npm install`.
 3. **Configure**: Copy `config.example.json` to a new file named `config.json`. Edit the values to match your setup (See the configuration section below for further details).
+4. **Authorize**: Copy `.env_example` to a new file named `.env`. Edit the values to match your database login and RTC Server secret key (If changed - which is recommended behaviour).
 4. **Start the Server**: Run the command `npm run start`.
 
 **Configuration** (`config.json`):
@@ -100,10 +96,23 @@ There are some features we need help with, if you're up for the task, feel free 
   - `NO_REGISTRATION`: Blocks new user sign-ups.
   - `NO_GUILD_CREATION`: Prevents users from creating new guilds.
   - `NO_INVITE_USE`: Stops users from joining guilds via invites.
+  - `NO_INVITE_CREATION`: Stops users from creating invites on the instance.
+  - `INFINITE_BOOSTS`: For those who connect with clients that support boosting. Allows them to boost a guild infinitely.
+  - `EMBED_URLS`: Required to fetch & embed urls sent in the chat.
+  - `HARDENED_SUPERPROPS_CHECKS`: Improved X-Super-Properties security & validation checks.
+  - `VERIFIED_EMAIL_REQUIRED`: Requires a verified email to do most things on the instance.
+  - `SYNC_ONLY`: Op 14s only sync. A bit more stable than manual INSERT/DELETE payloads but not as faithful to how Discord operates.
+  - `MFA_FOR_ADMIN`: MFA is required for admins to do anything in the admin panel. MFA with staff is buggy so that's why it's a flag. 
+  - `FRIENDSHIP_FOR_DM`: Forces users to be friends with an individual to dm them.
+  - `VERIFIED_PHONE_REQUIRED`: Requires a verified phone number to do most things on the instance.
+  - `BYPASS_GUILD_VERIF_LEVEL_1`: Bypasses the 1st guild verification level before a requester can do something in a guild. (Such as if they just joined, etc).
+  - `BYPASS_GUILD_VERIF_LEVEL_2`: Bypasses the 2nd guild verification level before a requester can do something in a guild. (Such as if they just joined, etc).
+  - `BYPASS_GUILD_VERIF_LEVEL_3`: Bypasses the 3rd guild verification level before a requester can do something in a guild. (Such as if they just joined, etc).
+  - `BYPASS_GUILD_VERIF_LEVEL_4`: Bypasses the 4th guild verification level before a requester can do something in a guild. (Such as if they just joined, etc).
   - `autojoin:GUILDID` - Automatically makes new users join a specific guild upon registration (e.g., `"autojoin:1413791197947867136"`)
 - `includePortInUrl`: If set to `false` will force the server to use ports 443/80 instead of the instance port. Good for reverse proxies.
 - `includePortInWsUrl`: If set to `false` will force the server gateway to use ports 443/80 instead of the instance port. Good for reverse proxies.
-- `tenor_api_key`: Needed if you want `/tenor` support. You can get an API key [here](https://tenor.com/developer/dashboard).
+- `klipy_api_key`: Needed if you want `/tenor` support. You can get an API key [here](https://klipy.com/developers).
 - `auto_embed_urls`: Set to `true` if you want urls included in message content to automatically embed.
 
 ## FAQ
@@ -121,7 +130,7 @@ Without these awesome people & resources, Oldcord wouldn't be possible.
 - **discord.js**: Snowflake implementation.
 - **unkn0w**: Disposable email domain list.
 - **Nebula Entertainment & Broadcasting LLC**: [Nebula Sans font](https://nebulasans.com/) - Drop in replacement for Whitney (Font which Discord used before 2022), used in the bootloader, build selector and admin panel for the pre-2022 Discord feel.
-- **Spacebar**: [WebRTC media server implementation](https://github.com/spacebarchat/mediasoup-webrtc).
+- **Spacebar**: [WebRTC media server implementation initial reference](https://github.com/spacebarchat/mediasoup-webrtc).
 - **Google**: [Material Design Icons](https://fonts.google.com/icons).
 - **SVGRepo**: [Businessman Wearing Tie With Exclamation Mark - Modified for Reports SVG](https://www.svgrepo.com/svg/109813/businessman-wearing-tie-with-exclamation-mark)
 - **Discord**: Other SVGs, images, fonts, etc - for the base clients (before patches) & some parts of Selector/Admin panel. Discord Developer Portal also has documented API responses for this recreation. And also [erlpack](http://github.com/discord/erlpack).
