@@ -1138,7 +1138,11 @@ function channelPermissionsMiddleware(permission: string) {
         // Level 1: Must have verified email
 
         if (guild.verification_level === 1) {
-          if (!sender.verified && ctx.config?.instance.flags.includes('VERIFIED_EMAIL_REQUIRED')) {
+          if (
+            !sender.verified &&
+            ctx.config?.instance.flags.includes('VERIFIED_EMAIL_REQUIRED') &&
+            !ctx.config.instance.flags.includes('BYPASS_GUILD_VERIF_LEVEL_1')
+          ) {
             return res.status(403).json(errors.response_403.ACCOUNT_VERIFICATION_REQUIRED);
           }
         }
@@ -1155,7 +1159,10 @@ function channelPermissionsMiddleware(permission: string) {
 
         // Level 3: Must be member > 10 mins
         if (guild.verification_level === 3) {
-          if (memberAgeMs < TEN_MINS) {
+          if (
+            memberAgeMs < TEN_MINS &&
+            !ctx.config?.instance.flags.includes('BYPASS_GUILD_VERIF_LEVEL_3')
+          ) {
             return res.status(403).json(errors.response_403.ACCOUNT_VERIFICATION_REQUIRED);
           }
         }
@@ -1164,7 +1171,8 @@ function channelPermissionsMiddleware(permission: string) {
         if (guild.verification_level === 4) {
           if (
             !sender.mfa_enabled &&
-            !ctx.config?.instance.flags.includes('VERIFIED_PHONE_REQUIRED')
+            !ctx.config?.instance.flags.includes('VERIFIED_PHONE_REQUIRED') &&
+            !ctx.config?.instance.flags.includes('BYPASS_GUILD_VERIF_LEVEL_4')
           ) {
             return res.status(403).json(errors.response_403.ACCOUNT_VERIFICATION_REQUIRED);
           }

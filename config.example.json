@@ -23,7 +23,7 @@
   },
   "require_release_date_cookie": true,
   "cache_authenticated_get_requests": true,
-  "tenor_api_key": "",
+  "klipy_api_key": "",
   "mr_server": {
     "enabled": false,
     "port": 4444,
