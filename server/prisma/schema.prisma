@@ -48,6 +48,9 @@ model User {
   receivedRelationships Relationship[]     @relation("RelationshipReceiver")
   createdInvites        Invite[]           @relation("UserInvites")
 
+  issued_invites InstanceInvite[] @relation("InviteIssuer")
+  used_invites   InstanceInvite[] @relation("InviteUser")
+
   @@map("users")
 }
 
@@ -285,8 +288,13 @@ model Message {
 }
 
 model InstanceInvite {
-  code       String   @id
-  created_at DateTime @default(now())
+  code             String   @id
+  issued_to_userid String
+  used_by_userid   String?
+  created_at       DateTime @default(now())
+
+  issued_to User  @relation("InviteIssuer", fields: [issued_to_userid], references: [id], onDelete: Cascade)
+  used_by   User? @relation("InviteUser", fields: [used_by_userid], references: [id])
 
   @@map("instance_invites")
 }

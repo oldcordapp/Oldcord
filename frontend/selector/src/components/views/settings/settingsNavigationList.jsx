@@ -17,6 +17,7 @@ export const SETTINGS_VIEWS = {
   OPFS_SETTINGS: 'opfs_settings',
   CHANGELOG: 'changelog',
   REPORT_CONTENT: 'report_content',
+  INVITES: 'invites',
   DEVELOPER_PORTAL: 'developer_portal',
   ADVANCED_SETTINGS: 'advanced_settings',
 };
@@ -70,6 +71,11 @@ export default function () {
       type: 'item',
       label: 'Report Content',
       view: SETTINGS_VIEWS.REPORT_CONTENT,
+    },
+    {
+      type: 'item',
+      label: 'Invites',
+      view: SETTINGS_VIEWS.INVITES,
     },
     { type: 'separator' },
     { type: 'header', label: 'Oldcord' },

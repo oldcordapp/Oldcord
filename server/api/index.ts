@@ -4,7 +4,9 @@ import { authMiddleware, instanceMiddleware } from '../helpers/middlewares.ts';
 const app = express();
 import type { Request, Response } from 'express';
 
+import ctx from '../context.ts';
 import { generateGatewayURL } from '../helpers/globalutils.ts';
+import { prisma } from '../prisma.ts';
 import activities from './activities.ts';
 import admin from './admin.ts';
 import auth from './auth.ts';
@@ -59,6 +61,60 @@ app.get('/experiments', (_req: Request, res: Response) => {
 
 app.get('/promotions', (_req: Request, res: Response) => {
   return res.status(200).json([]);
+});
+
+function getRelativeTime(date: Date | string): string {
+  const now = new Date();
+  const past = new Date(date);
+  const secondsAgo = Math.floor((now.getTime() - past.getTime()) / 1000);
+
+  if (secondsAgo < 60) return 'just now';
+
+  const minutesAgo = Math.floor(secondsAgo / 60);
+  if (minutesAgo < 60) return `${minutesAgo.toString()} minute${minutesAgo === 1 ? '' : 's'} ago`;
+
+  const hoursAgo = Math.floor(minutesAgo / 60);
+  if (hoursAgo < 24) return `${hoursAgo.toString()} hour${hoursAgo === 1 ? '' : 's'} ago`;
+
+  const daysAgo = Math.floor(hoursAgo / 24);
+  if (daysAgo < 30) return `${daysAgo.toString()} day${daysAgo === 1 ? '' : 's'} ago`;
+
+  const monthsAgo = Math.floor(daysAgo / 30);
+  if (monthsAgo < 12) return `${monthsAgo.toString()} month${monthsAgo === 1 ? '' : 's'} ago`;
+
+  const yearsAgo = Math.floor(monthsAgo / 12);
+  return `${yearsAgo.toString()} year${yearsAgo === 1 ? '' : 's'} ago`;
+}
+
+app.get('/instance_invites', authMiddleware, async (req: Request, res: Response) => {
+  const instanceInvites = await prisma.instanceInvite.findMany({
+    where: {
+      issued_to_userid: req.account.id,
+    },
+    orderBy: {
+      created_at: 'asc',
+    },
+  });
+
+  if (instanceInvites.length === 0 || ctx.invitesPerUser === 0) {
+    return res.status(200).json({
+      invites: [],
+      max_invites: ctx.invitesPerUser,
+    });
+  }
+
+  return res.status(200).json({
+    max_invites: ctx.invitesPerUser,
+    invites: instanceInvites.map((invite, index) => {
+      return {
+        code: invite.code,
+        index: index + 1,
+        date: new Date(invite.created_at).toLocaleDateString(),
+        timestamp: getRelativeTime(invite.created_at),
+        used: invite.used_by_userid != null,
+      };
+    }),
+  });
 });
 
 app.get('/applications', (_req: Request, res: Response) => {

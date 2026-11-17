@@ -110,25 +110,32 @@ router.post(
         return res.status(400).json({ captcha_key: 'Invalid captcha response.' });
       }
 
-      if (req.instance_invite) {
-        const deletionResult = await prisma.instanceInvite.deleteMany({
-          where: {
-            code: req.instance_invite,
-          },
-        });
-
-        if (deletionResult.count === 0) {
-          return res.status(400).json({
-            code: 400,
-            message: 'An instance invite is required to register on this instance.',
-          });
-        }
-      }
-
       const token = await AuthService.register(body as AccountRegisterPayload);
 
       if (token.status !== 200) {
         return res.status(token.status).json(token.error);
+      }
+
+      if (req.instance_invite) {
+        const userId = await prisma.user.findUnique({
+          where: {
+            token: token.token,
+          },
+          select: {
+            id: true,
+          },
+        });
+
+        if (userId) {
+          await prisma.instanceInvite.update({
+            where: {
+              code: req.instance_invite,
+            },
+            data: {
+              used_by_userid: userId.id,
+            },
+          });
+        }
       }
 
       return res.status(200).json({ token: token.token });

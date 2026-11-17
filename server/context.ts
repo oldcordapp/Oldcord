@@ -17,6 +17,7 @@ interface AppContext {
   config: Config | null;
   mrServer: MediaRelayServer | null;
   full_url: string;
+  invitesPerUser: number;
   protocol_url: string;
 }
 
@@ -32,6 +33,7 @@ const ctx: AppContext = {
   config: null,
   mrServer: null,
   full_url: '',
+  invitesPerUser: 0,
   protocol_url: '',
 };
 

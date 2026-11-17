@@ -5,6 +5,7 @@ import OldplungerSettings from './pages/oldplungerSettings';
 import OpfsSettings from './pages/opfsSettings';
 import PluginsAndPatches from './pages/pluginsAndPatches';
 import ReportContent from './pages/reportContent';
+import InstanceInvites from './pages/instanceInvites';
 import Themes from './pages/themes';
 import { SETTINGS_VIEWS, useSettings } from './settingsNavigationList';
 
@@ -31,6 +32,8 @@ export default function () {
         return <AdvancedSettings />;
       case SETTINGS_VIEWS.REPORT_CONTENT:
         return <ReportContent />;
+        case SETTINGS_VIEWS.INVITES:
+        return <InstanceInvites />;
     }
   }
 

@@ -527,15 +527,19 @@ function instanceMiddleware(flag_check: string) {
           }
         }
 
-        if (invite && (await prisma.instanceInvite.findUnique({ where: { code: invite } }))) {
+        if (
+          invite &&
+          (await prisma.instanceInvite.findUnique({
+            where: { code: invite, used_by_userid: null },
+          }))
+        ) {
           req.instance_invite = invite;
           next();
           return;
         }
 
         return res.status(400).json({
-          code: 400,
-          message: 'An instance invite is required to register on this instance.',
+          email: ['An instance invite is required to register on this instance.'],
         });
       }
 

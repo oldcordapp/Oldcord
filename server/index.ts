@@ -73,10 +73,9 @@ import { DatabaseService } from './api/services/databaseService.ts';
 import ctx from './context.ts';
 import emailer from './helpers/emailer.js';
 import mrServer from './mrserver.ts';
-//import { prisma } from './prisma.ts';
+import { prisma } from './prisma.ts';
 import type { Config } from './types/config.ts';
 import type { Session } from './types/session.ts';
-
 // TODO: Replace all String() or "as type" conversions with better ones
 
 const configPath = './config.json';
@@ -88,6 +87,63 @@ if (!existsSync(configPath)) {
   process.exit(1);
 }
 
+function generateInviteCode(): string {
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  let result = '';
+  for (let i = 0; i < 8; i++) {
+    result += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return result;
+}
+
+async function refreshInstanceInvites(amount: number) {
+  try {
+    logText('Running instance invite reset and generation...', 'OLDCORD');
+
+    await prisma.instanceInvite.deleteMany({});
+
+    const users = await prisma.user.findMany({
+      select: { id: true },
+    });
+
+    if (users.length === 0) return;
+
+    const totalInvitesNeeded = users.length * amount;
+    const generatedCodes = new Set<string>();
+
+    while (generatedCodes.size < totalInvitesNeeded) {
+      generatedCodes.add(generateInviteCode());
+    }
+
+    const codeArray = Array.from(generatedCodes);
+    let codeIndex = 0;
+
+    const inviteData = [];
+
+    for (const user of users) {
+      for (let i = 0; i < amount; i++) {
+        inviteData.push({
+          code: codeArray[codeIndex++],
+          issued_to_userid: user.id,
+          used_by_userid: null,
+        });
+      }
+    }
+
+    await prisma.instanceInvite.createMany({
+      data: inviteData,
+      skipDuplicates: true,
+    });
+
+    logText(
+      `Successfully refreshed ${amount.toString()} invites for ${users.length.toString()} users using bulk insert.`,
+      'OLDCORD',
+    );
+  } catch (error) {
+    logText(error, 'error');
+  }
+}
+
 const configRead = readFileSync(configPath, 'utf8');
 
 ctx.config ??= JSON.parse(configRead) as Config;
@@ -96,8 +152,33 @@ globalUtils.config = ctx.config;
 
 app.set('trust proxy', 1);
 
+const instanceInvitesAmount = ctx.config.instance.flags.find((x) => x.includes('INVITES_PER_USER'));
+let instanceInvitesPerUser = 0;
+
+if (instanceInvitesAmount) {
+  try {
+    instanceInvitesPerUser = parseInt(instanceInvitesAmount.split('_')[0]);
+
+    if (instanceInvitesPerUser > 20) {
+      instanceInvitesPerUser = 20;
+    }
+
+    if (instanceInvitesPerUser < 5) {
+      instanceInvitesPerUser = 5;
+    }
+  } catch {
+    instanceInvitesPerUser = 5;
+  }
+}
+
+ctx.invitesPerUser = instanceInvitesPerUser;
+
 void (async () => {
   await DatabaseService.setup();
+
+  if (instanceInvitesPerUser > 0) {
+    await refreshInstanceInvites(instanceInvitesPerUser);
+  } //to-do make an automated task to give out invites once per monhth. right now it spams.
 })();
 
 ctx.gateway = gateway;
