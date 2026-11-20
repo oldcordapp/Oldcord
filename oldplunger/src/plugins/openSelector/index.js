@@ -98,7 +98,7 @@ export default {
   target: 'client',
   name: 'Open Selector',
   description: 'Adds an "Open Selector" option to the settings cog right-click menu.',
-  authors: ['noia'],
+  authors: ['Oldcord Team'],
   mandatory: false,
   configurable: true,
   defaultEnabled: false,
