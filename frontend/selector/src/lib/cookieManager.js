@@ -1,3 +1,6 @@
+import { PATCHES } from '../constants/patches';
+import localStorageManager from './localStorageManager';
+
 export default {
   set(name, value, options = {}) {
     if (typeof name !== 'string' || name.length === 0) {
@@ -59,6 +62,15 @@ export default {
       acc[decodeURIComponent(key)] = decodeURIComponent(value.join('='));
       return acc;
     }, {});
+  },
+  syncPluginCookies(buildId, availablePlugins) {
+    const s = localStorageManager.get('oldcord_settings') ?? {};
+    const patches = (s.selectedPatches?.[buildId] ?? []).filter((k) => k in PATCHES);
+    const plugins = (s.selectedPlugins?.[buildId] ?? []).filter(
+      (k) => !availablePlugins || k in availablePlugins,
+    );
+    this.set('enabled_patches', JSON.stringify(patches), { expires: 365 });
+    this.set('enabled_plugins', JSON.stringify(plugins), { expires: 365 });
   },
   remove(name, options = {}) {
     this.set(name, '', {

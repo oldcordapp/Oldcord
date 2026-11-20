@@ -7,7 +7,9 @@ import { Text } from '@oldcord/frontend-shared/components/textComponent';
 
 import Download from '../../../assets/download.svg?react';
 import { builds } from '../../../constants/builds';
+import { PATCHES } from '../../../constants/patches';
 import { useLayer } from '../../../hooks/layerHandler';
+import { useOldplugerPlugins } from '../../../hooks/oldplungerPluginsHandler';
 import { convertBuildId, convertBuildIds } from '../../../lib/convertBuildIds';
 import cookieManager from '../../../lib/cookieManager';
 import localStorageManager from '../../../lib/localStorageManager';
@@ -25,6 +27,7 @@ import './main.css';
 export default function () {
   const [instance, setInstance] = useState(null);
   const { changeLayer, setTriggeredRedirect } = useLayer();
+  const { plugins: availablePlugins } = useOldplugerPlugins();
 
   const [isOpfsModalOpen, setIsOpfsModalOpen] = useState(false);
   const [buildConfirmationState, setBuildConfirmationState] = useState({
@@ -75,8 +78,13 @@ export default function () {
   async function showBuildConfirmation() {
     const selectedBuildInfo = convertBuildId(selectedBuild);
     const allSelectedPatches = localStorageManager.get('oldcord_settings') ?? {};
-    const enabledLegacyPatches = allSelectedPatches.selectedPatches[selectedBuild] ?? [];
-    const enabledOldplungerPlugins = allSelectedPatches.selectedPlugins[selectedBuild] ?? [];
+    // Drop keys for patches/plugins that no longer exist (renamed or removed), so they can't crash the modal.
+    const enabledLegacyPatches = (allSelectedPatches.selectedPatches?.[selectedBuild] ?? []).filter(
+      (k) => k in PATCHES,
+    );
+    const enabledOldplungerPlugins = (
+      allSelectedPatches.selectedPlugins?.[selectedBuild] ?? []
+    ).filter((k) => !availablePlugins || k in availablePlugins);
 
     const enabledPlugins = {
       legacy: enabledLegacyPatches,
@@ -172,6 +180,7 @@ export default function () {
   function onBuildChange(selectedFriendlyBuild) {
     const buildId = builds[friendlyBuildIds.indexOf(selectedFriendlyBuild)];
     cookieManager.set('release_date', buildId, { expires: 365 });
+    cookieManager.syncPluginCookies(buildId, availablePlugins);
     setSelectedBuild(buildId);
   }
 
@@ -301,17 +310,8 @@ export default function () {
             setBuildConfirmationState((s) => ({ ...s, isOpen: false }));
           }}
           onConfirm={() => {
-            const enabledPatches = JSON.stringify(
-              buildConfirmationState.props.enabledPlugins.legacy,
-            );
-            const enabledPlugins = JSON.stringify(
-              buildConfirmationState.props.enabledPlugins.oldplunger,
-            );
-            const expires = new Date();
-            expires.setDate(expires.getDate() + 365);
+            cookieManager.syncPluginCookies(selectedBuild, availablePlugins);
 
-            document.cookie = `enabled_patches=${enabledPatches}; expires=${expires.toUTCString()}; path=/`;
-            document.cookie = `enabled_plugins=${enabledPlugins}; expires=${expires.toUTCString()}; path=/`;
             buildConfirmationState.resolve(true);
             setBuildConfirmationState((s) => ({ ...s, isOpen: false }));
           }}

@@ -145,9 +145,13 @@ export default function () {
     localStorageCEP.selectedPatches[selectedBuildOriginal] = pendingChangePatches;
     localStorageCEP.selectedPlugins[selectedBuildOriginal] = pendingChangePlugins;
     localStorageManager.set(settingsLSKey, localStorageCEP);
+    if (selectedBuildOriginal == cookieManager.get('release_date')) {
+      cookieManager.syncPluginCookies(selectedBuildOriginal, availablePlugins);
+    }
     setHasUnsavedChanges(false);
   }, [
     setHasUnsavedChanges,
+    availablePlugins,
     pendingChangePatches,
     pendingChangePlugins,
     hasIncompatibleItems,

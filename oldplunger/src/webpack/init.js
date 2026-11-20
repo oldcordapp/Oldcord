@@ -1,12 +1,29 @@
 import { startPlugins } from '../plugins';
 import { patchModule } from '../utils/patch';
 import { logger } from '.';
+import { getRequire, setRequire } from './require.js';
+import { onModuleLoaded } from './search.js';
 
-let webpackRequire;
+// In Cordwood, it is exported, not sure how useful this would be
+export { getRequire };
 
-export function getRequire() {
-  // In Cordwood, it is exported, not sure how useful this would be
-  return webpackRequire;
+// Wrap a factory so waitFor() listeners hear about each module once it has finished running.
+function wrapFactory(factory) {
+  if (typeof factory !== 'function') return factory;
+
+  const wrapped = function (module) {
+    const result = factory.apply(this, arguments);
+    try {
+      onModuleLoaded(module.exports);
+    } catch (e) {
+      logger.error('waitFor dispatch failed', e);
+    }
+    return result;
+  };
+
+  // Keep String(factory) intact for anything that inspects module source.
+  wrapped.toString = () => Function.prototype.toString.call(factory);
+  return wrapped;
 }
 
 export function init() {
@@ -51,12 +68,12 @@ export function init() {
             return;
           }
 
-          if (!webpackRequire && this.c != null) {
+          if (!getRequire() && this.c != null) {
             logger.log('Main Discord Webpack require found!');
 
             // Now we can patch the code
 
-            webpackRequire = potentialWebpackRequire;
+            setRequire(potentialWebpackRequire);
 
             /*
               We create a new Proxy that intercepts anything, move the original properties
@@ -65,7 +82,7 @@ export function init() {
 
             const handler = {
               set(target, property, value, receiver) {
-                const patchedModule = patchModule(value, property);
+                const patchedModule = wrapFactory(patchModule(value, property));
                 return Reflect.set(target, property, patchedModule, receiver);
               },
             };

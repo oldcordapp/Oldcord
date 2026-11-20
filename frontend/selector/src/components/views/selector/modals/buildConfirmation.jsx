@@ -58,7 +58,7 @@ export default function ({ isOpen, onClose, onConfirm, selectedBuild, enabledPlu
               <ul style={{ margin: '8px 0 0 20px', padding: 0 }}>
                 {displayedPlugins.legacy.map((plugin, index) => (
                   <li key={index} style={{ margin: '4px 0' }}>
-                    <Text variant='body'>{PATCHES[plugin].name}</Text>
+                    <Text variant='body'>{PATCHES[plugin]?.name ?? plugin}</Text>
                   </li>
                 ))}
               </ul>
@@ -75,7 +75,7 @@ export default function ({ isOpen, onClose, onConfirm, selectedBuild, enabledPlu
               <ul style={{ margin: '8px 0 0 20px', padding: 0 }}>
                 {displayedPlugins.oldplunger.map((plugin, index) => (
                   <li key={index} style={{ margin: '4px 0' }}>
-                    <Text variant='body'>{plugins[plugin].name}</Text>
+                    <Text variant='body'>{plugins?.[plugin]?.name ?? plugin}</Text>
                   </li>
                 ))}
               </ul>

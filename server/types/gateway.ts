@@ -87,9 +87,9 @@ export enum GatewayOpcode {
 }
 
 export interface GatewayEvent {
-   type: string;
-   payload: unknown;
-   seq: number;
+  type: string;
+  payload: unknown;
+  seq: number;
 }
 
 export type GatewayIdentifyPacket = GatewayPacket<{
@@ -111,13 +111,15 @@ export type GatewayHelloPacket = GatewayPacket<{
 }>;
 
 export type GatewayHeartbeatPacket = GatewayPacket<number | null> & { op: GatewayOpcode.HEARTBEAT };
-export type GatewayHeartbeatAck = GatewayPacket<number | null> & { op: GatewayOpcode.HEARTBEAT_ACK };
+export type GatewayHeartbeatAck = GatewayPacket<number | null> & {
+  op: GatewayOpcode.HEARTBEAT_ACK;
+};
 
 export type GatewayPresencePacket = GatewayPacket<{
-  status: 'online' | 'dnd' | 'idle' | 'invisible' | 'offline';
-  since: number | null;
-  activities: Activity[];
-  afk: boolean;
+  status?: 'online' | 'dnd' | 'idle' | 'invisible' | 'offline';
+  since?: number | null;
+  activities?: Activity[];
+  afk?: boolean;
   game?: Game | null;
   game_id?: string | null;
   idle_since?: number | null;
