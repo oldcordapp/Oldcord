@@ -69,6 +69,7 @@ const app = express();
 
 import { Readable } from 'stream';
 
+import { AccountDeletionService } from './api/services/accountDeletionService.ts';
 import { DatabaseService } from './api/services/databaseService.ts';
 import { createBus, deliverLocally, sessionIndex } from './bus/index.ts';
 import ctx from './context.ts';
@@ -201,6 +202,21 @@ ctx.bus = createBus(config);
 sessionIndex.attach(ctx.bus, deliverLocally);
 
 logText(`Event bus ready (${ctx.bus.kind}, node "${ctx.nodeId}")`, 'OLDCORD');
+
+// Clean up DMs / group DMs left pointing at accounts deleted before the deletion cleanup existed.
+void AccountDeletionService.repairOrphans()
+  .then(({ dms, groups }) => {
+    if (dms > 0 || groups > 0) {
+      // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
+      logText(
+        `Repaired ${dms} DM(s) and ${groups} group DM(s) left by deleted accounts`,
+        'OLDCORD',
+      );
+    }
+  })
+  .catch((error: unknown) => {
+    logText(error, 'error');
+  });
 
 const portAppend = globalUtils.nonStandardPort ? ':' + config.port.toString() : '';
 const base_url = config.base_url + portAppend;

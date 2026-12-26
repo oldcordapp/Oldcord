@@ -75,7 +75,7 @@ There are some features we need help with, if you're up for the task, feel free 
 2. **Install Dependencies**: In the project directory, run the command `npm install`.
 3. **Configure**: Copy `config.example.json` to a new file named `config.json`. Edit the values to match your setup (See the configuration section below for further details).
 4. **Authorize**: Copy `.env_example` to a new file named `.env`. Edit the values to match your database login and RTC Server secret key (If changed - which is recommended behaviour).
-4. **Start the Server**: Run the command `npm run start`.
+5. **Start the Server**: Run the command `npm run start`.
 
 **Configuration** (`config.json`):
 
@@ -101,8 +101,9 @@ There are some features we need help with, if you're up for the task, feel free 
   - `EMBED_URLS`: Required to fetch & embed urls sent in the chat.
   - `HARDENED_SUPERPROPS_CHECKS`: Improved X-Super-Properties security & validation checks.
   - `VERIFIED_EMAIL_REQUIRED`: Requires a verified email to do most things on the instance.
+  - `ANONYMIZE_MESSAGES`: When an account is deleted, keep its messages and show them as "Deleted User" instead of deleting them.
   - `SYNC_ONLY`: Op 14s only sync. A bit more stable than manual INSERT/DELETE payloads but not as faithful to how Discord operates.
-  - `MFA_FOR_ADMIN`: MFA is required for admins to do anything in the admin panel. MFA with staff is buggy so that's why it's a flag. 
+  - `MFA_FOR_ADMIN`: MFA is required for admins to do anything in the admin panel. MFA with staff is buggy so that's why it's a flag.
   - `FRIENDSHIP_FOR_DM`: Forces users to be friends with an individual to dm them.
   - `VERIFIED_PHONE_REQUIRED`: Requires a verified phone number to do most things on the instance.
   - `BYPASS_GUILD_VERIF_LEVEL_1`: Bypasses the 1st guild verification level before a requester can do something in a guild. (Such as if they just joined, etc).

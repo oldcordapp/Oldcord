@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-enum-comparison */
 /* eslint-disable @typescript-eslint/no-unnecessary-condition */
 import type { InputJsonValue } from '@prisma/client/runtime/client';
 import * as erlpack from 'erlpack';
@@ -732,6 +733,11 @@ class session implements Session {
         }
 
         if (!chan) {
+          continue;
+        }
+
+        // A DM whose other person no longer exists has no recipient, which crashes clients when opened.
+        if (Number(chan.type) === ChannelType.DM && (chan.recipients?.length ?? 0) < 2) {
           continue;
         }
 
