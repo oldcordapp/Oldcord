@@ -1,3 +1,4 @@
+import { events } from '../../bus/publish.ts';
 import dispatcher from '../../helpers/dispatcher.ts';
 import globalUtils from '../../helpers/globalutils.ts';
 import { logText } from '../../helpers/logger.ts';
@@ -101,14 +102,16 @@ export const RelationshipService = {
   },
 
   async exchangePresences(a: User, b: User) {
-    const send = (to: string, about: User) =>
-      dispatcher.dispatchEventTo(to, 'PRESENCE_UPDATE', {
-        ...globalUtils.getUserPresence({ user: about } as Member),
-        guild_id: null,
-        roles: [],
-      });
+    const presenceOf = (about: User) => ({
+      ...globalUtils.getUserPresence({ user: about } as Member),
+      guild_id: null,
+      roles: [],
+    });
 
-    await Promise.all([send(a.id, b), send(b.id, a)]);
+    await Promise.all([
+      events.toUser(a.id, 'PRESENCE_UPDATE', presenceOf(b)),
+      events.toUser(b.id, 'PRESENCE_UPDATE', presenceOf(a)),
+    ]);
   },
 
   async handleFriendRequest(accountId: string, targetId: string) {

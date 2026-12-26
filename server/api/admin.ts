@@ -14,6 +14,7 @@ const router = Router({ mergeParams: true });
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { events } from '../bus/publish.ts';
 import ctx from '../context.ts';
 import type { InputJsonValue } from '../generated/prisma/client/internal/prismaNamespace.ts';
 import dispatcher from '../helpers/dispatcher.ts';
@@ -442,7 +443,7 @@ router.post(
           },
         });
 
-        dispatcher.dispatchLogoutTo(req.params.userid as string);
+        await events.logout(req.params.userid as string);
 
         return res.status(200).json(audit_entry);
       } catch (error) {
@@ -941,7 +942,7 @@ router.post(
           prisma.user.deleteMany({ where: { id: req.params.userid as string, bot: true } }),
         ]);
 
-        dispatcher.dispatchLogoutTo(req.params.userid as string);
+        await events.logout(req.params.userid as string);
 
         return res.status(204).send();
       }
@@ -986,7 +987,7 @@ router.post(
           },
         });
 
-        dispatcher.dispatchLogoutTo(req.params.userid as string);
+        await events.logout(req.params.userid as string);
 
         return res.status(200).json(audit_entry);
       } catch (error) {

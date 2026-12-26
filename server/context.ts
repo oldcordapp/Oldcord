@@ -1,3 +1,4 @@
+import type { EventBus } from './bus/types.ts';
 import type { GatewayServer } from './gateway.ts';
 import type Emailer from './helpers/emailer.ts';
 import type { MediaRelayServer } from './mrserver.ts';
@@ -19,6 +20,8 @@ interface AppContext {
   full_url: string;
   invitesPerUser: number;
   protocol_url: string;
+  bus: EventBus | null;
+  nodeId: string;
 }
 
 const ctx: AppContext = {
@@ -35,6 +38,8 @@ const ctx: AppContext = {
   full_url: '',
   invitesPerUser: 0,
   protocol_url: '',
+  bus: null,
+  nodeId: 'main',
 };
 
 export default ctx;

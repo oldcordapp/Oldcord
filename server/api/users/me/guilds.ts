@@ -1,9 +1,9 @@
 import type { Request, Response } from 'express';
 import { Router } from 'express';
 
+import { events } from '../../../bus/publish.ts';
 import ctx from '../../../context.ts';
 import type { InputJsonValue } from '../../../generated/prisma/client/internal/prismaNamespace.ts';
-import dispatcher from '../../../helpers/dispatcher.ts';
 import errors from '../../../helpers/errors.ts';
 import globalUtils from '../../../helpers/globalutils.ts';
 import lazyRequest from '../../../helpers/lazyRequest.ts';
@@ -31,7 +31,7 @@ router.delete(
         const guild = req.guild;
 
         if (guild.owner_id == user.id) {
-          await dispatcher.dispatchEventInGuild(guild.id, 'GUILD_DELETE', {
+          await events.toGuild(guild.id, 'GUILD_DELETE', {
             id: req.params.guildid,
           });
 
@@ -50,11 +50,11 @@ router.delete(
             },
           }); //??
 
-          await dispatcher.dispatchEventTo(user.id, 'GUILD_DELETE', {
+          await events.toUser(user.id, 'GUILD_DELETE', {
             id: req.params.guildid,
           });
 
-          await dispatcher.dispatchEventInGuild(guild.id, 'GUILD_MEMBER_REMOVE', {
+          await events.toGuild(guild.id, 'GUILD_MEMBER_REMOVE', {
             type: 'leave',
             user: globalUtils.miniUserObject(user),
             guild_id: String(req.params.guildid),
@@ -158,7 +158,7 @@ router.patch(
         data: { guild_settings: allSettings as unknown as InputJsonValue },
       });
 
-      await dispatcher.dispatchEventTo(user.id, 'USER_GUILD_SETTINGS_UPDATE', guildSettings); //not dispatchign come back later
+      await events.toUser(user.id, 'USER_GUILD_SETTINGS_UPDATE', guildSettings); //not dispatching come back later
 
       return res.status(204).send();
     } catch (error) {

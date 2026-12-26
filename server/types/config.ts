@@ -329,4 +329,8 @@ export interface Config {
     };
   };
   serveDesktopClient: boolean;
+  node?: {
+    id: string;
+  };
+  bus?: { type: 'local' } | { type: 'nats'; servers: string[] };
 }

@@ -24,9 +24,9 @@ import { z } from 'zod';
 
 import { AccountService } from '../../../api/services/accountService.ts';
 import { MessageService } from '../../../api/services/messageService.ts';
+import { events } from '../../../bus/publish.ts';
 import ctx from '../../../context.ts';
 import type { InputJsonValue } from '../../../generated/prisma/client/internal/prismaNamespace.ts';
-import dispatcher from '../../../helpers/dispatcher.ts';
 import errors from '../../../helpers/errors.ts';
 import md5 from '../../../helpers/md5.ts';
 import { prisma } from '../../../prisma.ts';
@@ -363,12 +363,27 @@ router.patch(
 
       const payload = selfPayload(row as unknown as SelfFields);
 
-      await dispatcher.dispatchEventTo(row.id, 'USER_UPDATE', payload);
+      await events.toUser(row.id, 'USER_UPDATE', payload);
 
       const full = await AccountService.getById(row.id);
 
       if (full) {
-        dispatcher.dispatchGuildMemberUpdateToAllTheirGuilds(full.id, full as Account);
+        const memberships = await prisma.member.findMany({
+          where: { user_id: full.id },
+          select: { guild_id: true, roles: true },
+        });
+
+        const user = globalUtils.miniUserObject(full as Account);
+
+        await Promise.all(
+          memberships.map((m) =>
+            events.toGuild(m.guild_id, 'GUILD_MEMBER_UPDATE', {
+              roles: m.roles as string[],
+              user,
+              guild_id: m.guild_id,
+            }),
+          ),
+        );
       }
 
       return res.status(200).json(payload);
@@ -412,7 +427,7 @@ router.patch(
         data: { settings: new_settings as unknown as InputJsonValue },
       });
 
-      await dispatcher.dispatchEventTo(account.id, 'USER_SETTINGS_UPDATE', new_settings);
+      await events.toUser(account.id, 'USER_SETTINGS_UPDATE', new_settings);
 
       if (body.status) {
         const userSessions = ctx.userSessions.get(account.id);
@@ -504,7 +519,7 @@ router.put(
         },
       });
 
-      await dispatcher.dispatchEventTo(account.id, 'USER_NOTE_UPDATE', {
+      await events.toUser(account.id, 'USER_NOTE_UPDATE', {
         id: user.id,
         note: new_notes,
       });
@@ -703,7 +718,7 @@ router.post(
       account.disabled_reason = undefined;
       account.mfa_enabled = true;
 
-      await dispatcher.dispatchEventTo(account.id, 'USER_UPDATE', account);
+      await events.toUser(account.id, 'USER_UPDATE', account);
 
       return res.status(200).json({
         token: req.headers.authorization,
@@ -743,7 +758,7 @@ router.post('/delete', validateBody(DisableDeleteRequest), async (req: Request, 
       return res.status(400).json(errors.response_400.INVALID_PASSWORD);
     }
 
-    dispatcher.dispatchLogoutTo(dbPassword.id);
+    await events.logout(dbPassword.id);
 
     await prisma.user.delete({
       where: {
@@ -784,7 +799,7 @@ router.post('/disable', validateBody(DisableDeleteRequest), async (req: Request,
 
     disabledUntilDate.setMonth(disabledUntilDate.getMonth() + 1);
 
-    dispatcher.dispatchLogoutTo(dbPassword.id);
+    await events.logout(dbPassword.id);
 
     await prisma.user.update({
       where: {
@@ -863,7 +878,7 @@ router.post(
       account.disabled_reason = undefined;
       account.mfa_enabled = false;
 
-      await dispatcher.dispatchEventTo(account.id, 'USER_UPDATE', account);
+      await events.toUser(account.id, 'USER_UPDATE', account);
 
       return res.status(200).json(account);
     } catch (error) {

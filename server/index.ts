@@ -70,6 +70,7 @@ const app = express();
 import { Readable } from 'stream';
 
 import { DatabaseService } from './api/services/databaseService.ts';
+import { createBus, deliverLocally, sessionIndex } from './bus/index.ts';
 import ctx from './context.ts';
 import emailer from './helpers/emailer.js';
 import mrServer from './mrserver.ts';
@@ -194,6 +195,13 @@ ctx.sessions = new Map<string, Session>();
 ctx.userSessions = new Map<string, Session[]>();
 ctx.guild_voice_states = new Map(); //guild_id -> voiceState[]
 
+ctx.nodeId = config.node?.id ?? 'main';
+ctx.bus = createBus(config);
+
+sessionIndex.attach(ctx.bus, deliverLocally);
+
+logText(`Event bus ready (${ctx.bus.kind}, node "${ctx.nodeId}")`, 'OLDCORD');
+
 const portAppend = globalUtils.nonStandardPort ? ':' + config.port.toString() : '';
 const base_url = config.base_url + portAppend;
 
@@ -253,6 +261,11 @@ httpServer.listen(config.port, () => {
 });
 
 httpServer.on('request', app);
+
+app.use((_req: Request, res: Response, next: NextFunction) => {
+  res.setHeader('X-Oldcord-Node', ctx.nodeId); // Which server instance responsed to the API request.
+  next();
+});
 
 app.use(express.json({ limit: '10mb' }));
 app.use(express.text({ limit: '10mb' }));

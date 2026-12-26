@@ -9,6 +9,7 @@ import multer, { MulterError } from 'multer';
 import { extname, join } from 'path';
 import type { ZodType } from 'zod';
 
+import { events } from '../bus/publish.ts';
 import ctx from '../context.ts';
 import dispatcher from '../helpers/dispatcher.ts';
 import type { EmbedObject } from '../helpers/embedder.ts';
@@ -703,10 +704,10 @@ router.post(
       }
 
       if (guild) {
-        await dispatcher.dispatchEventInChannel(guild.id, channel.id, 'MESSAGE_CREATE', message);
+        await events.toChannel(guild.id, channel.id, 'MESSAGE_CREATE', message);
       } else {
         await globalUtils.pingPrivateChannel(channel);
-        await dispatcher.dispatchEventInPrivateChannel(channel.id, 'MESSAGE_CREATE', message);
+        await events.toPrivateChannel(channel.id, 'MESSAGE_CREATE', message);
       }
 
       if (!(await MessageService.acknowledgeMessage(account.id, channel.id, message.id, 0))) {
