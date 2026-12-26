@@ -31,6 +31,10 @@ import { AdminSettingsUpdateRequest } from '../types/requests/adminSettingsUpdat
 import { StaffCreateRequest, StaffUpdateRequest } from '../types/requests/staffCreateRequest.ts';
 import { type StaffAuditLogEntry } from '../types/staff.ts';
 import type { User } from '../types/user.ts';
+import {
+  AccountDeletionResult,
+  AccountDeletionService,
+} from './services/accountDeletionService.ts';
 import { guildInclude, GuildService } from './services/guildService.ts';
 
 /**
@@ -936,13 +940,7 @@ router.post(
       }
 
       if (user.bot) {
-        await prisma.$transaction([
-          prisma.bot.deleteMany({ where: { id: req.params.userid as string } }),
-          prisma.application.deleteMany({ where: { id: req.params.userid as string } }),
-          prisma.user.deleteMany({ where: { id: req.params.userid as string, bot: true } }),
-        ]);
-
-        await events.logout(req.params.userid as string);
+        await AccountDeletionService.deleteBot(req.params.userid as string);
 
         return res.status(204).send();
       }
@@ -955,11 +953,19 @@ router.post(
           return false;
         } // Safety net
 
-        await prisma.user.delete({
-          where: {
-            id: req.params.userid as string,
-          },
-        }); //figure out messages
+        const result = await AccountDeletionService.deleteAccount(req.params.userid as string, {
+          transferOwnedGuilds: true,
+        });
+
+        if (result === AccountDeletionResult.NotFound) {
+          return res.status(404).json(errors.response_404.UNKNOWN_USER);
+        }
+
+        if (result !== AccountDeletionResult.Deleted) {
+          return res
+            .status(400)
+            .json({ code: 400, message: `Cannot delete this account (${result}).` });
+        }
 
         const audit_log = req.staff_details.audit_log;
         const moderation_id = generate();
@@ -986,8 +992,6 @@ router.post(
             audit_log: audit_log as unknown as InputJsonValue,
           },
         });
-
-        await events.logout(req.params.userid as string);
 
         return res.status(200).json(audit_entry);
       } catch (error) {

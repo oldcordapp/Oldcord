@@ -2,9 +2,9 @@
 /* eslint-disable @typescript-eslint/no-unsafe-enum-assignment */
 /* eslint-disable @typescript-eslint/no-unsafe-enum-comparison */
 
+import { events } from '../../bus/publish.ts';
 import type { Channel as PrismaChannel, Prisma } from '../../generated/prisma/client/client.ts';
 import type { InputJsonValue } from '../../generated/prisma/client/internal/prismaNamespace.ts';
-import dispatcher from '../../helpers/dispatcher.ts';
 import globalUtils, { parseMentions } from '../../helpers/globalutils.ts';
 import { logText } from '../../helpers/logger.ts';
 import { generate } from '../../helpers/snowflake.ts';
@@ -99,6 +99,13 @@ export const ChannelService = {
           privChannel.name = groupInfo.name;
           privChannel.owner_id = groupInfo.owner_id;
           privChannel.recipients = rawAccounts.map((u) => globalUtils.miniUserObject(u as Account));
+
+          // An owner that no longer exists (or left) makes clients misbehave: show the first member instead.
+          const [firstRecipient] = privChannel.recipients;
+
+          if (firstRecipient && !privChannel.recipients.some((r) => r.id === groupInfo.owner_id)) {
+            privChannel.owner_id = firstRecipient.id;
+          }
         }
       }
 
@@ -609,7 +616,7 @@ export const ChannelService = {
         },
       });
 
-      await dispatcher.dispatchEventTo(userId, 'CHANNEL_DELETE', {
+      await events.toUser(userId, 'CHANNEL_DELETE', {
         id: channelId,
         guild_id: null,
       });

@@ -8,6 +8,7 @@ import type { Session } from '../types/session.ts';
 import { handleMembersSync } from './lazyRequest.js';
 import { logText } from './logger.ts';
 import permissions, { type PermissionKey } from './permissions.ts';
+import { getPrivateChannelRecipientIds } from './privateChannelRecipients.ts';
 
 type MutablePresence = Presence & {
   nick?: string | null;
@@ -295,15 +296,13 @@ const dispatcher = {
     type: string,
     payload: unknown,
   ): Promise<boolean> => {
-    const channel = await prisma.channel.findUnique({
-      where: { id: channel_id },
-      select: { recipients: { select: { id: true } } },
-    });
+    // From dm_channels / group_channels: the channels.recipients relation is never filled.
+    const recipientIds = await getPrivateChannelRecipientIds(channel_id);
 
-    if (!channel?.recipients) return false;
+    if (recipientIds.length === 0) return false;
 
-    for (const recipient of channel.recipients) {
-      const uSessions = ctx.userSessions.get(recipient.id);
+    for (const recipientId of recipientIds) {
+      const uSessions = ctx.userSessions.get(recipientId);
 
       if (!uSessions || uSessions.length === 0) continue;
 

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import ctx from '../context.ts';
 import type { PermissionKey } from '../helpers/permissions.ts';
-import { prisma } from '../prisma.ts';
+import { getPrivateChannelRecipientIds } from '../helpers/privateChannelRecipients.ts';
 import { type Audience, type BusEvent, CONTROL, subjects, type Variant } from './types.ts';
 
 /**
@@ -65,19 +65,10 @@ export const events = {
     data: unknown,
     variant?: Variant,
   ): Promise<void> {
-    const channel = await prisma.channel.findUnique({
-      where: { id: channelId },
-      select: { recipients: { select: { id: true } } },
-    });
+    // From dm_channels / group_channels: the channels.recipients relation is never filled.
+    const recipientIds = await getPrivateChannelRecipientIds(channelId);
 
-    if (!channel?.recipients) return;
-
-    await events.toUsers(
-      channel.recipients.map((r) => r.id),
-      type,
-      data,
-      variant,
-    );
+    await events.toUsers(recipientIds, type, data, variant);
   },
 };
 

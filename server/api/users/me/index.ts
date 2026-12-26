@@ -22,6 +22,10 @@ import { mkdirSync, writeFileSync } from 'fs';
 import { totp } from 'speakeasy';
 import { z } from 'zod';
 
+import {
+  AccountDeletionResult,
+  AccountDeletionService,
+} from '../../../api/services/accountDeletionService.ts';
 import { AccountService } from '../../../api/services/accountService.ts';
 import { MessageService } from '../../../api/services/messageService.ts';
 import { events } from '../../../bus/publish.ts';
@@ -758,13 +762,27 @@ router.post('/delete', validateBody(DisableDeleteRequest), async (req: Request, 
       return res.status(400).json(errors.response_400.INVALID_PASSWORD);
     }
 
-    await events.logout(dbPassword.id);
-
-    await prisma.user.delete({
-      where: {
-        token: req.headers.authorization,
-      },
+    const result = await AccountDeletionService.deleteAccount(dbPassword.id, {
+      transferOwnedGuilds: false,
     });
+
+    if (result === AccountDeletionResult.OwnsGuilds) {
+      return res.status(400).json({
+        code: 400,
+        message: 'You must transfer ownership of any owned servers before deleting your account.',
+      });
+    }
+
+    if (result === AccountDeletionResult.IsStaff) {
+      return res.status(403).json({
+        code: 403,
+        message: 'Staff accounts must be removed from staff before they can be deleted.',
+      });
+    }
+
+    if (result !== AccountDeletionResult.Deleted) {
+      return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+    }
 
     return res.status(204).send();
   } catch (error) {
