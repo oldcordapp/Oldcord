@@ -1,6 +1,6 @@
 import { type Request, type Response, Router } from 'express';
 
-import dispatcher from '../helpers/dispatcher.ts';
+import { events } from '../bus/publish.ts';
 import errors from '../helpers/errors.ts';
 import { logText } from '../helpers/logger.ts';
 import {
@@ -69,18 +69,8 @@ router.delete(
 
       // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
       if (guild)
-        await dispatcher.dispatchEventInChannel(
-          req.guild.id,
-          channel.id,
-          'MESSAGE_REACTION_REMOVE',
-          payload,
-        );
-      else
-        await dispatcher.dispatchEventInPrivateChannel(
-          channel.id,
-          'MESSAGE_REACTION_REMOVE',
-          payload,
-        );
+        await events.toChannel(req.guild.id, channel.id, 'MESSAGE_REACTION_REMOVE', payload);
+      else await events.toPrivateChannel(channel.id, 'MESSAGE_REACTION_REMOVE', payload);
 
       return res.status(204).send();
     } catch (error) {
@@ -148,18 +138,8 @@ router.delete(
 
       // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
       if (guild)
-        await dispatcher.dispatchEventInChannel(
-          req.guild.id,
-          channel.id,
-          'MESSAGE_REACTION_REMOVE',
-          payload,
-        );
-      else
-        await dispatcher.dispatchEventInPrivateChannel(
-          channel.id,
-          'MESSAGE_REACTION_REMOVE',
-          payload,
-        );
+        await events.toChannel(req.guild.id, channel.id, 'MESSAGE_REACTION_REMOVE', payload);
+      else await events.toPrivateChannel(channel.id, 'MESSAGE_REACTION_REMOVE', payload);
 
       return res.status(204).send();
     } catch (error) {
@@ -248,15 +228,8 @@ router.put(
       };
 
       // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-      if (guild)
-        await dispatcher.dispatchEventInChannel(
-          req.guild.id,
-          channel.id,
-          'MESSAGE_REACTION_ADD',
-          payload,
-        );
-      else
-        await dispatcher.dispatchEventInPrivateChannel(channel.id, 'MESSAGE_REACTION_ADD', payload);
+      if (guild) await events.toChannel(req.guild.id, channel.id, 'MESSAGE_REACTION_ADD', payload);
+      else await events.toPrivateChannel(channel.id, 'MESSAGE_REACTION_ADD', payload);
 
       return res.status(204).send();
     } catch (error) {

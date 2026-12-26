@@ -17,7 +17,6 @@ import { join } from 'node:path';
 import { events } from '../bus/publish.ts';
 import ctx from '../context.ts';
 import type { InputJsonValue } from '../generated/prisma/client/internal/prismaNamespace.ts';
-import dispatcher from '../helpers/dispatcher.ts';
 import errors from '../helpers/errors.ts';
 import globalUtils from '../helpers/globalutils.ts';
 import { deconstruct, generate } from '../helpers/snowflake.ts';
@@ -31,10 +30,7 @@ import { AdminSettingsUpdateRequest } from '../types/requests/adminSettingsUpdat
 import { StaffCreateRequest, StaffUpdateRequest } from '../types/requests/staffCreateRequest.ts';
 import { type StaffAuditLogEntry } from '../types/staff.ts';
 import type { User } from '../types/user.ts';
-import {
-  AccountDeletionResult,
-  AccountDeletionService,
-} from './services/accountDeletionService.ts';
+import { AccountDeletionResult, AccountService } from './services/accountService.ts';
 import { guildInclude, GuildService } from './services/guildService.ts';
 
 /**
@@ -342,7 +338,7 @@ router.delete('/guilds/:guildid', staffAccessMiddleware(3), async (req: Request,
       return res.status(400).json(errors.response_404.UNKNOWN_GUILD);
     }
 
-    await dispatcher.dispatchEventInGuild(guildid as string, 'GUILD_DELETE', {
+    await events.toGuild(guildid as string, 'GUILD_DELETE', {
       id: guildid,
     }); //Since dispatch event in guild gets the guild, we need to call the event before we delete it for real
 
@@ -900,7 +896,7 @@ router.delete(
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
       }
 
-      await dispatcher.dispatchEventInGuild(guildRet.id, 'MESSAGE_DELETE', {
+      await events.toGuild(guildRet.id, 'MESSAGE_DELETE', {
         id: deletedMsg.message_id,
         guild_id: deletedMsg.guild_id,
         channel_id: deletedMsg.channel_id,
@@ -940,7 +936,7 @@ router.post(
       }
 
       if (user.bot) {
-        await AccountDeletionService.deleteBot(req.params.userid as string);
+        await AccountService.deleteBot(req.params.userid as string);
 
         return res.status(204).send();
       }
@@ -953,7 +949,7 @@ router.post(
           return false;
         } // Safety net
 
-        const result = await AccountDeletionService.deleteAccount(req.params.userid as string, {
+        const result = await AccountService.deleteAccount(req.params.userid as string, {
           transferOwnedGuilds: true,
         });
 

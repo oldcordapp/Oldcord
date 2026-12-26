@@ -1,8 +1,8 @@
 import type WebSocket from 'ws';
 
 import { ChannelService } from '../api/services/channelService.ts';
+import { events } from '../bus/publish.ts';
 import ctx from '../context.ts';
-import dispatcher from '../helpers/dispatcher.ts';
 import globalUtils from '../helpers/globalutils.ts';
 import lazyRequest from '../helpers/lazyRequest.ts';
 import { logText } from '../helpers/logger.ts';
@@ -321,7 +321,7 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
 
       // Dispatch event appropriately depending on whether it's a guild or DM channel
       if (guild_id) {
-        await dispatcher.dispatchEventInGuild(guild_id, 'VOICE_STATE_UPDATE', {
+        await events.toGuild(guild_id, 'VOICE_STATE_UPDATE', {
           channel_id: null,
           guild_id: guild_id,
           user_id: user_id,
@@ -335,7 +335,7 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
         });
       } else {
         // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-        await dispatcher.dispatchEventInPrivateChannel(channel_id!, 'VOICE_STATE_UPDATE', {
+        await events.toPrivateChannel(channel_id!, 'VOICE_STATE_UPDATE', {
           channel_id: null,
           guild_id: null,
           user_id: user_id,
@@ -492,13 +492,9 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
     };
 
     if (guild_id) {
-      await dispatcher.dispatchEventInGuild(guild_id, 'VOICE_STATE_UPDATE', voiceStatePayload);
+      await events.toGuild(guild_id, 'VOICE_STATE_UPDATE', voiceStatePayload);
     } else {
-      await dispatcher.dispatchEventInPrivateChannel(
-        channel_id,
-        'VOICE_STATE_UPDATE',
-        voiceStatePayload,
-      );
+      await events.toPrivateChannel(channel_id, 'VOICE_STATE_UPDATE', voiceStatePayload);
     }
   }
 

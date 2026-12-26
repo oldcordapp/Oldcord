@@ -1,6 +1,6 @@
 import { type Request, type Response, Router } from 'express';
 
-import dispatcher from '../../helpers/dispatcher.ts';
+import { events } from '../../bus/publish.ts';
 import errors from '../../helpers/errors.ts';
 import globalUtils from '../../helpers/globalutils.ts';
 import { logText } from '../../helpers/logger.ts';
@@ -62,13 +62,13 @@ router.delete('/:userid', userMiddleware, async (req: Request, res: Response) =>
       return res.status(404).json(errors.response_404.UNKNOWN_USER); //relationship was not found, is this the correct response?
     }
 
-    await dispatcher.dispatchEventTo(account.id, 'RELATIONSHIP_REMOVE', {
+    await events.toUser(account.id, 'RELATIONSHIP_REMOVE', {
       id: relationship.id,
     });
 
     if (relationship.type != RelationshipType.BLOCKED) {
       //the only case where a user other than the requester receives an event
-      await dispatcher.dispatchEventTo(relationship.id, 'RELATIONSHIP_REMOVE', {
+      await events.toUser(relationship.id, 'RELATIONSHIP_REMOVE', {
         id: account.id,
       });
     }
@@ -113,11 +113,11 @@ router.put(
       if (bodyType === RelationshipType.BLOCKED) {
         if (relationship?.type === RelationshipType.FRIEND) {
           await RelationshipService.modifyRelationship(account.id, user.id, RelationshipType.NONE);
-          await dispatcher.dispatchEventTo(user.id, 'RELATIONSHIP_REMOVE', { id: account.id });
+          await events.toUser(user.id, 'RELATIONSHIP_REMOVE', { id: account.id });
         }
 
         await RelationshipService.addRelationship(account.id, user.id, RelationshipType.BLOCKED);
-        await dispatcher.dispatchEventTo(account.id, 'RELATIONSHIP_ADD', {
+        await events.toUser(account.id, 'RELATIONSHIP_ADD', {
           id: user.id,
           type: RelationshipType.BLOCKED,
           user: globalUtils.miniUserObject(user),
@@ -129,13 +129,13 @@ router.put(
       if (relationship?.type === RelationshipType.INCOMING_FR) {
         await RelationshipService.modifyRelationship(account.id, user.id, RelationshipType.FRIEND);
 
-        await dispatcher.dispatchEventTo(account.id, 'RELATIONSHIP_ADD', {
+        await events.toUser(account.id, 'RELATIONSHIP_ADD', {
           id: user.id,
           type: RelationshipType.FRIEND,
           user: globalUtils.miniUserObject(user),
         });
 
-        await dispatcher.dispatchEventTo(user.id, 'RELATIONSHIP_ADD', {
+        await events.toUser(user.id, 'RELATIONSHIP_ADD', {
           id: account.id,
           type: RelationshipType.FRIEND,
           user: globalUtils.miniUserObject(account),

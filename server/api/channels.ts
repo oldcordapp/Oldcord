@@ -3,8 +3,8 @@ import type { NextFunction, Request, Response } from 'express';
 import { Router } from 'express';
 import type { ZodType } from 'zod';
 
+import { events } from '../bus/publish.ts';
 import ctx from '../context.ts';
-import dispatcher from '../helpers/dispatcher.ts';
 import errors from '../helpers/errors.ts';
 import globalUtils from '../helpers/globalutils.ts';
 import lazyRequest from '../helpers/lazyRequest.ts';
@@ -20,7 +20,6 @@ import {
   validateBody,
 } from '../helpers/middlewares.ts';
 import permissions from '../helpers/permissions.ts';
-import Session from '../helpers/session.ts';
 import { prisma } from '../prisma.ts';
 import { AuditLogActionType, type AuditLogChange } from '../types/auditlog.ts';
 import { type Channel, ChannelType } from '../types/channel.ts';
@@ -49,11 +48,6 @@ const auditReason = (req: Request) =>
   (req.headers['x-audit-log-reason'] as string | undefined) ?? null;
 const channelType = (req: Request): number => Number(req.channel.type);
 const isGroupDm = (req: Request) => channelType(req) === ChannelType.GROUPDM;
-
-const personalizedFor = (channel: Channel) =>
-  function (this: Session) {
-    return globalUtils.personalizeChannelObject(this.socket, channel);
-  };
 
 const validateWithNameLimit =
   (build: (limit: { min: number; max: number }) => ZodType) =>
@@ -102,12 +96,12 @@ router.post(
       };
 
       if (channel.guild_id) {
-        await dispatcher.dispatchEventInChannel(req.guild.id, channel.id, 'TYPING_START', {
+        await events.toChannel(req.guild.id, channel.id, 'TYPING_START', {
           ...base,
           member: req.member,
         });
       } else {
-        await dispatcher.dispatchEventInPrivateChannel(channel.id, 'TYPING_START', {
+        await events.toPrivateChannel(channel.id, 'TYPING_START', {
           ...base,
           member: {
             joined_at: new Date().toISOString(),
@@ -189,11 +183,7 @@ router.patch(
       }
 
       if (groupDm) {
-        await dispatcher.dispatchEventInPrivateChannel(
-          outcome.id,
-          'CHANNEL_UPDATE',
-          personalizedFor(outcome),
-        );
+        await events.toPrivateChannel(outcome.id, 'CHANNEL_UPDATE', outcome, 'personalizeChannel');
 
         // "<user> changed the channel name: <name>" / "<user> changed the channel icon."
         const systemMessages: [MessageType, unknown[]][] = [];
@@ -210,7 +200,7 @@ router.patch(
           const message = await MessageService.createSystemMessage(null, channel.id, type, props);
 
           if (message) {
-            await dispatcher.dispatchEventInPrivateChannel(channel.id, 'MESSAGE_CREATE', message);
+            await events.toPrivateChannel(channel.id, 'MESSAGE_CREATE', message);
           }
         }
 
@@ -244,12 +234,13 @@ router.patch(
         : { ...updated, type: channelType(req) === ChannelType.VOICE ? 'voice' : 'text' };
 
       if (channel.guild_id) {
-        await dispatcher.dispatchEventToAllPerms(
+        await events.toPermission(
           channel.guild_id,
           channel.id,
           'READ_MESSAGES',
           'CHANNEL_UPDATE',
-          personalizedFor(updated),
+          updated,
+          'personalizeChannel',
         );
       }
 
@@ -336,7 +327,7 @@ router.post(
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
       }
 
-      await dispatcher.dispatchEventInPrivateChannel(channel.id, 'MESSAGE_CREATE', call_msg);
+      await events.toPrivateChannel(channel.id, 'MESSAGE_CREATE', call_msg);
 
       const otherRecipients = (channel.recipients ?? []).filter((user) => user.id !== actor.id);
 
@@ -352,7 +343,7 @@ router.post(
       };
 
       await Promise.all(
-        otherRecipients.map((r) => dispatcher.dispatchEventTo(r.id, 'CALL_CREATE', ringPayload)),
+        otherRecipients.map((r) => events.toUser(r.id, 'CALL_CREATE', ringPayload)),
       );
 
       return res.status(204).send();
@@ -373,7 +364,7 @@ router.post(
 
       await Promise.all(
         (channel.recipients ?? []).map((r) =>
-          dispatcher.dispatchEventTo(r.id, 'CALL_DELETE', {
+          events.toUser(r.id, 'CALL_DELETE', {
             channel_id: channel.id,
           }),
         ),
@@ -629,11 +620,13 @@ router.put(
         );
       }
 
-      await dispatcher.dispatchEventInChannel(guild.id, channel.id, 'CHANNEL_UPDATE', (session) =>
-        globalUtils.personalizeChannelObject(session.socket, {
-          ...channel,
-          permission_overwrites: updatedOverwrites,
-        }),
+      await events.toChannel(
+        guild.id,
+        channel.id,
+        'CHANNEL_UPDATE',
+        { ...channel, permission_overwrites: updatedOverwrites },
+        'READ_MESSAGES',
+        'personalizeChannel',
       );
       await lazyRequest.syncMemberList(guild.id, req.account.id); //do this just in case they deny/allow everyone to view a previously locked off/just unlocked channel
 
@@ -690,7 +683,7 @@ router.delete(
         { id: deleted.id, type: typeInt.toString(), ...(role && { role_name: role.name }) },
       );
 
-      await dispatcher.dispatchEventInChannel(req.guild.id, channel.id, 'CHANNEL_UPDATE', {
+      await events.toChannel(req.guild.id, channel.id, 'CHANNEL_UPDATE', {
         ...channel,
         permission_overwrites: remaining,
         type: req.channel_types_are_ints
@@ -780,7 +773,7 @@ router.put(
           [sender, recipient],
         );
 
-        await dispatcher.dispatchEventInPrivateChannel(group.id, 'MESSAGE_CREATE', add_msg);
+        await events.toPrivateChannel(group.id, 'MESSAGE_CREATE', add_msg);
 
         return res.status(204).send();
       }
@@ -796,10 +789,11 @@ router.put(
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
       }
 
-      await dispatcher.dispatchEventInPrivateChannel(
+      await events.toPrivateChannel(
         channel.id,
         'CHANNEL_UPDATE',
-        personalizedFor({ ...channel, recipients }),
+        { ...channel, recipients },
+        'personalizeChannel',
       );
 
       await globalUtils.pingPrivateChannelUser(channel.id, recipient.id);
@@ -811,7 +805,7 @@ router.put(
         [sender, recipient],
       );
 
-      await dispatcher.dispatchEventInPrivateChannel(channel.id, 'MESSAGE_CREATE', add_msg);
+      await events.toPrivateChannel(channel.id, 'MESSAGE_CREATE', add_msg);
 
       return res.status(204).send();
     } catch (error) {
@@ -869,10 +863,11 @@ router.delete(
       await ChannelService.closePrivateChannel(recipient.id, channel.id);
 
       //Notify everyone else
-      await dispatcher.dispatchEventInPrivateChannel(
+      await events.toPrivateChannel(
         channel.id,
         'CHANNEL_UPDATE',
-        personalizedFor({ ...channel, recipients }),
+        { ...channel, recipients },
+        'personalizeChannel',
       );
 
       const remove_msg = await MessageService.createSystemMessage(
@@ -882,7 +877,7 @@ router.delete(
         [sender, recipient],
       );
 
-      await dispatcher.dispatchEventInPrivateChannel(channel.id, 'MESSAGE_CREATE', remove_msg);
+      await events.toPrivateChannel(channel.id, 'MESSAGE_CREATE', remove_msg);
 
       return res.status(204).send();
     } catch (error) {
@@ -938,10 +933,11 @@ router.delete(
             return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
           }
 
-          await dispatcher.dispatchEventInPrivateChannel(
+          await events.toPrivateChannel(
             channel.id,
             'CHANNEL_UPDATE',
-            personalizedFor(updated),
+            updated,
+            'personalizeChannel',
           );
         }
 
@@ -977,7 +973,7 @@ router.delete(
       }
 
       // dispatched before the delete, because the per-member permission lookup needs the channel to exist
-      await dispatcher.dispatchEventInChannel(guild.id, channel.id, 'CHANNEL_DELETE', {
+      await events.toChannel(guild.id, channel.id, 'CHANNEL_DELETE', {
         id: channel.id,
         guild_id: channel.guild_id,
       });

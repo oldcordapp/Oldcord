@@ -1,6 +1,6 @@
 import { Router } from 'express';
 
-import dispatcher from '../helpers/dispatcher.ts';
+import { events } from '../bus/publish.ts';
 import globalUtils from '../helpers/globalutils.ts';
 import { logText } from '../helpers/logger.ts';
 import {
@@ -18,6 +18,7 @@ import { prisma } from '../prisma.ts';
 import { AuditLogActionType } from '../types/auditlog.ts';
 import type { User } from '../types/user.ts';
 import { AuditLogService } from './services/auditLogService.ts';
+import { GuildService } from './services/guildService.ts';
 
 //to-do move to use a service
 
@@ -88,18 +89,22 @@ router.put(
         {},
       );
 
-      await dispatcher.dispatchEventTo(member.user.id, 'GUILD_DELETE', {
+      if (!(await GuildService.leave(member.user.id, req.guild.id))) {
+        return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+      }
+
+      await events.toUser(member.user.id, 'GUILD_DELETE', {
         id: req.params.guildid,
       });
 
-      await dispatcher.dispatchEventInGuild(req.guild.id, 'GUILD_MEMBER_REMOVE', {
+      await events.toGuild(req.guild.id, 'GUILD_MEMBER_REMOVE', {
         type: 'ban',
         moderator: globalUtils.miniUserObject(sender),
         user: globalUtils.miniUserObject(member.user),
         guild_id: String(req.params.guildid),
       });
 
-      await lazyRequest.syncMemberList(req.guild.id, sender.id);
+      await lazyRequest.syncMemberList(req.guild.id, member.user.id);
 
       if (req.query['delete-message-days']) {
         let deleteMessageDays = parseInt(req.query['delete-message-days'] as string);
@@ -132,23 +137,18 @@ router.put(
                 .catch(() => null);
 
               if (deleteResult) {
-                await dispatcher.dispatchEventInChannel(
-                  req.guild.id,
-                  message.channel_id,
-                  'MESSAGE_DELETE',
-                  {
-                    id: message.message_id,
-                    guild_id: req.params.guildid,
-                    channel_id: message.channel_id,
-                  },
-                );
+                await events.toChannel(req.guild.id, message.channel_id, 'MESSAGE_DELETE', {
+                  id: message.message_id,
+                  guild_id: req.params.guildid,
+                  channel_id: message.channel_id,
+                });
               }
             }
           }
         }
       }
 
-      await dispatcher.dispatchEventToAllPerms(
+      await events.toPermission(
         req.params.guildid as string,
         null,
         'BAN_MEMBERS',
@@ -218,7 +218,7 @@ router.delete(
         {},
       );
 
-      await dispatcher.dispatchEventToAllPerms(
+      await events.toPermission(
         req.params.guildid as string,
         null,
         'BAN_MEMBERS',

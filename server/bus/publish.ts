@@ -1,23 +1,17 @@
 import { randomUUID } from 'node:crypto';
 
+import { ChannelService } from '../api/services/channelService.ts';
 import ctx from '../context.ts';
 import type { PermissionKey } from '../helpers/permissions.ts';
-import { getPrivateChannelRecipientIds } from '../helpers/privateChannelRecipients.ts';
+import { prisma } from '../prisma.ts';
+import { RelationshipType } from '../types/relationship.ts';
 import { type Audience, type BusEvent, CONTROL, subjects, type Variant } from './types.ts';
 
-/**
- * What REST handlers and the gateway call to send an event.
- * Same idea as dispatcher.ts, but publishing to the bus instead of looping
- * over sessions. The node that publishes doesn't need to know where recipients
- * are connected.
- */
 export const events = {
-  /** Every session of one user. */
   toUser(userId: string, type: string, data: unknown, variant?: Variant): Promise<void> {
     return publish(subjects.user(userId), { kind: 'user', userId }, type, data, variant);
   },
 
-  /** Every session of each listed user. One event per user, so nobody gets it twice. */
   async toUsers(
     userIds: Iterable<string>,
     type: string,
@@ -27,12 +21,10 @@ export const events = {
     await Promise.all([...new Set(userIds)].map((id) => events.toUser(id, type, data, variant)));
   },
 
-  /** Every member of a guild. */
   toGuild(guildId: string, type: string, data: unknown, variant?: Variant): Promise<void> {
     return publish(subjects.guild(guildId), { kind: 'guild', guildId }, type, data, variant);
   },
 
-  /** Guild members who have `permission` in the channel (READ_MESSAGES by default). */
   toChannel(
     guildId: string,
     channelId: string,
@@ -50,25 +42,59 @@ export const events = {
     );
   },
 
-  /** Close every session this user has, on every node. */
-  logout(userId: string): Promise<void> {
-    return publish(subjects.user(userId), { kind: 'user', userId }, CONTROL.LOGOUT, null);
+  toPermission(
+    guildId: string,
+    channelId: string | null,
+    permission: PermissionKey,
+    type: string,
+    data: unknown,
+    variant?: Variant,
+  ): Promise<void> {
+    return publish(
+      subjects.guild(guildId),
+      { kind: 'permission', guildId, channelId, permission },
+      type,
+      data,
+      variant,
+    );
   },
 
-  /**
-   * DM / group DM recipients. The recipient lookup happens once, here on the
-   * publishing node, then it's a plain per-user publish.
-   */
+  async toFriends(userId: string, type: string, data: unknown, variant?: Variant): Promise<void> {
+    const rows = await prisma.relationship.findMany({
+      where: {
+        type: RelationshipType.FRIEND,
+        OR: [{ user_id_1: userId }, { user_id_2: userId }],
+      },
+      select: { user_id_1: true, user_id_2: true },
+    });
+
+    await events.toUsers(
+      rows.map((r) => (r.user_id_1 === userId ? r.user_id_2 : r.user_id_1)),
+      type,
+      data,
+      variant,
+    );
+  },
+
   async toPrivateChannel(
     channelId: string,
     type: string,
     data: unknown,
     variant?: Variant,
   ): Promise<void> {
-    // From dm_channels / group_channels: the channels.recipients relation is never filled.
-    const recipientIds = await getPrivateChannelRecipientIds(channelId);
+    const recipientIds = await ChannelService.getPrivateChannelRecipientIds(channelId);
 
     await events.toUsers(recipientIds, type, data, variant);
+  },
+
+  logout(userId: string): Promise<void> {
+    return publish(subjects.user(userId), { kind: 'user', userId }, CONTROL.LOGOUT, null);
+  },
+
+  syncMemberList(guildId: string, userId: string): Promise<void> {
+    return publish(subjects.guild(guildId), { kind: 'guild', guildId }, CONTROL.SYNC_MEMBER_LIST, {
+      userId,
+    });
   },
 };
 
@@ -79,15 +105,13 @@ function publish(
   data: unknown,
   variant?: Variant,
 ): Promise<void> {
-  // Functions can't be serialized, so on a network bus they'd silently arrive as nothing.
-  // Fail loudly here instead, on LocalBus too.
   if (typeof data === 'function') {
     return Promise.reject(
       new TypeError(`${type}: payload functions can't go on the bus, use a variant instead`),
     );
   }
 
-  if (!ctx.bus) return Promise.resolve(); // bus not started (e.g. scripts)
+  if (!ctx.bus) return Promise.resolve();
 
   const event: BusEvent = {
     id: randomUUID(),

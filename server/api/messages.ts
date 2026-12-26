@@ -11,7 +11,6 @@ import type { ZodType } from 'zod';
 
 import { events } from '../bus/publish.ts';
 import ctx from '../context.ts';
-import dispatcher from '../helpers/dispatcher.ts';
 import type { EmbedObject } from '../helpers/embedder.ts';
 import errors from '../helpers/errors.ts';
 import globalUtils, { normalizeChannelType } from '../helpers/globalutils.ts';
@@ -716,7 +715,7 @@ router.post(
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
       }
 
-      await dispatcher.dispatchEventTo(account.id, 'MESSAGE_ACK', {
+      await events.toUser(account.id, 'MESSAGE_ACK', {
         channel_id: channel.id,
         message_id: message.id,
         manual: false, //This is for if someone clicks mark as read
@@ -787,14 +786,9 @@ router.delete(
       const payload = { id: message.id, guild_id: channel.guild_id, channel_id: channel.id };
 
       if (channel.recipients) {
-        await dispatcher.dispatchEventInPrivateChannel(channel.id, 'MESSAGE_DELETE', payload);
+        await events.toPrivateChannel(channel.id, 'MESSAGE_DELETE', payload);
       } else {
-        await dispatcher.dispatchEventInChannel(
-          req.guild.id,
-          channel.id,
-          'MESSAGE_DELETE',
-          payload,
-        );
+        await events.toChannel(req.guild.id, channel.id, 'MESSAGE_DELETE', payload);
       }
 
       return res.status(204).send();
@@ -844,9 +838,9 @@ router.patch(
       }
 
       if (channel.recipients) {
-        await dispatcher.dispatchEventInPrivateChannel(channel.id, 'MESSAGE_UPDATE', update);
+        await events.toPrivateChannel(channel.id, 'MESSAGE_UPDATE', update);
       } else {
-        await dispatcher.dispatchEventInChannel(req.guild.id, channel.id, 'MESSAGE_UPDATE', update);
+        await events.toChannel(req.guild.id, channel.id, 'MESSAGE_UPDATE', update);
       }
 
       return res.status(200).json(update);
@@ -915,7 +909,7 @@ router.post(
         );
       }
 
-      await dispatcher.dispatchEventInGuild(channel.guild_id, 'MESSAGE_DELETE_BULK', {
+      await events.toGuild(channel.guild_id, 'MESSAGE_DELETE_BULK', {
         ids: deletedIds,
         channel_id: channel.id,
         guild_id: channel.guild_id,
@@ -950,7 +944,7 @@ router.post(
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
       }
 
-      await dispatcher.dispatchEventTo(account.id, 'MESSAGE_ACK', {
+      await events.toUser(account.id, 'MESSAGE_ACK', {
         channel_id: channel.id,
         message_id: message.id,
         manual, //This is for if someone clicks mark as read

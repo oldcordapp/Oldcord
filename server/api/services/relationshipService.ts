@@ -1,5 +1,4 @@
 import { events } from '../../bus/publish.ts';
-import dispatcher from '../../helpers/dispatcher.ts';
 import globalUtils from '../../helpers/globalutils.ts';
 import { logText } from '../../helpers/logger.ts';
 import { prisma } from '../../prisma.ts';
@@ -188,12 +187,12 @@ export const RelationshipService = {
     const miniTarget = globalUtils.miniUserObject(target as unknown as Account);
 
     await Promise.all([
-      dispatcher.dispatchEventTo(accountId, 'RELATIONSHIP_ADD', {
+      events.toUser(accountId, 'RELATIONSHIP_ADD', {
         id: target.id,
         type: RelationshipType.OUTGOING_FR,
         user: miniTarget,
       }),
-      dispatcher.dispatchEventTo(targetId, 'RELATIONSHIP_ADD', {
+      events.toUser(targetId, 'RELATIONSHIP_ADD', {
         id: account.id,
         type: RelationshipType.INCOMING_FR,
         user: miniAccount,

@@ -22,11 +22,7 @@ import { mkdirSync, writeFileSync } from 'fs';
 import { totp } from 'speakeasy';
 import { z } from 'zod';
 
-import {
-  AccountDeletionResult,
-  AccountDeletionService,
-} from '../../../api/services/accountDeletionService.ts';
-import { AccountService } from '../../../api/services/accountService.ts';
+import { AccountDeletionResult, AccountService } from '../../../api/services/accountService.ts';
 import { MessageService } from '../../../api/services/messageService.ts';
 import { events } from '../../../bus/publish.ts';
 import ctx from '../../../context.ts';
@@ -762,7 +758,7 @@ router.post('/delete', validateBody(DisableDeleteRequest), async (req: Request, 
       return res.status(400).json(errors.response_400.INVALID_PASSWORD);
     }
 
-    const result = await AccountDeletionService.deleteAccount(dbPassword.id, {
+    const result = await AccountService.deleteAccount(dbPassword.id, {
       transferOwnedGuilds: false,
     });
 

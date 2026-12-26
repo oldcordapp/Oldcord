@@ -3,6 +3,7 @@ import type { WebSocket } from 'ws';
 
 import { PUBLIC_USER_SELECT } from '../api/services/accountService.ts';
 import { GuildService } from '../api/services/guildService.ts';
+import { events } from '../bus/publish.ts';
 import ctx from '../context.ts';
 import type {
   Channel as PrismaChannel,
@@ -16,8 +17,8 @@ import type { Member } from '../types/member.ts';
 import type { Presence, StatusType } from '../types/presence.ts';
 import type { Role } from '../types/role.ts';
 import type { Session } from '../types/session.ts';
-import dispatcher from './dispatcher.ts';
 import globalUtils from './globalutils.ts';
+import { logText } from './logger.ts';
 import permissions from './permissions.ts';
 
 export interface MemberListGroup {
@@ -459,129 +460,152 @@ const lazyRequest = {
     });
   },
   syncMemberList: async (guild_id: string, user_id: string) => {
+    await events.syncMemberList(guild_id, user_id);
+  },
+  syncMemberListFor: async (guild_id: string, user_id: string, sessions: Session[]) => {
     const guild = await GuildService.getById(guild_id);
 
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
     if (!guild) return;
 
-    await dispatcher.dispatchEventInGuildToThoseSubscribedTo(
-      guild_id,
-      'GUILD_MEMBER_LIST_UPDATE',
-      async function (this: Session) {
-        // eslint-disable-next-line @typescript-eslint/no-this-alias
-        const otherSession = this;
-        const guildSubs: GuildSubscriptions | undefined =
-          otherSession.subscriptions[guild_id] ?? {};
+    const buildUpdate = async (otherSession: Session) => {
+      const guildSubs: GuildSubscriptions | undefined = otherSession.subscriptions[guild_id] ?? {};
 
-        const everyoneRole = await prisma.role.findUnique({
-          where: {
-            role_id: guild_id,
-            guild_id: guild_id,
-          },
-          select: {
-            role_id: true,
-            color: true,
-            guild_id: true,
-            hoist: true,
-            mentionable: true,
-            name: true,
-            position: true,
-            permissions: true,
-          },
-        });
+      const everyoneRole = await prisma.role.findUnique({
+        where: {
+          role_id: guild_id,
+          guild_id: guild_id,
+        },
+        select: {
+          role_id: true,
+          color: true,
+          guild_id: true,
+          hoist: true,
+          mentionable: true,
+          name: true,
+          position: true,
+          permissions: true,
+        },
+      });
 
-        if (!everyoneRole) {
-          return null;
-        }
-
-        for (const [channelId, subData] of Object.entries(guildSubs)) {
-          const channel = guild.channels.find((c) => c.id === channelId);
-
-          if (!channel) return;
-
-          const {
-            items: newItems,
-            groups,
-            count,
-          } = await lazyRequest.computeMemberList(guild_id, channelId, subData.ranges);
-
-          const listId = lazyRequest.getListId(otherSession, guild_id, channel, {
-            id: everyoneRole.role_id,
-            color: everyoneRole.color,
-            guild_id: everyoneRole.guild_id,
-            hoist: everyoneRole.hoist,
-            mentionable: everyoneRole.mentionable,
-            name: everyoneRole.name,
-            position: everyoneRole.position,
-            permissions: everyoneRole.permissions,
-          });
-          const totalOnline = groups
-            .filter((g) => g.id !== 'offline')
-            .reduce((acc, g) => acc + g.count, 0);
-
-          const ops: MemberListOp[] = [];
-
-          if (ctx.config?.instance.flags.includes('SYNC_ONLY')) {
-            for (const range of subData.ranges) {
-              ops.push({
-                op: 'SYNC',
-                range,
-                items: newItems.slice(range[0], range[1] + 1),
-              });
-            }
-          } else {
-            const oldItems: MemberListItem[] | undefined = otherSession.memberListCache[channelId];
-
-            if (oldItems.length === 0) continue;
-
-            const isTarget = (item: MemberListItem) => item.member?.user.id === user_id;
-
-            const oldIndex = oldItems.findIndex(isTarget);
-            const newIndex = newItems.findIndex(isTarget);
-
-            if (oldIndex !== newIndex) {
-              const indicesToDelete: number[] = [];
-
-              if (oldIndex !== -1) {
-                indicesToDelete.push(oldIndex);
-
-                if (oldIndex > 0 && oldItems[oldIndex - 1].group?.count === 1) {
-                  indicesToDelete.push(oldIndex - 1);
-                }
-              }
-
-              indicesToDelete
-                .sort((a: number, b: number) => b - a)
-                .forEach((idx: number) => ops.push({ op: 'DELETE', index: idx }));
-
-              if (newIndex !== -1) {
-                if (newIndex > 0 && newItems[newIndex - 1].group?.count === 1) {
-                  ops.push({ op: 'INSERT', index: newIndex - 1, item: newItems[newIndex - 1] });
-                }
-
-                ops.push({ op: 'INSERT', index: newIndex, item: newItems[newIndex] });
-              }
-            } else if (newIndex !== -1) {
-              ops.push({ op: 'UPDATE', index: newIndex, item: newItems[newIndex] });
-            }
-          }
-
-          otherSession.memberListCache[channelId] = newItems;
-
-          if (ops.length > 0) {
-            return {
-              guild_id: guild_id,
-              id: listId,
-              ops: ops,
-              groups: groups,
-              member_count: count,
-              online_count: totalOnline,
-            };
-          }
-        }
-
+      if (!everyoneRole) {
         return null;
-      },
+      }
+
+      for (const [channelId, subData] of Object.entries(guildSubs)) {
+        const channel = guild.channels.find((c) => c.id === channelId);
+
+        if (!channel) return;
+
+        const {
+          items: newItems,
+          groups,
+          count,
+        } = await lazyRequest.computeMemberList(guild_id, channelId, subData.ranges);
+
+        const listId = lazyRequest.getListId(otherSession, guild_id, channel, {
+          id: everyoneRole.role_id,
+          color: everyoneRole.color,
+          guild_id: everyoneRole.guild_id,
+          hoist: everyoneRole.hoist,
+          mentionable: everyoneRole.mentionable,
+          name: everyoneRole.name,
+          position: everyoneRole.position,
+          permissions: everyoneRole.permissions,
+        });
+        const totalOnline = groups
+          .filter((g) => g.id !== 'offline')
+          .reduce((acc, g) => acc + g.count, 0);
+
+        const ops: MemberListOp[] = [];
+
+        if (ctx.config?.instance.flags.includes('SYNC_ONLY')) {
+          for (const range of subData.ranges) {
+            ops.push({
+              op: 'SYNC',
+              range,
+              items: newItems.slice(range[0], range[1] + 1),
+            });
+          }
+        } else {
+          const oldItems: MemberListItem[] | undefined = otherSession.memberListCache[channelId];
+
+          if (oldItems.length === 0) continue;
+
+          const isTarget = (item: MemberListItem) => item.member?.user.id === user_id;
+
+          const oldIndex = oldItems.findIndex(isTarget);
+          const newIndex = newItems.findIndex(isTarget);
+
+          if (oldIndex !== newIndex) {
+            const indicesToDelete: number[] = [];
+
+            if (oldIndex !== -1) {
+              indicesToDelete.push(oldIndex);
+
+              if (oldIndex > 0 && oldItems[oldIndex - 1].group?.count === 1) {
+                indicesToDelete.push(oldIndex - 1);
+              }
+            }
+
+            indicesToDelete
+              .sort((a: number, b: number) => b - a)
+              .forEach((idx: number) => ops.push({ op: 'DELETE', index: idx }));
+
+            if (newIndex !== -1) {
+              if (newIndex > 0 && newItems[newIndex - 1].group?.count === 1) {
+                ops.push({ op: 'INSERT', index: newIndex - 1, item: newItems[newIndex - 1] });
+              }
+
+              ops.push({ op: 'INSERT', index: newIndex, item: newItems[newIndex] });
+            }
+          } else if (newIndex !== -1) {
+            ops.push({ op: 'UPDATE', index: newIndex, item: newItems[newIndex] });
+          }
+        }
+
+        otherSession.memberListCache[channelId] = newItems;
+
+        if (ops.length > 0) {
+          return {
+            guild_id: guild_id,
+            id: listId,
+            ops: ops,
+            groups: groups,
+            member_count: count,
+            online_count: totalOnline,
+          };
+        }
+      }
+
+      return null;
+    };
+
+    await Promise.all(
+      sessions.map(async (otherSession) => {
+        try {
+          const update = await buildUpdate(otherSession);
+
+          if (!update) return;
+
+          for (const channelId of Object.keys(otherSession.subscriptions[guild_id] ?? {})) {
+            const channel = guild.channels.find((c) => c.id === channelId);
+
+            if (channel) {
+              await lazyRequest.handleMembersSync(
+                otherSession,
+                channel,
+                guild_id,
+                otherSession.subscriptions[guild_id][channelId],
+              );
+            }
+          }
+
+          await otherSession.dispatch('GUILD_MEMBER_LIST_UPDATE', update);
+        } catch (err: unknown) {
+          logText(err, 'error');
+        }
+      }),
     );
   },
   fire: async (socket: WebSocket, packet: MemberListSubscribePacket) => {
@@ -640,6 +664,7 @@ export const {
   clearGuildSubscriptions,
   handleMembersSync,
   syncMemberList,
+  syncMemberListFor,
   fire,
 } = lazyRequest;
 

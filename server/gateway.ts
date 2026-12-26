@@ -5,9 +5,9 @@ import type { WebSocket } from 'ws';
 import { WebSocketServer } from 'ws';
 import zlib from 'zlib';
 
+import { events } from './bus/publish.ts';
 import ctx from './context.ts';
 import { gatewayHandlers } from './handlers/gateway.js';
-import dispatcher from './helpers/dispatcher.js';
 import globalUtils from './helpers/globalutils.js';
 import { logText } from './helpers/logger.ts';
 import { GatewayOpcode, type GatewayPayload, GatewayPayloadSchema } from './types/gateway.ts';
@@ -238,11 +238,7 @@ export class GatewayServer extends EventEmitter {
 
       myVoiceState.channel_id = null;
 
-      await dispatcher.dispatchEventInGuild(
-        socket.current_guild_id,
-        'VOICE_STATE_UPDATE',
-        myVoiceState,
-      );
+      await events.toGuild(socket.current_guild_id, 'VOICE_STATE_UPDATE', myVoiceState);
 
       voiceStates.splice(possibleIndex, 1);
     }

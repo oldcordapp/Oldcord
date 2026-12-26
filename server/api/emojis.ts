@@ -3,9 +3,9 @@ import { Router } from 'express';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'fs';
 import type { ZodType } from 'zod';
 
+import { events } from '../bus/publish.ts';
 import ctx from '../context.ts';
 import type { Prisma } from '../generated/prisma/client/client.ts';
-import dispatcher from '../helpers/dispatcher.ts';
 import errors from '../helpers/errors.ts';
 import globalUtils from '../helpers/globalutils.ts';
 import { logText } from '../helpers/logger.ts';
@@ -65,7 +65,7 @@ async function saveEmojis(guildId: string, emojis: StoredEmoji[]) {
 }
 
 async function dispatchEmojisUpdate(guildId: string, emojis: StoredEmoji[]) {
-  await dispatcher.dispatchEventInGuild(guildId, 'GUILD_EMOJIS_UPDATE', {
+  await events.toGuild(guildId, 'GUILD_EMOJIS_UPDATE', {
     guild_id: guildId,
     emojis: toClientEmojis(emojis),
     guild_hashes: {

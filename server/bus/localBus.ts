@@ -1,10 +1,6 @@
 import { logText } from '../helpers/logger.ts';
 import type { BusEvent, BusHandler, EventBus } from './types.ts';
 
-/**
- * Single-node bus: an in-process map of subject -> handlers.
- * No network, no extra service. This is what every self-hosted instance runs.
- */
 export class LocalBus implements EventBus {
   readonly kind = 'local';
 

@@ -1,8 +1,8 @@
 import type { NextFunction, Request, Response } from 'express';
 import { Router } from 'express';
 
+import { events } from '../bus/publish.ts';
 import ctx from '../context.ts';
-import dispatcher from '../helpers/dispatcher.ts';
 import errors from '../helpers/errors.ts';
 import globalUtils from '../helpers/globalutils.ts';
 import { logText } from '../helpers/logger.ts';
@@ -98,7 +98,7 @@ router.patch(
         );
       }
 
-      await dispatcher.dispatchEventInGuild(guild.id, 'GUILD_ROLE_UPDATE', {
+      await events.toGuild(guild.id, 'GUILD_ROLE_UPDATE', {
         guild_id: guild.id,
         role: updated,
       });
@@ -148,7 +148,7 @@ router.delete(
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
       }
 
-      await dispatcher.dispatchEventInGuild(guild.id, 'GUILD_ROLE_DELETE', {
+      await events.toGuild(guild.id, 'GUILD_ROLE_DELETE', {
         guild_id: req.params.guildid,
         role_id: req.params.roleid,
       });
@@ -159,7 +159,7 @@ router.delete(
 
           member_with_roles = member_with_roles.filter((x) => x !== role.id);
 
-          await dispatcher.dispatchEventInGuild(guild.id, 'GUILD_MEMBER_UPDATE', {
+          await events.toGuild(guild.id, 'GUILD_MEMBER_UPDATE', {
             roles: member_with_roles,
             user: globalUtils.miniUserObject(member_with_role.user),
             guild_id: guild.id,
@@ -229,7 +229,7 @@ router.patch(
 
       await Promise.all(
         formattedRoles.map((role) =>
-          dispatcher.dispatchEventInGuild(guild.id, 'GUILD_ROLE_UPDATE', {
+          events.toGuild(guild.id, 'GUILD_ROLE_UPDATE', {
             guild_id: guild.id,
             role: role,
           }),
@@ -294,7 +294,7 @@ router.post(
         {},
       );
 
-      await dispatcher.dispatchEventInGuild(guild.id, 'GUILD_ROLE_UPDATE', {
+      await events.toGuild(guild.id, 'GUILD_ROLE_UPDATE', {
         guild_id: guild.id,
         role: role,
       });

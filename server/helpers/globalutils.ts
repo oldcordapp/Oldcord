@@ -109,6 +109,8 @@ export function verifyPassword(plain: string | null, hashed: string | null): boo
   return compareSync(plain, hashed);
 }
 
+const PIN_MESSAGE_TYPE_SINCE = new Date(2016, 5, 23);
+
 const globalUtils = {
   config: _config,
   badEmails: new Set(),
@@ -1034,6 +1036,18 @@ const globalUtils = {
       };
     }
 
+    if (client_build_date < PIN_MESSAGE_TYPE_SINCE && msg.type === MessageType.PIN) {
+      msg.content = `${msg.author.username} pinned a message to this channel.`;
+      msg.type = MessageType.DEFAULT;
+      msg.author = {
+        username: 'Oldcord',
+        discriminator: '0000',
+        bot: true,
+        id: '643945264868098049',
+        avatar: null,
+      };
+    }
+
     if (
       client_build_date <= new Date(2017, 0, 23) &&
       msg.type === MessageType.GUILD_MEMBER_JOIN &&
@@ -1053,6 +1067,36 @@ const globalUtils = {
     return msg;
   },
   //probs move this to use request or socket
+  personalizePresenceObject: (req: Request | WebSocket, presence: unknown): unknown => {
+    const value = presence as (Presence & { game_id?: string | null }) | null;
+
+    if (typeof value !== 'object' || value === null || !('user' in value)) return presence;
+
+    const clone = { ...value };
+    const status = typeof clone.status === 'string' ? clone.status.toLowerCase() : null;
+    const buildDate = req.client_build_date;
+
+    const isLegacyClient =
+      buildDate?.getFullYear() === 2015 ||
+      (buildDate?.getFullYear() === 2016 && buildDate.getMonth() < 8) ||
+      (buildDate?.getFullYear() === 2016 && buildDate.getMonth() === 8 && buildDate.getDate() < 26);
+
+    if (status === 'offline' || status === 'invisible') {
+      clone.status = 'offline';
+    } else if (isLegacyClient && status !== null && status !== 'online' && status !== 'idle') {
+      clone.status = 'online';
+    }
+
+    if (!isLegacyClient) return clone;
+
+    const gameId = clone.game ? (clone.game.application_id ?? clone.game.name) : null;
+    const legacy: Record<string, unknown> = { ...clone, game_id: clone.game_id ?? gameId };
+
+    delete legacy.game;
+    delete legacy.activities;
+
+    return legacy;
+  },
   personalizeChannelObject: (
     req: Request | WebSocket,
     channel: Channel,

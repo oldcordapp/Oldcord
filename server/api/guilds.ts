@@ -2,9 +2,9 @@ import type { NextFunction, Request, Response } from 'express';
 import { Router } from 'express';
 import type { ZodType } from 'zod';
 
+import { events } from '../bus/publish.ts';
 import ctx from '../context.ts';
 import type { Prisma } from '../generated/prisma/client/client.ts';
-import dispatcher from '../helpers/dispatcher.ts';
 import errors from '../helpers/errors.ts';
 import globalUtils from '../helpers/globalutils.ts';
 import lazyRequest from '../helpers/lazyRequest.ts';
@@ -40,7 +40,6 @@ import {
   VanityUrlUpdateRequest as VanityUrlSchema,
   type VanityUrlUpdateRequest,
 } from '../types/requests/guildRequests.ts';
-import type { Session } from '../types/session.ts';
 import type { User } from '../types/user.ts';
 import bans from './bans.ts';
 import emojis from './emojis.ts';
@@ -173,8 +172,8 @@ router.post(
         ...(!isOnline && memberItem ? [memberItem] : []),
       ];
 
-      await dispatcher.dispatchEventTo(creator.id, 'GUILD_CREATE', guild);
-      await dispatcher.dispatchEventTo(creator.id, 'GUILD_MEMBER_LIST_UPDATE', {
+      await events.toUser(creator.id, 'GUILD_CREATE', guild);
+      await events.toUser(creator.id, 'GUILD_MEMBER_LIST_UPDATE', {
         id: 'everyone',
         guild_id: guild.id,
         member_count: 1,
@@ -209,7 +208,7 @@ async function guildDeleteRequest(req: Request, res: Response) {
         }
       }
 
-      await dispatcher.dispatchEventInGuild(guild.id, 'GUILD_DELETE', { id: guild.id });
+      await events.toGuild(guild.id, 'GUILD_DELETE', { id: guild.id });
 
       if (!(await GuildService.delete(guild.id))) {
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
@@ -222,8 +221,8 @@ async function guildDeleteRequest(req: Request, res: Response) {
       return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
     }
 
-    await dispatcher.dispatchEventTo(user.id, 'GUILD_DELETE', { id: guild.id });
-    await dispatcher.dispatchEventInGuild(guild.id, 'GUILD_MEMBER_REMOVE', {
+    await events.toUser(user.id, 'GUILD_DELETE', { id: guild.id });
+    await events.toGuild(guild.id, 'GUILD_MEMBER_REMOVE', {
       type: 'leave',
       user: globalUtils.miniUserObject(user),
       guild_id: guild.id,
@@ -408,7 +407,7 @@ router.patch(
           return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
         }
 
-        await dispatcher.dispatchEventInGuild(guild.id, 'GUILD_UPDATE', transferred);
+        await events.toGuild(guild.id, 'GUILD_UPDATE', transferred);
 
         return res.status(200).json(transferred);
       }
@@ -469,7 +468,7 @@ router.patch(
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
       }
 
-      await dispatcher.dispatchEventInGuild(guild.id, 'GUILD_UPDATE', updated);
+      await events.toGuild(guild.id, 'GUILD_UPDATE', updated);
 
       return res.status(200).json(updated);
     } catch (error) {
@@ -545,7 +544,7 @@ router.post(
         });
 
         for (const member of toPrune) {
-          await dispatcher.dispatchEventInGuild(guild.id, 'GUILD_MEMBER_REMOVE', {
+          await events.toGuild(guild.id, 'GUILD_MEMBER_REMOVE', {
             type: 'prune',
             user: globalUtils.miniUserObject(member.user as User),
             guild_id: guild.id,
@@ -821,9 +820,7 @@ router.post(
         {},
       );
 
-      await dispatcher.dispatchEventInGuild(guild.id, 'CHANNEL_CREATE', function (this: Session) {
-        return globalUtils.personalizeChannelObject(this.socket, channel);
-      });
+      await events.toGuild(guild.id, 'CHANNEL_CREATE', channel, 'personalizeChannel');
 
       return res.status(200).json(channel);
     } catch (error) {
@@ -912,13 +909,7 @@ router.patch(
 
         ret.push(updated);
 
-        await dispatcher.dispatchEventToAllPerms(
-          guild.id,
-          updated.id,
-          'READ_MESSAGES',
-          'CHANNEL_UPDATE',
-          updated,
-        );
+        await events.toPermission(guild.id, updated.id, 'READ_MESSAGES', 'CHANNEL_UPDATE', updated);
       }
 
       return res.status(200).json(ret);

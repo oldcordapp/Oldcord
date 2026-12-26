@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-non-null-assertion */
 /* eslint-disable @typescript-eslint/no-unsafe-enum-assignment */
+import { events } from '../../bus/publish.ts';
 import { type Channel as PrismaChannel, Prisma } from '../../generated/prisma/client/client.ts';
-import dispatcher from '../../helpers/dispatcher.ts';
 import errors from '../../helpers/errors.ts';
 import globalUtils, { parseMentions } from '../../helpers/globalutils.ts';
 import lazyRequest from '../../helpers/lazyRequest.ts';
@@ -22,7 +22,6 @@ import type { Invite } from '../../types/invite.ts';
 import type { Member } from '../../types/member.ts';
 import { MessageType } from '../../types/message.ts';
 import type { Role } from '../../types/role.ts';
-import type { Session } from '../../types/session.ts';
 import type { User } from '../../types/user.ts';
 import { ApiError } from '../errors/apiError.ts';
 import { AccountService } from './accountService.ts';
@@ -185,9 +184,9 @@ export const GuildService = {
       this.isBanned(userId, guildId),
     ]);
 
-    if (isMember) return { canJoin: false, reason: "You're already a member of this guild." }; //?? find error
     if (isBanned)
       return { canJoin: false, reason: errors.response_403.USER_BANNED_FROM_GUILD.message };
+    if (isMember) return { canJoin: false, reason: "You're already a member of this guild." }; //?? find error
 
     return { canJoin: true };
   },
@@ -272,30 +271,20 @@ export const GuildService = {
       members: [...guild.members, memberObj],
     });
 
-    await dispatcher.dispatchEventInGuild(guild_id, 'GUILD_MEMBER_ADD', {
+    await events.toGuild(guild_id, 'GUILD_MEMBER_ADD', {
       ...memberObj,
       user: globalUtils.miniUserObject(user as User),
       guild_id: guild_id,
     });
 
-    await dispatcher.dispatchEventInGuild(guild.id, 'PRESENCE_UPDATE', {
+    await events.toGuild(guild.id, 'PRESENCE_UPDATE', {
       ...globalUtils.getUserPresence(memberObj as Member),
       roles: [],
       guild_id: guild.id,
       nick: null,
     });
 
-    await dispatcher.dispatchEventTo(user_id, 'GUILD_CREATE', (session: Session) => {
-      return {
-        ...fullGuildData,
-        channels: fullGuildData.channels.map((channel) => ({
-          ...channel,
-          type: session.socket.channel_types_are_ints
-            ? channel.type
-            : globalUtils.channelTypeToString(channel.type as number),
-        })),
-      };
-    });
+    await events.toUser(user_id, 'GUILD_CREATE', fullGuildData, 'personalizeGuild');
 
     await lazyRequest.syncMemberList(guild_id, user_id);
 
@@ -308,17 +297,13 @@ export const GuildService = {
       );
 
       if (join_msg) {
-        await dispatcher.dispatchEventInChannel(
+        await events.toChannel(
           guild_id,
           guild.system_channel_id,
           'MESSAGE_CREATE',
-          function (session: Session) {
-            return globalUtils.personalizeMessageObject(
-              join_msg,
-              guild.name,
-              session.socket.client_build_date ?? new Date(2017, 9, 30),
-            );
-          },
+          { message: join_msg, guild_name: guild.name },
+          'READ_MESSAGES',
+          'personalizeMessage',
         );
       }
     }
@@ -425,7 +410,7 @@ export const GuildService = {
             [user],
           );
 
-          await dispatcher.dispatchEventInChannel(
+          await events.toChannel(
             guild_id,
             updatedGuild.system_channel_id,
             'MESSAGE_CREATE',
@@ -433,7 +418,7 @@ export const GuildService = {
           );
         }
 
-        await dispatcher.dispatchEventInGuild(updatedGuild.id, 'GUILD_UPDATE', updatedGuild);
+        await events.toGuild(updatedGuild.id, 'GUILD_UPDATE', updatedGuild);
 
         return {
           id: subscription_id,
@@ -586,7 +571,7 @@ export const GuildService = {
           include: { roles: true, channels: true },
         });
 
-        await dispatcher.dispatchEventInGuild(updatedGuild.id, 'GUILD_UPDATE', updatedGuild);
+        await events.toGuild(updatedGuild.id, 'GUILD_UPDATE', updatedGuild);
 
         return true;
       });
@@ -1091,7 +1076,7 @@ export const GuildService = {
         },
       });
 
-      await dispatcher.dispatchEventInGuild(updatedGuild.id, 'GUILD_UPDATE', updatedGuild);
+      await events.toGuild(updatedGuild.id, 'GUILD_UPDATE', updatedGuild);
 
       return { success: true, vanity_url: updatedGuild.vanity_url ?? '' };
     } catch (error) {

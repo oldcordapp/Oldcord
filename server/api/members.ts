@@ -2,8 +2,8 @@ import type { NextFunction, Request, Response } from 'express';
 import { Router } from 'express';
 import type { ZodType } from 'zod';
 
+import { events } from '../bus/publish.ts';
 import ctx from '../context.ts';
-import dispatcher from '../helpers/dispatcher.js';
 import errors from '../helpers/errors.ts';
 import globalUtils from '../helpers/globalutils.ts';
 import lazyRequest from '../helpers/lazyRequest.js';
@@ -95,16 +95,16 @@ router.delete(
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
       }
 
-      await dispatcher.dispatchEventTo(member.user.id, 'GUILD_DELETE', { id: guild.id });
+      await events.toUser(member.user.id, 'GUILD_DELETE', { id: guild.id });
 
-      await dispatcher.dispatchEventInGuild(guild.id, 'GUILD_MEMBER_REMOVE', {
+      await events.toGuild(guild.id, 'GUILD_MEMBER_REMOVE', {
         type: 'kick',
         moderator: globalUtils.miniUserObject(sender),
         user: globalUtils.miniUserObject(member.user),
         guild_id: guild.id,
       });
 
-      await lazyRequest.syncMemberList(guild.id, sender.id);
+      await lazyRequest.syncMemberList(guild.id, member.user.id);
 
       return res.status(204).send();
     } catch (error) {
@@ -175,7 +175,7 @@ async function updateMember(
   const user = globalUtils.miniUserObject(member.user);
 
   if (changed) {
-    await dispatcher.dispatchEventInGuild(guild_id, 'GUILD_MEMBER_UPDATE', {
+    await events.toGuild(guild_id, 'GUILD_MEMBER_UPDATE', {
       roles,
       user,
       guild_id,
@@ -350,7 +350,7 @@ router.patch(
         voiceState.mute = body.mute ?? voiceState.mute;
         voiceState.deaf = body.deaf ?? voiceState.deaf;
 
-        await dispatcher.dispatchEventInGuild(guild.id, 'VOICE_STATE_UPDATE', {
+        await events.toGuild(guild.id, 'VOICE_STATE_UPDATE', {
           guild_id: guild.id,
           channel_id: voiceState.channel_id ?? null,
           user_id: member.user.id,

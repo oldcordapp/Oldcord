@@ -1,6 +1,6 @@
-import { type Request, type Response,Router } from 'express';
+import { type Request, type Response, Router } from 'express';
 
-import dispatcher from '../helpers/dispatcher.ts';
+import { events } from '../bus/publish.ts';
 import errors from '../helpers/errors.ts';
 import globalUtils from '../helpers/globalutils.ts';
 import Twitch from '../helpers/integrations/twitch.ts';
@@ -15,7 +15,7 @@ export interface PendingCallback {
   platform: string;
   user_agent: string;
   release_date: string;
-};
+}
 
 //to-do move to use a service
 
@@ -121,25 +121,25 @@ router.get('/:platform/callback', async (req: Request, res: Response) => {
     where: {
       user_id_platform: {
         user_id: account.id,
-        platform: platform
-      }
+        platform: platform,
+      },
     },
-   update: {
+    update: {
       username: user.login,
-      account_id: user.id, 
+      account_id: user.id,
     },
     create: {
       user_id: account.id,
       account_id: user.id,
       username: user.login,
       platform: platform,
-      connected_at: new Date().toISOString()
-    }
+      connected_at: new Date().toISOString(),
+    },
   });
 
   pendingCallback = pendingCallback.filter((x) => x !== pending);
 
-  await dispatcher.dispatchEventTo(account.id, 'USER_CONNECTIONS_UPDATE', {});
+  await events.toUser(account.id, 'USER_CONNECTIONS_UPDATE', {});
 
   return res.status(200).json({
     code: 200,

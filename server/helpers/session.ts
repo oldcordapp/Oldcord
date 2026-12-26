@@ -14,6 +14,7 @@ import {
 import { guildInclude, GuildService } from '../api/services/guildService.ts';
 import { OAuthService } from '../api/services/oauthService.ts';
 import { RelationshipService } from '../api/services/relationshipService.ts';
+import { events } from '../bus/publish.ts';
 import { sessionIndex } from '../bus/sessionIndex.ts';
 import ctx from '../context.ts';
 import { prisma } from '../prisma.ts';
@@ -29,7 +30,6 @@ import { RelationshipType } from '../types/relationship.ts';
 import type { Session, UserSubscriptions } from '../types/session.ts';
 import type { User } from '../types/user.ts';
 import type { Webhook } from '../types/webhook.ts';
-import dispatcher from './dispatcher.ts';
 import globalUtils from './globalutils.ts';
 import Intents, { IntentBit } from './intents.ts';
 import lazyRequest, { type MemberListItem } from './lazyRequest.ts';
@@ -237,6 +237,13 @@ class session implements Session {
       payload = await payload.call(this);
     }
 
+    payload =
+      type === 'PRESENCE_UPDATE'
+        ? this.flattenLegacyPresenceUpdate(
+            globalUtils.personalizePresenceObject(this.socket, payload),
+          )
+        : this.personalizePresences(payload);
+
     const userBitfield = ctx.gatewayIntentMap.get(this.user.id);
 
     const DEFAULT_BOT_INTENTS = ctx.config?.default_bot_intents ?? {
@@ -325,7 +332,7 @@ class session implements Session {
     const user = globalUtils.miniUserObject(this.user);
 
     for (const membership of memberships) {
-      await dispatcher.dispatchEventInGuild(membership.guild_id, 'PRESENCE_UPDATE', {
+      await events.toGuild(membership.guild_id, 'PRESENCE_UPDATE', {
         status: broadcastStatus,
         game: this.presence.game ?? null,
         activities: this.presence.activities,
@@ -338,7 +345,7 @@ class session implements Session {
       await lazyRequest.syncMemberList(membership.guild_id, this.user.id);
     }
 
-    await dispatcher.dispatchEventToFriends(this.user.id, 'PRESENCE_UPDATE', {
+    await events.toFriends(this.user.id, 'PRESENCE_UPDATE', {
       status: broadcastStatus,
       game: this.presence.game ?? null,
       activities: this.presence.activities,
@@ -426,13 +433,57 @@ class session implements Session {
       sessionIndex.addSession(this);
     }
   }
+
+  //June/July 2015 read PRESENCE_UPDATE as the user object itself with status/game_id merged in
+  flattenLegacyPresenceUpdate(payload: unknown): unknown {
+    const buildDate = this.socket.client_build_date;
+
+    if (!buildDate || buildDate >= new Date(2015, 7, 10)) return payload;
+
+    const value = payload as { user?: unknown } | null;
+
+    if (
+      typeof value !== 'object' ||
+      value === null ||
+      typeof value.user !== 'object' ||
+      value.user === null
+    ) {
+      return payload;
+    }
+
+    const { user, ...rest } = value as { user: Record<string, unknown> } & Record<string, unknown>;
+
+    return { ...rest, ...user };
+  }
+
+  personalizePresences(payload: unknown): unknown {
+    if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return payload;
+
+    const value = payload as { presences?: unknown; guilds?: unknown };
+
+    if (!Array.isArray(value.presences) && !Array.isArray(value.guilds)) return payload;
+
+    const result: Record<string, unknown> = { ...value };
+
+    if (Array.isArray(value.presences)) {
+      result.presences = value.presences.map((p) =>
+        globalUtils.personalizePresenceObject(this.socket, p),
+      );
+    }
+
+    if (Array.isArray(value.guilds)) {
+      result.guilds = value.guilds.map((g) => this.personalizePresences(g));
+    }
+
+    return result;
+  }
   readyUp(body: unknown) {
     if (this.type === 'gateway') {
       this.send({
         op: 0,
         s: ++this.seq,
         t: 'READY',
-        d: body,
+        d: this.personalizePresences(body),
       });
     }
 
@@ -736,7 +787,6 @@ class session implements Session {
           continue;
         }
 
-        // A DM whose other person no longer exists has no recipient, which crashes clients when opened.
         if (Number(chan.type) === ChannelType.DM && (chan.recipients?.length ?? 0) < 2) {
           continue;
         }

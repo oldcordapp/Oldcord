@@ -6,8 +6,8 @@ import { constants } from 'node:fs';
 import { copyFile, mkdir } from 'node:fs/promises';
 import { isIP } from 'node:net';
 
+import { events } from '../bus/publish.ts';
 import ctx from '../context.ts';
-import dispatcher from '../helpers/dispatcher.ts';
 import type { EmbedObject } from '../helpers/embedder.ts';
 import errors from '../helpers/errors.ts';
 import globalUtils from '../helpers/globalutils.ts';
@@ -389,12 +389,7 @@ router.post(
         createMessage.author.avatar = override.avatar_url;
       }
 
-      await dispatcher.dispatchEventInChannel(
-        webhook.guild_id,
-        channel.id,
-        'MESSAGE_CREATE',
-        createMessage,
-      );
+      await events.toChannel(webhook.guild_id, channel.id, 'MESSAGE_CREATE', createMessage);
 
       return res.status(204).send();
     } catch (error) {
@@ -607,12 +602,7 @@ async function handleGiteaWebhook(req: Request, res: Response) {
     message.author.username = override.username;
     message.author.avatar = override.avatar_url;
 
-    await dispatcher.dispatchEventInChannel(
-      webhook.guild_id,
-      webhook.channel_id,
-      'MESSAGE_CREATE',
-      message,
-    );
+    await events.toChannel(webhook.guild_id, webhook.channel_id, 'MESSAGE_CREATE', message);
 
     return res.status(204).send();
   } catch (error) {
@@ -723,12 +713,7 @@ router.post(
       createMessage.author.username = override.username;
       createMessage.author.avatar = override.avatar_url;
 
-      await dispatcher.dispatchEventInChannel(
-        webhook.guild_id,
-        webhook.channel_id,
-        'MESSAGE_CREATE',
-        createMessage,
-      );
+      await events.toChannel(webhook.guild_id, webhook.channel_id, 'MESSAGE_CREATE', createMessage);
 
       return res.status(204).send();
     } catch (error) {

@@ -2,7 +2,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import { Router } from 'express';
 
-import dispatcher from '../helpers/dispatcher.ts';
+import { events } from '../bus/publish.ts';
 import errors from '../helpers/errors.ts';
 import { logText } from '../helpers/logger.ts';
 import { messageMiddleware } from '../helpers/middlewares.ts';
@@ -94,8 +94,8 @@ router.put(
       message.pinned = true;
 
       if (channel.type == ChannelType.DM || channel.type == ChannelType.GROUPDM) {
-        await dispatcher.dispatchEventInPrivateChannel(channel.id, 'MESSAGE_UPDATE', message);
-        await dispatcher.dispatchEventInPrivateChannel(channel.id, 'CHANNEL_PINS_UPDATE', {
+        await events.toPrivateChannel(channel.id, 'MESSAGE_UPDATE', message);
+        await events.toPrivateChannel(channel.id, 'CHANNEL_PINS_UPDATE', {
           channel_id: channel.id,
           last_pin_timestamp: new Date().toISOString(),
         });
@@ -107,7 +107,12 @@ router.put(
           [req.account],
         );
 
-        await dispatcher.dispatchEventInPrivateChannel(channel.id, 'MESSAGE_CREATE', pin_msg);
+        await events.toPrivateChannel(
+          channel.id,
+          'MESSAGE_CREATE',
+          { message: pin_msg },
+          'personalizeMessage',
+        );
       } else {
         await AuditLogService.insertEntry(
           message.guild_id!,
@@ -121,21 +126,11 @@ router.put(
           },
         );
 
-        await dispatcher.dispatchEventInChannel(
-          message.guild_id!,
-          channel.id,
-          'MESSAGE_UPDATE',
-          message,
-        );
-        await dispatcher.dispatchEventInChannel(
-          message.guild_id!,
-          channel.id,
-          'CHANNEL_PINS_UPDATE',
-          {
-            channel_id: channel.id,
-            last_pin_timestamp: new Date().toISOString(),
-          },
-        );
+        await events.toChannel(message.guild_id!, channel.id, 'MESSAGE_UPDATE', message);
+        await events.toChannel(message.guild_id!, channel.id, 'CHANNEL_PINS_UPDATE', {
+          channel_id: channel.id,
+          last_pin_timestamp: new Date().toISOString(),
+        });
 
         const pin_msg = await MessageService.createSystemMessage(
           message.guild_id!,
@@ -144,11 +139,13 @@ router.put(
           [req.account],
         );
 
-        await dispatcher.dispatchEventInChannel(
+        await events.toChannel(
           message.guild_id!,
           channel.id,
           'MESSAGE_CREATE',
-          pin_msg,
+          { message: pin_msg },
+          'READ_MESSAGES',
+          'personalizeMessage',
         );
       }
 
@@ -188,7 +185,7 @@ router.delete(
       message.pinned = false;
 
       if (channel.type == ChannelType.DM || channel.type == ChannelType.GROUPDM)
-        await dispatcher.dispatchEventInPrivateChannel(channel.id, 'MESSAGE_UPDATE', message);
+        await events.toPrivateChannel(channel.id, 'MESSAGE_UPDATE', message);
       else {
         await AuditLogService.insertEntry(
           message.guild_id!,
@@ -202,12 +199,7 @@ router.delete(
           },
         );
 
-        await dispatcher.dispatchEventInChannel(
-          message.guild_id!,
-          channel.id,
-          'MESSAGE_UPDATE',
-          message,
-        );
+        await events.toChannel(message.guild_id!, channel.id, 'MESSAGE_UPDATE', message);
       }
 
       return res.status(204).send();
@@ -263,7 +255,7 @@ router.post('/ack', async (req: Request, res: Response) => {
         },
       });
 
-      await dispatcher.dispatchEventTo(userId, 'MESSAGE_ACK', {
+      await events.toUser(userId, 'MESSAGE_ACK', {
         channel_id: channelId,
         message_id: messageId,
         manual: true,

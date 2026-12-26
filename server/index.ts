@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/restrict-template-expressions */
 import Snowflake from './helpers/snowflake.js';
 
 type JsonReviver = (
@@ -69,7 +70,7 @@ const app = express();
 
 import { Readable } from 'stream';
 
-import { AccountDeletionService } from './api/services/accountDeletionService.ts';
+import { AccountService } from './api/services/accountService.ts';
 import { DatabaseService } from './api/services/databaseService.ts';
 import { createBus, deliverLocally, sessionIndex } from './bus/index.ts';
 import ctx from './context.ts';
@@ -203,11 +204,9 @@ sessionIndex.attach(ctx.bus, deliverLocally);
 
 logText(`Event bus ready (${ctx.bus.kind}, node "${ctx.nodeId}")`, 'OLDCORD');
 
-// Clean up DMs / group DMs left pointing at accounts deleted before the deletion cleanup existed.
-void AccountDeletionService.repairOrphans()
+void AccountService.repairOrphans()
   .then(({ dms, groups }) => {
     if (dms > 0 || groups > 0) {
-      // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
       logText(
         `Repaired ${dms} DM(s) and ${groups} group DM(s) left by deleted accounts`,
         'OLDCORD',

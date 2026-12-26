@@ -1,7 +1,9 @@
 /* eslint-disable @typescript-eslint/no-unnecessary-condition */
 import globalUtils from '../helpers/globalutils.ts';
+import lazyRequest from '../helpers/lazyRequest.ts';
 import permissions from '../helpers/permissions.ts';
 import type { Channel } from '../types/channel.ts';
+import type { Message } from '../types/message.ts';
 import type { Session } from '../types/session.ts';
 import { sessionIndex } from './sessionIndex.ts';
 import { type BusEvent, CONTROL, type Variant } from './types.ts';
@@ -15,24 +17,58 @@ const controlHandlers: Record<string, ControlHandler> = {
       session.onClose();
     }
   },
+  [CONTROL.SYNC_MEMBER_LIST]: async (sessions, event) => {
+    if (event.audience.kind !== 'guild') return;
+
+    const { userId } = event.data as { userId: string };
+
+    await lazyRequest.syncMemberListFor(event.audience.guildId, userId, sessions);
+  },
 };
 
 type VariantTransform = (session: Session, data: unknown) => unknown;
 
-/** Implementations for each Variant in types.ts. Runs once per receiving session. */
 const variants: Record<Variant, VariantTransform> = {
-  // The recipient is always session.user, which matches every old call site
-  // (DM opener, group DM recipient, or guild member, where user doesn't matter).
   personalizeChannel: (session, data) =>
     globalUtils.personalizeChannelObject(session.socket, data as Channel, session.user),
+
+  personalizeGuild: (session, data) => {
+    const guild = data as { channels: { type: number | string }[] };
+
+    return {
+      ...guild,
+      channels: guild.channels.map((channel) => ({
+        ...channel,
+        type: session.socket.channel_types_are_ints
+          ? channel.type
+          : globalUtils.channelTypeToString(channel.type as number),
+      })),
+    };
+  },
+
+  personalizeMessage: (session, data) => {
+    const { message, guild_name } = data as { message: Message | null; guild_name?: string };
+
+    if (!message) return null;
+
+    return globalUtils.personalizeMessageObject(
+      { ...message },
+      guild_name,
+      session.socket.client_build_date ?? new Date(2017, 9, 30),
+    );
+  },
 };
 
 export async function deliverLocally(event: BusEvent): Promise<void> {
   const { audience } = event;
 
   switch (audience.kind) {
-    case 'user': {
-      const sessions = sessionIndex.sessionsForUser(audience.userId);
+    case 'user':
+    case 'guild': {
+      const sessions =
+        audience.kind === 'user'
+          ? sessionIndex.sessionsForUser(audience.userId)
+          : sessionIndex.sessionsForGuild(audience.guildId);
       const control = controlHandlers[event.type];
 
       if (control) {
@@ -43,37 +79,65 @@ export async function deliverLocally(event: BusEvent): Promise<void> {
       await dispatchAll(sessions, event);
       return;
     }
-    case 'guild': {
-      await dispatchAll(sessionIndex.sessionsForGuild(audience.guildId), event);
+    case 'channel': {
+      await dispatchToAllowed(audience.guildId, event, (userId) =>
+        permissions.hasChannelPermissionTo(
+          audience.channelId,
+          audience.guildId,
+          userId,
+          audience.permission,
+        ),
+      );
       return;
     }
-    case 'channel': {
-      const byUser = groupByUser(sessionIndex.sessionsForGuild(audience.guildId));
+    case 'permission': {
+      await dispatchToAllowed(audience.guildId, event, async (userId) => {
+        if (
+          !(await permissions.hasGuildPermissionTo(audience.guildId, userId, audience.permission))
+        ) {
+          return false;
+        }
 
-      await Promise.all(
-        [...byUser].map(async ([userId, sessions]) => {
-          const allowed = await permissions.hasChannelPermissionTo(
+        return (
+          !audience.channelId ||
+          permissions.hasChannelPermissionTo(
             audience.channelId,
             audience.guildId,
             userId,
             audience.permission,
-          );
-
-          if (allowed) await dispatchAll(sessions, event);
-        }),
-      );
+          )
+        );
+      });
       return;
     }
   }
+}
+
+async function dispatchToAllowed(
+  guildId: string,
+  event: BusEvent,
+  isAllowed: (userId: string) => Promise<boolean>,
+) {
+  const byUser = groupByUser(sessionIndex.sessionsForGuild(guildId));
+
+  await Promise.all(
+    [...byUser].map(async ([userId, sessions]) => {
+      if (await isAllowed(userId)) await dispatchAll(sessions, event);
+    }),
+  );
 }
 
 async function dispatchAll(sessions: Session[], event: BusEvent) {
   const transform = event.variant ? variants[event.variant] : null;
 
   await Promise.all(
-    sessions.map((session) =>
-      session.dispatch(event.type, transform ? transform(session, event.data) : event.data),
-    ),
+    sessions.map(async (session) => {
+      const data = transform ? await transform(session, event.data) : event.data;
+
+      if (transform && (data === null || data === undefined)) return;
+
+      await session.dispatch(event.type, data);
+    }),
   );
 }
 
