@@ -419,12 +419,11 @@ export const MessageService = {
       return [];
     }
   },
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   async createSystemMessage(
     guildId: string | null,
     channelId: string,
     type: number,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     props: any[] = [],
   ): Promise<Message | null> {
     try {

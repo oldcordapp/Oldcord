@@ -7,6 +7,7 @@ import { z } from 'zod';
 
 import { ChannelService } from '../api/services/channelService.ts';
 import { MessageService } from '../api/services/messageService.ts';
+import { events } from '../bus/publish.ts';
 import ctx from '../context.ts';
 import { prisma } from '../prisma.ts';
 import type { Account } from '../types/account.ts';
@@ -22,7 +23,6 @@ import { RelationshipType } from '../types/relationship.ts';
 import type { Session } from '../types/session.ts';
 import type { User } from '../types/user.ts';
 import encode from './base64url.js';
-import dispatcher from './dispatcher.js';
 import { logText } from './logger.ts';
 import md5 from './md5.ts';
 import { generate } from './snowflake.js';
@@ -976,17 +976,7 @@ const globalUtils = {
 
         await ChannelService.openPrivateChannel(recipient_id, formattedChannel);
 
-        await dispatcher.dispatchEventTo(
-          recipient_id,
-          'CHANNEL_CREATE',
-          function (session: Session) {
-            return globalUtils.personalizeChannelObject(
-              session.socket,
-              formattedChannel,
-              session.user,
-            );
-          },
-        );
+        await events.toUser(recipient_id, 'CHANNEL_CREATE', formattedChannel, 'personalizeChannel');
       }
     }
   },

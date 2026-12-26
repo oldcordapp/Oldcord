@@ -1,6 +1,5 @@
 import ctx from '../context.ts';
 import { prisma } from '../prisma.ts';
-import type { Account } from '../types/account.ts';
 import type { Channel, PermissionOverwrite } from '../types/channel.ts';
 import type { Guild } from '../types/guild.ts';
 import type { Presence } from '../types/presence.ts';
@@ -40,30 +39,6 @@ const dispatcher = {
           : payload;
 
       await session.dispatch(type, finalPayload);
-    }
-
-    return true;
-  },
-  dispatchLogoutTo: (user_id: string): boolean => {
-    const sessions = ctx.userSessions.get(user_id);
-
-    if (!sessions?.length) return false;
-
-    for (const session of sessions) {
-      session.socket.close(4004, 'Authentication failed');
-      session.onClose();
-    }
-
-    return true;
-  },
-  dispatchGuildMemberUpdateToAllTheirGuilds: (user_id: string, new_user: Account): boolean => {
-    const sessions = ctx.userSessions.get(user_id);
-
-    if (!sessions?.length) return false;
-
-    for (const session of sessions) {
-      session.user = new_user;
-      void session.dispatchSelfUpdate();
     }
 
     return true;
@@ -397,8 +372,6 @@ const dispatcher = {
 
 export const {
   dispatchEventTo,
-  dispatchLogoutTo,
-  dispatchGuildMemberUpdateToAllTheirGuilds,
   dispatchEventToAllPerms,
   dispatchEventInGuildToThoseSubscribedTo,
   dispatchEventInGuild,

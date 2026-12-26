@@ -13,6 +13,7 @@ oldplunger/src/plugins/plugins.js
 *.log
 *.ogg
 *.mp3
+*.patch
 
 /server/generated/prisma/
 /server/prisma/migrations

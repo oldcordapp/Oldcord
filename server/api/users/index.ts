@@ -1,7 +1,7 @@
 import type { Request, Response } from 'express';
 import { Router } from 'express';
 
-import dispatcher from '../../helpers/dispatcher.ts';
+import { events } from '../../bus/publish.ts';
 import errors from '../../helpers/errors.ts';
 import globalUtils from '../../helpers/globalutils.ts';
 import { logText } from '../../helpers/logger.ts';
@@ -18,7 +18,6 @@ import { type Channel, ChannelType } from '../../types/channel.ts';
 import type { MutualGuild } from '../../types/mutualGuild.ts';
 import { RelationshipType } from '../../types/relationship.ts';
 import { CreatePrivateChannelRequest } from '../../types/requests/createPrivateChannelRequest.ts';
-import type { Session } from '../../types/session.ts';
 import type { User } from '../../types/user.ts';
 import { PUBLIC_USER_SELECT } from '../services/accountService.ts';
 import { ChannelService } from '../services/channelService.ts';
@@ -138,9 +137,7 @@ router.post(
 
         await ChannelService.openPrivateChannel(account.id, dmChannel);
 
-        await dispatcher.dispatchEventTo(account.id, 'CHANNEL_CREATE', (session: Session) =>
-          globalUtils.personalizeChannelObject(session.socket, dmChannel, account),
-        );
+        await events.toUser(account.id, 'CHANNEL_CREATE', dmChannel, 'personalizeChannel');
       }
 
       return res.status(200).json(globalUtils.personalizeChannelObject(req, channel, account));

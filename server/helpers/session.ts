@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unnecessary-condition */
 import type { InputJsonValue } from '@prisma/client/runtime/client';
 import * as erlpack from 'erlpack';
 import type { WebSocket } from 'ws';
@@ -12,6 +13,7 @@ import {
 import { guildInclude, GuildService } from '../api/services/guildService.ts';
 import { OAuthService } from '../api/services/oauthService.ts';
 import { RelationshipService } from '../api/services/relationshipService.ts';
+import { sessionIndex } from '../bus/sessionIndex.ts';
 import ctx from '../context.ts';
 import { prisma } from '../prisma.ts';
 import type { Account } from '../types/account.ts';
@@ -185,6 +187,46 @@ class session implements Session {
   }
 
   async dispatch(type: string, payload: unknown) {
+    // check so a guild joined while READY is being built isn't missed.
+    if (
+      this.type === 'gateway' &&
+      typeof payload === 'object' &&
+      payload !== null &&
+      'id' in payload
+    ) {
+      const guildPayload = payload as { id: string; unavailable?: boolean };
+
+      if (type === 'GUILD_CREATE') {
+        sessionIndex.addGuild(this, guildPayload.id);
+      } else if (type === 'GUILD_DELETE' && !guildPayload.unavailable) {
+        sessionIndex.removeGuild(this, guildPayload.id);
+      }
+
+      if (
+        type === 'USER_UPDATE' &&
+        this.type === 'gateway' &&
+        typeof payload === 'object' &&
+        payload !== null
+      ) {
+        const update = payload as Partial<Account> & { id?: string };
+
+        if (update.id === this.user.id) {
+          const { username, discriminator, avatar, email, flags, verified, mfa_enabled } = update;
+
+          this.user = {
+            ...this.user,
+            ...(username !== undefined && { username }),
+            ...(discriminator !== undefined && { discriminator }),
+            ...(avatar !== undefined && { avatar }),
+            ...(email !== undefined && { email }),
+            ...(flags !== undefined && { flags }),
+            ...(verified !== undefined && { verified }),
+            ...(mfa_enabled !== undefined && { mfa_enabled }),
+          };
+        }
+      }
+    }
+
     if (this.type !== 'gateway' || !this.ready || this.dead) {
       return;
     }
@@ -304,46 +346,6 @@ class session implements Session {
       roles: [],
     });
   }
-  async dispatchSelfUpdate() {
-    if (this.type !== 'gateway') {
-      return;
-    }
-
-    const guilds = await prisma.guild.findMany({
-      where: {
-        members: { some: { user_id: this.user.id } },
-      },
-      include: {
-        members: {
-          include: { user: true },
-        },
-        roles: true,
-        channels: true,
-      },
-    });
-
-    for (const guild of guilds) {
-      const our_member_row = guild.members.find((x) => x.user_id === this.user.id);
-
-      if (!our_member_row) continue;
-
-      const our_member = {
-        user: globalUtils.miniUserObject(this.user),
-        id: this.user.id,
-        joined_at: our_member_row.joined_at,
-        deaf: our_member_row.deaf,
-        roles: our_member_row.roles as string[],
-        mute: our_member_row.mute,
-        nick: our_member_row.nick,
-      } as Member;
-
-      await dispatcher.dispatchEventInGuild(guild.id, 'GUILD_MEMBER_UPDATE', {
-        roles: our_member.roles,
-        user: globalUtils.miniUserObject(this.user),
-        guild_id: guild.id,
-      });
-    }
-  }
   async terminate() {
     if (!this.dead) return; //resumed in time, lucky bastard
 
@@ -360,6 +362,7 @@ class session implements Session {
     }
 
     ctx.sessions.delete(this.id);
+    sessionIndex.removeSession(this);
 
     if (this.type === 'gateway') {
       if (!uSessions || uSessions.length === 0) {
@@ -419,6 +422,7 @@ class session implements Session {
 
       uSessions.push(this);
       ctx.userSessions.set(this.user.id, uSessions);
+      sessionIndex.addSession(this);
     }
   }
   readyUp(body: unknown) {
@@ -475,6 +479,11 @@ class session implements Session {
         },
         include: guildInclude,
       });
+
+      sessionIndex.addGuilds(
+        this,
+        guilds_rows.map((g) => g.id),
+      );
 
       for (const guild_row of guilds_rows) {
         const guild = GuildService._formatResponse(guild_row);
@@ -783,14 +792,14 @@ class session implements Session {
           avatar: this.user.avatar,
           email: this.user.email ?? null,
           discriminator: this.user.discriminator,
-          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+
           verified: this.user.verified ?? true,
           bot: this.user.bot || false,
           flags: this.user.flags ?? 0,
           premium: this.user.premium ?? true,
-          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+
           claimed: this.user.claimed ?? true,
-          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+
           mfa_enabled: this.user.mfa_enabled ?? false,
           // v9 responses
           premium_type: 2,
