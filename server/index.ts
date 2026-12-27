@@ -72,7 +72,7 @@ import { Readable } from 'stream';
 
 import { AccountService } from './api/services/accountService.ts';
 import { DatabaseService } from './api/services/databaseService.ts';
-import { createBus, deliverLocally, sessionIndex } from './bus/index.ts';
+import { clusterPresence, createBus, deliverLocally, sessionIndex } from './bus/index.ts';
 import ctx from './context.ts';
 import emailer from './helpers/emailer.js';
 import mrServer from './mrserver.ts';
@@ -198,9 +198,19 @@ ctx.userSessions = new Map<string, Session[]>();
 ctx.guild_voice_states = new Map(); //guild_id -> voiceState[]
 
 ctx.nodeId = config.node?.id ?? 'main';
-ctx.bus = createBus(config);
+ctx.bus = createBus(config, ctx.nodeId);
 
 sessionIndex.attach(ctx.bus, deliverLocally);
+clusterPresence.start(ctx.bus, ctx.nodeId, deliverLocally);
+
+if (config.bus?.type === 'nats') {
+  Snowflake.useNodeWorker(ctx.nodeId, config.node?.worker_id);
+
+  logText(
+    `Snowflake worker ${Snowflake.workerId}, process ${Snowflake.processId} for node "${ctx.nodeId}"`,
+    'OLDCORD',
+  );
+}
 
 logText(`Event bus ready (${ctx.bus.kind}, node "${ctx.nodeId}")`, 'OLDCORD');
 

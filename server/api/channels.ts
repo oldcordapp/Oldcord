@@ -972,15 +972,14 @@ router.delete(
         auditChanges.push({ key: 'user_limit', old_value: channel.user_limit ?? 0 });
       }
 
-      // dispatched before the delete, because the per-member permission lookup needs the channel to exist
-      await events.toChannel(guild.id, channel.id, 'CHANNEL_DELETE', {
-        id: channel.id,
-        guild_id: channel.guild_id,
-      });
-
       if (!(await ChannelService.deleteChannel(channel.id))) {
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
       }
+
+      await events.toGuild(guild.id, 'CHANNEL_DELETE', {
+        id: channel.id,
+        guild_id: channel.guild_id,
+      });
 
       await AuditLogService.insertEntry(
         channel.guild_id,

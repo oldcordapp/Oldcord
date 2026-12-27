@@ -331,6 +331,9 @@ export interface Config {
   serveDesktopClient: boolean;
   node?: {
     id: string;
+    worker_id?: number;
   };
-  bus?: { type: 'local' } | { type: 'nats'; servers: string[] };
+  bus?:
+    | { type: 'local' }
+    | { type: 'nats'; servers: string[]; token?: string; user?: string; pass?: string };
 }

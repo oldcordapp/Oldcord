@@ -32,10 +32,11 @@
     "stylelint": "npx stylelint -o \"stylelint.log\" \"**/*.css\"",
     "stylelint:fix": "npx stylelint -o \"stylelint.log\" --fix \"**/*.css\"",
     "type-check": "tsc --noEmit",
-    "postinstall": "npx prisma generate"
+    "postinstall": "npx prisma7 generate"
   },
   "dependencies": {
     "@distube/ytdl-core": "^4.16.12",
+    "@nats-io/transport-node": "^3.5.0",
     "@prisma/adapter-pg": "^7.9.1",
     "@prisma/client": "^7.10.0",
     "@prisma/orm-postgres": "^8.0.0-rc.20",

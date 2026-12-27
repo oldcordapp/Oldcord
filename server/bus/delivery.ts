@@ -110,6 +110,8 @@ export async function deliverLocally(event: BusEvent): Promise<void> {
       });
       return;
     }
+    case 'cluster':
+      return;
   }
 }
 

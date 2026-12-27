@@ -495,7 +495,7 @@ const lazyRequest = {
       for (const [channelId, subData] of Object.entries(guildSubs)) {
         const channel = guild.channels.find((c) => c.id === channelId);
 
-        if (!channel) return;
+        if (!channel) continue;
 
         const {
           items: newItems,
@@ -530,7 +530,8 @@ const lazyRequest = {
         } else {
           const oldItems: MemberListItem[] | undefined = otherSession.memberListCache[channelId];
 
-          if (oldItems.length === 0) continue;
+          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+          if (!oldItems || oldItems.length === 0) continue;
 
           const isTarget = (item: MemberListItem) => item.member?.user.id === user_id;
 

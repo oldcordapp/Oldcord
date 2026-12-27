@@ -7,8 +7,8 @@ import { z } from 'zod';
 
 import { ChannelService } from '../api/services/channelService.ts';
 import { MessageService } from '../api/services/messageService.ts';
+import { clusterPresence, combinePresences, localPresenceOf } from '../bus/presence.ts';
 import { events } from '../bus/publish.ts';
-import ctx from '../context.ts';
 import { prisma } from '../prisma.ts';
 import type { Account } from '../types/account.ts';
 import { type Channel, ChannelType } from '../types/channel.ts';
@@ -20,7 +20,6 @@ import { type Message, MessageType } from '../types/message.ts';
 import type { Presence } from '../types/presence.ts';
 import type { Reaction } from '../types/reaction.ts';
 import { RelationshipType } from '../types/relationship.ts';
-import type { Session } from '../types/session.ts';
 import type { User } from '../types/user.ts';
 import encode from './base64url.js';
 import { logText } from './logger.ts';
@@ -281,33 +280,13 @@ const globalUtils = {
   },
   getUserPresence: (member: Member): Presence => {
     const userId = member.user.id;
-    const uSessions = ctx.userSessions.get(userId);
-    const activeSessions = uSessions
-      ? Array.from(uSessions).filter((s: Session) => !s.dead && s.presence)
-      : [];
+    const combined = combinePresences([
+      localPresenceOf(userId),
+      ...clusterPresence.remoteFor(userId),
+    ]);
 
-    if (activeSessions.length > 0) {
-      const statuses = activeSessions.map((s: Session) => s.presence.status);
-
-      let finalStatus: 'online' | 'dnd' | 'idle' | 'invisible' | 'offline' = 'offline';
-
-      if (statuses.includes('online')) {
-        finalStatus = 'online';
-      } else if (statuses.includes('dnd')) {
-        finalStatus = 'dnd';
-      } else if (statuses.includes('idle')) {
-        finalStatus = 'idle';
-      }
-
-      const primarySession =
-        activeSessions.find((s: Session) => s.presence.activities.length > 0) ?? activeSessions[0];
-
-      return {
-        status: finalStatus,
-        game: primarySession.presence.game ?? null,
-        activities: primarySession.presence.activities,
-        user: globalUtils.miniUserObject(member.user),
-      };
+    if (combined) {
+      return { ...combined, user: globalUtils.miniUserObject(member.user) };
     }
 
     return {

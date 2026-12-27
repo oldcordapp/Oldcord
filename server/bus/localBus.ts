@@ -45,6 +45,18 @@ export class LocalBus implements EventBus {
     };
   }
 
+  hasSubscribers(subject: string): boolean {
+    return (this.handlers.get(subject)?.size ?? 0) > 0;
+  }
+
+  subjects(): string[] {
+    return [...this.handlers.keys()];
+  }
+
+  isConnected(): boolean {
+    return true;
+  }
+
   close(): Promise<void> {
     this.handlers.clear();
 

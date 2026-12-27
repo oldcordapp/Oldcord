@@ -1,5 +1,6 @@
 import { Snowflake as SapphireSnowflake } from '@sapphire/snowflake';
 import cluster from 'cluster';
+import { murmur3 } from 'murmurhash-js';
 
 const EPOCH = 1420070400000n;
 const snowflakeInstance = new SapphireSnowflake(EPOCH);
@@ -13,8 +14,15 @@ export interface DeconstructedSnowflake {
   date: Date;
 }
 
-const processId = BigInt(process.pid % 31);
-const workerId = BigInt((cluster.worker?.id ?? 0) % 31);
+let processId = BigInt(process.pid % 31);
+let workerId = BigInt((cluster.worker?.id ?? 0) % 31);
+
+export function useNodeWorker(nodeId: string, override?: number) {
+  const bits = override !== undefined ? override & 1023 : murmur3(nodeId, 0) & 1023;
+
+  workerId = BigInt(bits & 31);
+  processId = BigInt(bits >> 5);
+}
 
 export function generate(): string {
   return snowflakeInstance
@@ -77,8 +85,13 @@ export function isValid(snowflake: string, maxAge: number | null = null): boolea
 }
 
 const Snowflake = {
-  processId,
-  workerId,
+  get processId() {
+    return processId;
+  },
+  get workerId() {
+    return workerId;
+  },
+  useNodeWorker,
   generate,
   generateCustom,
   deconstruct,

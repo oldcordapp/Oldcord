@@ -14,6 +14,7 @@ import {
 import { guildInclude, GuildService } from '../api/services/guildService.ts';
 import { OAuthService } from '../api/services/oauthService.ts';
 import { RelationshipService } from '../api/services/relationshipService.ts';
+import { clusterPresence } from '../bus/presence.ts';
 import { events } from '../bus/publish.ts';
 import { sessionIndex } from '../bus/sessionIndex.ts';
 import ctx from '../context.ts';
@@ -323,6 +324,8 @@ class session implements Session {
     if (broadcastStatus === 'invisible') {
       broadcastStatus = 'offline';
     } // poor practice i know. we should probably remove the presence override anyhow.
+
+    await clusterPresence.announce(this.user.id);
 
     const memberships = await prisma.member.findMany({
       where: { user_id: this.user.id },
