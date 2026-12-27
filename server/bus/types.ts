@@ -12,6 +12,7 @@ export type Audience =
 export const CONTROL = {
   LOGOUT: 'OC_LOGOUT',
   SYNC_MEMBER_LIST: 'OC_SYNC_MEMBER_LIST',
+  RESYNC_MEMBER_LIST: 'OC_RESYNC_MEMBER_LIST',
 } as const;
 
 export const CLUSTER = {

@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unnecessary-condition */
 import { murmur3 } from 'murmurhash-js';
 import type { WebSocket } from 'ws';
 
@@ -113,7 +114,6 @@ const lazyRequest = {
     });
   },
   getListId: (session: Session, guild_id: string, channel: Channel, everyoneRole: Role): string => {
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
     if (!channel) {
       session.subscriptions[guild_id] = {};
 
@@ -465,7 +465,6 @@ const lazyRequest = {
   syncMemberListFor: async (guild_id: string, user_id: string, sessions: Session[]) => {
     const guild = await GuildService.getById(guild_id);
 
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
     if (!guild) return;
 
     const buildUpdate = async (otherSession: Session) => {
@@ -530,7 +529,6 @@ const lazyRequest = {
         } else {
           const oldItems: MemberListItem[] | undefined = otherSession.memberListCache[channelId];
 
-          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
           if (!oldItems || oldItems.length === 0) continue;
 
           const isTarget = (item: MemberListItem) => item.member?.user.id === user_id;
@@ -589,19 +587,6 @@ const lazyRequest = {
 
           if (!update) return;
 
-          for (const channelId of Object.keys(otherSession.subscriptions[guild_id] ?? {})) {
-            const channel = guild.channels.find((c) => c.id === channelId);
-
-            if (channel) {
-              await lazyRequest.handleMembersSync(
-                otherSession,
-                channel,
-                guild_id,
-                otherSession.subscriptions[guild_id][channelId],
-              );
-            }
-          }
-
           await otherSession.dispatch('GUILD_MEMBER_LIST_UPDATE', update);
         } catch (err: unknown) {
           logText(err, 'error');
@@ -609,8 +594,31 @@ const lazyRequest = {
       }),
     );
   },
+  resyncMemberList: async (guild_id: string) => {
+    await events.resyncMemberList(guild_id);
+  },
+  resyncMemberListFor: async (guild_id: string, sessions: Session[]) => {
+    const guild = await GuildService.getById(guild_id);
+
+    if (!guild) return;
+
+    await Promise.all(
+      sessions.map(async (session) => {
+        try {
+          const guildSubs: GuildSubscriptions | undefined = session.subscriptions[guild_id];
+
+          for (const [channelId, subData] of Object.entries(guildSubs ?? {})) {
+            const channel = guild.channels.find((c) => c.id === channelId);
+
+            if (channel) await lazyRequest.handleMembersSync(session, channel, guild_id, subData);
+          }
+        } catch (err: unknown) {
+          logText(err, 'error');
+        }
+      }),
+    );
+  },
   fire: async (socket: WebSocket, packet: MemberListSubscribePacket) => {
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
     if (!socket.session) return;
 
     const { guild_id, channels, members: memberIds } = packet.d;

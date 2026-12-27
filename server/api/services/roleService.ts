@@ -68,8 +68,22 @@ export const RoleService = {
 
   async deleteRole(roleId: string) {
     try {
-      await prisma.role.delete({
-        where: { role_id: roleId },
+      await prisma.$transaction(async (tx) => {
+        const role = await tx.role.delete({
+          where: { role_id: roleId },
+        });
+
+        const members = await tx.member.findMany({
+          where: { guild_id: role.guild_id, roles: { array_contains: [roleId] } },
+          select: { user_id: true, roles: true },
+        });
+
+        for (const member of members) {
+          await tx.member.update({
+            where: { guild_id_user_id: { guild_id: role.guild_id, user_id: member.user_id } },
+            data: { roles: (member.roles as string[]).filter((id) => id !== roleId) },
+          });
+        }
       });
 
       return true;

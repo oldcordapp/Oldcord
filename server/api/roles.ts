@@ -5,6 +5,7 @@ import { events } from '../bus/publish.ts';
 import ctx from '../context.ts';
 import errors from '../helpers/errors.ts';
 import globalUtils from '../helpers/globalutils.ts';
+import lazyRequest from '../helpers/lazyRequest.ts';
 import { logText } from '../helpers/logger.ts';
 import {
   guildPermissionsMiddleware,
@@ -103,6 +104,8 @@ router.patch(
         role: updated,
       });
 
+      await lazyRequest.resyncMemberList(guild.id);
+
       return res.status(200).json(updated);
     } catch (error) {
       logText(error, 'error');
@@ -167,6 +170,8 @@ router.delete(
           });
         }
       }
+
+      await lazyRequest.resyncMemberList(guild.id);
 
       return res.status(204).send();
     } catch (error) {
@@ -235,6 +240,8 @@ router.patch(
           }),
         ),
       );
+
+      await lazyRequest.resyncMemberList(guild.id);
 
       return res.status(200).json(formattedRoles);
     } catch (error) {

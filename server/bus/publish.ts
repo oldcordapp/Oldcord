@@ -96,6 +96,15 @@ export const events = {
       userId,
     });
   },
+
+  resyncMemberList(guildId: string): Promise<void> {
+    return publish(
+      subjects.guild(guildId),
+      { kind: 'guild', guildId },
+      CONTROL.RESYNC_MEMBER_LIST,
+      null,
+    );
+  },
 };
 
 function publish(

@@ -24,6 +24,11 @@ const controlHandlers: Record<string, ControlHandler> = {
 
     await lazyRequest.syncMemberListFor(event.audience.guildId, userId, sessions);
   },
+  [CONTROL.RESYNC_MEMBER_LIST]: async (sessions, event) => {
+    if (event.audience.kind !== 'guild') return;
+
+    await lazyRequest.resyncMemberListFor(event.audience.guildId, sessions);
+  },
 };
 
 type VariantTransform = (session: Session, data: unknown) => unknown;
