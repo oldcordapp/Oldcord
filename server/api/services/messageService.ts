@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-unsafe-enum-assignment */
+import { events } from '../../bus/publish.ts';
 import ctx from '../../context.ts';
 import type { InputJsonValue } from '../../generated/prisma/client/internal/prismaNamespace.ts';
 import type { MessageGetPayload, MessageWhereInput } from '../../generated/prisma/client/models.ts';
@@ -530,18 +531,12 @@ export const MessageService = {
     attachments: Attachment[] = [],
     tts = false,
     mentionsData: MentionsData = { mention_everyone: false, mentions: [], mention_roles: [] },
-    webhookEmbeds: EmbedObject[] | [] = [],
+    embeds: EmbedObject[] = [],
   ) {
     try {
       const id = generate();
       const date = deconstruct(id).date.toISOString();
       const isWebhook = authorId.includes('WEBHOOK_');
-
-      let embeds = webhookEmbeds;
-
-      if (embeds.length === 0) {
-        embeds = await embedder.generateMsgEmbeds(content, attachments, false);
-      }
 
       const createdMessage = await prisma.$transaction(async (tx) => {
         const msg = await tx.message.create({
@@ -633,6 +628,36 @@ export const MessageService = {
     } catch (error) {
       logText(error, 'error');
       return null;
+    }
+  },
+  async attachLinkEmbeds(message: Message, guildId: string | null): Promise<void> {
+    try {
+      const linkEmbeds = await embedder.generateMsgEmbeds(
+        message.content,
+        message.attachments,
+        false,
+      );
+
+      if (linkEmbeds.length === 0) return;
+
+      const embeds = [...(message.embeds as unknown as EmbedObject[]), ...linkEmbeds];
+
+      const { count } = await prisma.message.updateMany({
+        where: { message_id: message.id },
+        data: { embeds: embeds as unknown as InputJsonValue },
+      });
+
+      if (count === 0) return;
+
+      const update: Message = { ...message, embeds: embeds as unknown as Embed[] };
+
+      if (guildId) {
+        await events.toChannel(guildId, message.channel_id, 'MESSAGE_UPDATE', update);
+      } else {
+        await events.toPrivateChannel(message.channel_id, 'MESSAGE_UPDATE', update);
+      }
+    } catch (error) {
+      logText(error, 'error');
     }
   },
   async addMessageReaction(

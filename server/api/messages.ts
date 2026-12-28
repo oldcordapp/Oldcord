@@ -599,10 +599,7 @@ router.post(
       const guild: Guild | undefined = channel.recipients ? undefined : req.guild;
 
       if (isVoiceChannel(channel)) {
-        return res.status(400).json({
-          code: 400,
-          message: 'Cannot send a text message in a voice channel.', //I mean we're cool with you doing that and everything but realistically, who is going to read these messages?
-        });
+        return res.status(400).json(errors.response_400.CANNOT_SEND_MESSAGES_IN_NON_TEXT_CHANNEL); //I mean we're cool with you doing that and everything but realistically, who is going to read these messages?
       } //To-do allow this because of Flicker.
 
       const { content } = body;
@@ -708,6 +705,8 @@ router.post(
         await globalUtils.pingPrivateChannel(channel);
         await events.toPrivateChannel(channel.id, 'MESSAGE_CREATE', message);
       }
+
+      void MessageService.attachLinkEmbeds(message, guild?.id ?? null);
 
       if (!(await MessageService.acknowledgeMessage(account.id, channel.id, message.id, 0))) {
         logText('Message acknowledgement failed', 'error');

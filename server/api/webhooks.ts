@@ -391,6 +391,8 @@ router.post(
 
       await events.toChannel(webhook.guild_id, channel.id, 'MESSAGE_CREATE', createMessage);
 
+      void MessageService.attachLinkEmbeds(createMessage, webhook.guild_id);
+
       return res.status(204).send();
     } catch (error) {
       logText(error, 'error');
@@ -604,6 +606,8 @@ async function handleGiteaWebhook(req: Request, res: Response) {
 
     await events.toChannel(webhook.guild_id, webhook.channel_id, 'MESSAGE_CREATE', message);
 
+    void MessageService.attachLinkEmbeds(message, webhook.guild_id);
+
     return res.status(204).send();
   } catch (error) {
     logText(error, 'error');
@@ -714,6 +718,8 @@ router.post(
       createMessage.author.avatar = override.avatar_url;
 
       await events.toChannel(webhook.guild_id, webhook.channel_id, 'MESSAGE_CREATE', createMessage);
+
+      void MessageService.attachLinkEmbeds(createMessage, webhook.guild_id);
 
       return res.status(204).send();
     } catch (error) {
