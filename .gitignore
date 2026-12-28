@@ -16,5 +16,4 @@ oldplunger/src/plugins/plugins.js
 *.patch
 
 /server/generated/prisma/
-/server/prisma/migrations
 .env
