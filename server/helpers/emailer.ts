@@ -132,12 +132,18 @@ class Emailer {
   ): string {
     let html = readFileSync(templatePath, 'utf8');
 
+    // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
+    const cdn = (ctx.config?.assets_cdn_url || 'https://cdn.oldcordapp.com').replace(/\/+$/, '');
+    const cdnUrl = /^https?:\/\//i.test(cdn) ? cdn : `https://${cdn}`;
+
+    html = replaceAll(html, '[protocol]://[assets_cdn_url]', cdnUrl);
+
     const replacements: Record<string, string> = {
       '[username]': account.username,
       '[discriminator]': account.discriminator,
       '[instance]': ctx.config?.instance.name ?? 'Oldcord',
       '[protocol]': ctx.config?.secure ? 'https' : 'http',
-      '[assets_cdn_url]': ctx.config?.assets_cdn_url ?? 'cdn.oldcordapp.com',
+      '[assets_cdn_url]': cdnUrl.replace(/^https?:\/\//i, ''),
       '[domain]': ctx.full_url,
       '[ffnum]': '2',
       '[email_token]': emailToken,
