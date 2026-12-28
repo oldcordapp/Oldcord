@@ -5,7 +5,6 @@ import { copyFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promi
 import { dirname, extname, join, relative, sep } from 'node:path';
 import { Readable } from 'node:stream';
 
-import ctx from '../../context.ts';
 import { generateString } from '../../helpers/globalutils.ts';
 import { logText } from '../../helpers/logger.ts';
 import md5 from '../../helpers/md5.ts';
@@ -48,15 +47,13 @@ const ensuredKeys = new Set<string>();
 let warnedMissingR2 = false;
 
 function r2Config(): R2Config | null {
-  if (ctx.config?.bus?.type !== 'nats') return null;
-
   const { R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET } = process.env;
 
   if (!R2_ACCOUNT_ID || !R2_ACCESS_KEY_ID || !R2_SECRET_ACCESS_KEY || !R2_BUCKET) {
     if (!warnedMissingR2) {
       warnedMissingR2 = true;
       logText(
-        'bus.type is "nats" but R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY or R2_BUCKET is missing; uploads will stay on this node',
+        'R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY or R2_BUCKET is missing; uploads will stay on this node',
         'error',
       );
     }
