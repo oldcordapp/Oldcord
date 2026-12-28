@@ -13,6 +13,7 @@ import { prisma } from '../prisma.ts';
 import type { Account } from '../types/account.ts';
 import { type Channel, ChannelType } from '../types/channel.ts';
 import type { Config } from '../types/config.ts';
+import type { Embed } from '../types/embed.ts';
 import type { Emoji } from '../types/emoji.ts';
 import type { GuildRegion } from '../types/guild.ts';
 import type { Member } from '../types/member.ts';
@@ -109,6 +110,8 @@ export function verifyPassword(plain: string | null, hashed: string | null): boo
 }
 
 const PIN_MESSAGE_TYPE_SINCE = new Date(2016, 5, 23);
+const VIDEO_ATTACHMENTS_SINCE = new Date(2018, 1, 15);
+const VIDEO_ATTACHMENT = /\.(mp4|webm|mov)$/i;
 
 const globalUtils = {
   config: _config,
@@ -1041,6 +1044,38 @@ const globalUtils = {
         id: '643945264868098049',
         avatar: null,
       };
+    }
+
+    if (client_build_date < VIDEO_ATTACHMENTS_SINCE && Array.isArray(msg.attachments)) {
+      const embeds: Embed[] = Array.isArray(msg.embeds) ? msg.embeds : [];
+      const videoEmbeds: Embed[] = msg.attachments
+        .filter(
+          (a) =>
+            VIDEO_ATTACHMENT.test(a.filename) &&
+            a.width > 0 &&
+            a.height > 0 &&
+            !embeds.some((e) => e.video?.url === a.url),
+        )
+        .map((a) => ({
+          type: 'video',
+          url: a.url,
+          thumbnail: {
+            url: `${a.url}?format=jpeg`,
+            proxy_url: `${a.proxy_url}?format=jpeg`,
+            width: a.width,
+            height: a.height,
+          },
+          video: {
+            url: a.url,
+            proxy_url: a.proxy_url,
+            width: a.width,
+            height: a.height,
+          },
+        }));
+
+      if (videoEmbeds.length > 0) {
+        msg.embeds = [...embeds, ...videoEmbeds];
+      }
     }
 
     return msg;

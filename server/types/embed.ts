@@ -34,6 +34,7 @@ export interface Embed {
   author?: EmbedAuthor;
   thumbnail?: EmbedImage;
   image?: EmbedImage;
+  video?: EmbedImage;
   footer?: EmbedFooter;
   fields?: EmbedField[];
 }

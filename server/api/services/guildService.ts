@@ -186,6 +186,7 @@ export const GuildService = {
 
     if (isBanned)
       return { canJoin: false, reason: errors.response_403.USER_BANNED_FROM_GUILD.message };
+
     if (isMember) return { canJoin: false, reason: "You're already a member of this guild." }; //?? find error
 
     return { canJoin: true };
