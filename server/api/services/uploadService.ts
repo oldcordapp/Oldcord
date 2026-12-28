@@ -424,7 +424,17 @@ export const UploadService = {
       return true;
     }
 
-    Readable.fromWeb(response.body).pipe(res);
+    const body = Readable.fromWeb(response.body);
+
+    body.on('error', (error) => {
+      logText(error, 'error');
+      res.destroy();
+    });
+    res.on('close', () => {
+      body.destroy();
+    });
+
+    body.pipe(res);
     return true;
   },
 

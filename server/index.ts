@@ -509,6 +509,8 @@ app.get('/attachments/:guildid/:channelid/:filename', async (req: Request, res: 
 
   res.setHeader('X-Content-Type-Options', 'nosniff'); //fuck you browser
 
+  const variantCache = 'private, max-age=31536000, immutable';
+
   const sendOriginal = async (headers?: Record<string, string>) => {
     if (!(await UploadService.send(req, res, fileKey, { headers }))) {
       res.status(404).send('File not found');
@@ -523,7 +525,7 @@ app.get('/attachments/:guildid/:channelid/:filename', async (req: Request, res: 
 
     if (format === 'jpeg' && safeBabyModeExtensionsVideo.includes(ext)) {
       const sent = await UploadService.send(req, res, `${dirKey}/thumbnail.png`, {
-        headers: { 'Content-Type': 'image/png' },
+        headers: { 'Content-Type': 'image/png', 'Cache-Control': variantCache },
       });
 
       if (sent) return;
@@ -551,7 +553,11 @@ app.get('/attachments/:guildid/:channelid/:filename', async (req: Request, res: 
     const resizedFileName = `${fileName.split('.').slice(0, -1).join('.')}_${width}_${height}.${mime.split('/')[1]}`;
     const resizedKey = `${dirKey}/${resizedFileName}`;
 
-    if (await UploadService.send(req, res, resizedKey, { headers: { 'Content-Type': mime } })) {
+    if (
+      await UploadService.send(req, res, resizedKey, {
+        headers: { 'Content-Type': mime, 'Cache-Control': variantCache },
+      })
+    ) {
       return;
     }
 
@@ -583,7 +589,7 @@ app.get('/attachments/:guildid/:channelid/:filename', async (req: Request, res: 
 
     await UploadService.put(resizedKey, resizedImage);
 
-    res.status(200).type(mime).setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.status(200).type(mime).setHeader('Cache-Control', variantCache);
     res.send(resizedImage);
     return;
   } catch (error) {
