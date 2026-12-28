@@ -567,7 +567,7 @@ export const GuildService = {
           data: {
             premium_subscription_count: new_sub_count,
             premium_tier: new_level,
-            features: finalFeatures.toString(),
+            features: finalFeatures,
           },
           include: { roles: true, channels: true },
         });

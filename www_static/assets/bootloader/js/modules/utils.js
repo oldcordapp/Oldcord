@@ -36,7 +36,7 @@ export const utils = {
 
   getReleaseDate() {
     const parts = `; ${document.cookie}`.split('; release_date=');
-    return parts.length === 2 ? parts.pop().split(';').shift() : null;
+    return parts.length === 2 ? parts.pop().split(';').shift() : this.getDefaultClientBuild();
   },
 
   getDefaultClientBuild() {

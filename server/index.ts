@@ -841,13 +841,21 @@ app.get(/\/admin*/, (_req: Request, res: Response) => {
 
 app.get(/.*/, (req: Request, res: Response) => {
   try {
-    if (!req.client_build) {
-      req.client_build = config.default_client_build || 'october_5_2017';
+    const defaultBuild = config.default_client_build || 'october_5_2017';
+
+    if (!req.cookies.release_date) {
+      if (config.require_release_date_cookie) {
+        res.redirect('/selector');
+        return;
+      }
+
+      res.cookie('release_date', defaultBuild, {
+        maxAge: 100 * 365 * 24 * 60 * 60 * 1000,
+      });
     }
 
-    if (!req.client_build && config.require_release_date_cookie) {
-      res.redirect('/selector');
-      return;
+    if (!req.client_build) {
+      req.client_build = defaultBuild;
     }
 
     if (
