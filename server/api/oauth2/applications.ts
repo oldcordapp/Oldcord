@@ -82,7 +82,7 @@ router.patch(
     if (body.icon === '') {
       icon = null;
     } else if (body.icon) {
-      icon = UploadService.saveImage('applications_icons', application.id, body.icon);
+      icon = await UploadService.saveImage('applications_icons', application.id, body.icon);
     }
 
     if (body.name) {

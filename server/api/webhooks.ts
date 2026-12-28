@@ -1,9 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import { Router } from 'express';
-import { copyFileSync, mkdirSync, promises } from 'fs';
 import { lookup } from 'node:dns/promises';
-import { constants } from 'node:fs';
-import { copyFile, mkdir } from 'node:fs/promises';
 import { isIP } from 'node:net';
 
 import { events } from '../bus/publish.ts';
@@ -42,6 +39,7 @@ import { AuditLogService } from './services/auditLogService.ts';
 import { ChannelService } from './services/channelService.ts';
 import { GuildService } from './services/guildService.ts';
 import { MessageService } from './services/messageService.ts';
+import { UploadService } from './services/uploadService.ts';
 import { WebhookService } from './services/webhookService.ts';
 
 const router = Router({ mergeParams: true });
@@ -341,10 +339,11 @@ router.post(
 
           if (avatar) {
             const nameHash = md5(globalUtils.generateString(30));
-            const dir = `./www_dynamic/avatars/${webhook.id}`;
 
-            mkdirSync(dir, { recursive: true });
-            await promises.writeFile(`${dir}/${nameHash}.${avatar.extension}`, avatar.buffer);
+            await UploadService.put(
+              `avatars/${webhook.id}/${nameHash}.${avatar.extension}`,
+              avatar.buffer,
+            );
 
             override.avatar_url = nameHash; //to-do: use the uploadService
           }
@@ -542,14 +541,10 @@ const requireGiteaEvent = (req: Request, res: Response, next: NextFunction): voi
 };
 
 async function ensureGiteaAvatar(webhookId: string) {
-  const dir = `./www_dynamic/avatars/${webhookId}`;
-
-  await mkdir(dir, { recursive: true });
-  await copyFile('./www_static/assets/misc/gitea.png', `${dir}/gitea.png`, constants.COPYFILE_EXCL)
-    // eslint-disable-next-line @typescript-eslint/use-unknown-in-catch-callback-variable
-    .catch((e: NodeJS.ErrnoException) => {
-      if (e.code !== 'EEXIST') throw e;
-    });
+  await UploadService.ensureFrom(
+    `avatars/${webhookId}/gitea.png`,
+    './www_static/assets/misc/gitea.png',
+  );
 }
 
 async function handleGiteaWebhook(req: Request, res: Response) {
@@ -675,15 +670,10 @@ router.post(
       }
 
       const override = { username: 'GitHub', avatar_url: 'github' };
-      const avatarDir = `./www_dynamic/avatars/${webhook.id}`;
-
-      mkdirSync(avatarDir, { recursive: true });
-
-      try {
-        copyFileSync('./www_static/assets/misc/github.png', `${avatarDir}/github.png`, 1); // COPYFILE_EXCL
-      } catch {
-        // already copied
-      }
+      await UploadService.ensureFrom(
+        `avatars/${webhook.id}/github.png`,
+        './www_static/assets/misc/github.png',
+      );
 
       const override_id = Snowflake.generate();
 

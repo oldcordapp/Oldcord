@@ -3,7 +3,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { json, Router } from 'express';
 import ffmpeg from 'fluent-ffmpeg';
 const { ffprobe } = ffmpeg;
-import { mkdir, rm, writeFile } from 'fs/promises';
+import { mkdir, writeFile } from 'fs/promises';
 import { Jimp } from 'jimp';
 import multer, { MulterError } from 'multer';
 import { extname, join } from 'path';
@@ -50,6 +50,7 @@ import { AuditLogService } from './services/auditLogService.ts';
 import { ChannelService } from './services/channelService.ts';
 import { GuildService } from './services/guildService.ts';
 import { MessageService } from './services/messageService.ts';
+import { UploadService } from './services/uploadService.ts';
 
 const router = Router({ mergeParams: true });
 
@@ -324,7 +325,7 @@ const attachmentDir = (channelId: string, fileId: string) =>
   join('.', 'www_dynamic', 'attachments', channelId, fileId);
 
 const removeAttachments = (channelId: string, ids: string[]) =>
-  Promise.all(ids.map((id) => rm(attachmentDir(channelId, id), { recursive: true, force: true })));
+  Promise.all(ids.map((id) => UploadService.removePrefix(`attachments/${channelId}/${id}`)));
 
 async function getVideoDimensions(
   filePath: string,
@@ -407,6 +408,8 @@ async function saveAttachment(
     detail.width = 500;
     detail.height = 500;
   }
+
+  await UploadService.persistLocalDir(dir, `attachments/${channelId}/${fileId}`);
 
   return detail;
 }
@@ -756,6 +759,13 @@ router.delete(
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
       }
 
+      removeAttachments(
+        channel.id,
+        message.attachments.map((a) => a.id),
+      ).catch((err: unknown) => {
+        logText(err, 'error');
+      });
+
       // logged after the delete succeeds, so the log never describes something that didn't happen
       const guildId = channel.guild_id;
 
@@ -883,7 +893,7 @@ router.post(
           channel_id: channel.id,
           ...(!canDelete && { author_id: account.id }),
         },
-        select: { message_id: true },
+        select: { message_id: true, attachments: { select: { attachment_id: true } } },
       });
 
       const deletedIds = targets.map((t) => t.message_id);
@@ -894,6 +904,13 @@ router.post(
 
       await prisma.message.deleteMany({
         where: { message_id: { in: deletedIds }, channel_id: channel.id },
+      });
+
+      removeAttachments(
+        channel.id,
+        targets.flatMap((t) => t.attachments.map((a) => a.attachment_id)),
+      ).catch((err: unknown) => {
+        logText(err, 'error');
       });
 
       if (canDelete) {

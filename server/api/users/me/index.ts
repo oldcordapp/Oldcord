@@ -18,12 +18,12 @@ import {
 const router = Router();
 
 import { compareSync } from 'bcrypt';
-import { mkdirSync, writeFileSync } from 'fs';
 import { totp } from 'speakeasy';
 import { z } from 'zod';
 
 import { AccountDeletionResult, AccountService } from '../../../api/services/accountService.ts';
 import { MessageService } from '../../../api/services/messageService.ts';
+import { UploadService } from '../../../api/services/uploadService.ts';
 import { events } from '../../../bus/publish.ts';
 import ctx from '../../../context.ts';
 import type { InputJsonValue } from '../../../generated/prisma/client/internal/prismaNamespace.ts';
@@ -123,7 +123,7 @@ const validateUserUpdate = (req: Request, res: Response, next: NextFunction) => 
   validateBody(buildUserUpdateRequest(ctx.config?.limits.username))(req, res, next);
 };
 
-function saveBotAvatar(accountId: string, avatar: string | null): string | null {
+async function saveBotAvatar(accountId: string, avatar: string | null): Promise<string | null> {
   if (!avatar?.startsWith('data:image/')) return avatar;
 
   const match = /^data:image\/(png|jpeg|gif|webp);base64,(.+)$/.exec(avatar);
@@ -131,10 +131,11 @@ function saveBotAvatar(accountId: string, avatar: string | null): string | null 
 
   const extension = match[1] === 'jpeg' ? 'jpg' : match[1];
   const hash = md5(generateString(30));
-  const dir = `www_dynamic/avatars/${accountId}`;
 
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(`${dir}/${hash}.${extension}`, match[2], 'base64');
+  await UploadService.put(
+    `avatars/${accountId}/${hash}.${extension}`,
+    Buffer.from(match[2], 'base64'),
+  );
 
   return hash;
 }
@@ -244,7 +245,7 @@ router.patch(
           avatar = body.avatar;
         }
 
-        avatar = saveBotAvatar(account.id, avatar);
+        avatar = await saveBotAvatar(account.id, avatar);
 
         await prisma.$transaction([
           prisma.bot.update({ where: { id: account.id }, data: { avatar, username } }),

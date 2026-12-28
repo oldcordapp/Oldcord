@@ -600,7 +600,7 @@ export const GuildService = {
       if (!owner) return null;
 
       if (icon?.includes('data:image/')) {
-        iconHash = UploadService.saveImage('icons', id, icon);
+        iconHash = await UploadService.saveImage('icons', id, icon);
       }
 
       const isModern =
@@ -967,15 +967,15 @@ export const GuildService = {
       let send_banner = banner;
 
       if (icon?.includes('data:image/')) {
-        send_icon = UploadService.saveImage('icons', guild_id, icon);
+        send_icon = await UploadService.saveImage('icons', guild_id, icon);
       }
 
       if (splash?.includes('data:image/')) {
-        send_splash = UploadService.saveImage('splashes', guild_id, splash);
+        send_splash = await UploadService.saveImage('splashes', guild_id, splash);
       }
 
       if (banner?.includes('data:image/')) {
-        send_banner = UploadService.saveImage('banners', guild_id, banner);
+        send_banner = await UploadService.saveImage('banners', guild_id, banner);
       }
 
       await prisma.guild.update({

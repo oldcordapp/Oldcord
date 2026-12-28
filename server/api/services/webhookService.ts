@@ -60,7 +60,7 @@ export const WebhookService = {
       let avatarHash: string | null = null;
 
       if (avatarData?.includes('data:image/')) {
-        avatarHash = UploadService.saveImage('avatars', webhookId, avatarData);
+        avatarHash = await UploadService.saveImage('avatars', webhookId, avatarData);
       }
 
       const webhook = await prisma.webhook.create({
@@ -96,7 +96,7 @@ export const WebhookService = {
       let finalAvatarValue = avatarData;
 
       if (avatarData?.includes('data:image/')) {
-        finalAvatarValue = UploadService.saveImage('avatars', webhookId, avatarData);
+        finalAvatarValue = await UploadService.saveImage('avatars', webhookId, avatarData);
       }
 
       const updatedWebhook = await prisma.webhook.update({

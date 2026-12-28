@@ -1,12 +1,13 @@
 import { compareSync, genSalt, hash } from 'bcrypt';
 import { createHmac, randomBytes } from 'crypto';
 import type { Request } from 'express';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { existsSync, readFileSync } from 'fs';
 import type { WebSocket } from 'ws';
 import { z } from 'zod';
 
 import { ChannelService } from '../api/services/channelService.ts';
 import { MessageService } from '../api/services/messageService.ts';
+import { UploadService } from '../api/services/uploadService.ts';
 import { clusterPresence, combinePresences, localPresenceOf } from '../bus/presence.ts';
 import { events } from '../bus/publish.ts';
 import { prisma } from '../prisma.ts';
@@ -24,7 +25,6 @@ import { RelationshipType } from '../types/relationship.ts';
 import type { User } from '../types/user.ts';
 import encode from './base64url.js';
 import { logText } from './logger.ts';
-import md5 from './md5.ts';
 import { generate } from './snowflake.js';
 
 const SuperPropsSchema = z.object({
@@ -85,21 +85,8 @@ if (!existsSync(configPath)) {
 
 const _config = JSON.parse(readFileSync(configPath, 'utf8')) as Config;
 
-function saveAvatar(accountId: string, dataUri: string): string {
-  const extension = dataUri.split('/')[1].split(';')[0];
-  const imgData = dataUri.replace(`data:image/${extension};base64,`, '');
-  const nameHash = md5(generateString(30));
-  const fileExtension = extension === 'jpeg' ? 'jpg' : extension;
-  const dir = `./www_dynamic/avatars/${accountId}`;
-
-  if (!existsSync(dir)) {
-    mkdirSync(dir, { recursive: true });
-  }
-
-  writeFileSync(`${dir}/${nameHash}.${fileExtension}`, imgData, 'base64');
-
-  return nameHash;
-}
+const saveAvatar = (accountId: string, dataUri: string): Promise<string> =>
+  UploadService.saveImage('avatars', accountId, dataUri);
 
 export function verifyPassword(plain: string | null, hashed: string | null): boolean {
   if (plain === null || hashed === null) {
@@ -153,7 +140,7 @@ const globalUtils = {
         if (avatar?.includes('data:image/')) {
           await prisma.user.update({
             where: { id: account.id },
-            data: { avatar: saveAvatar(account.id, avatar) },
+            data: { avatar: await saveAvatar(account.id, avatar) },
           });
         } else if (avatar !== account.avatar) {
           await prisma.user.update({
@@ -211,7 +198,7 @@ const globalUtils = {
 
       if (credentialsChanged) {
         if (nextAvatar?.includes('data:image/')) {
-          nextAvatar = saveAvatar(account.id, nextAvatar);
+          nextAvatar = await saveAvatar(account.id, nextAvatar);
         }
 
         if (newPassword != null && newPassword !== account.password) {
@@ -243,7 +230,7 @@ const globalUtils = {
       } else if (nextAvatar?.includes('data:image/')) {
         await prisma.user.update({
           where: { id: account.id },
-          data: { avatar: saveAvatar(account.id, nextAvatar) },
+          data: { avatar: await saveAvatar(account.id, nextAvatar) },
         });
       }
 

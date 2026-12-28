@@ -72,6 +72,7 @@ import { Readable } from 'stream';
 
 import { AccountService } from './api/services/accountService.ts';
 import { DatabaseService } from './api/services/databaseService.ts';
+import { UploadService } from './api/services/uploadService.ts';
 import { clusterPresence, createBus, deliverLocally, sessionIndex } from './bus/index.ts';
 import ctx from './context.ts';
 import emailer, { type EmailConfig } from './helpers/emailer.js';
@@ -252,6 +253,10 @@ if (config.bus?.type === 'nats') {
     `Snowflake worker ${Snowflake.workerId}, process ${Snowflake.processId} for node "${ctx.nodeId}"`,
     'OLDCORD',
   );
+
+  if (UploadService.usesR2()) {
+    logText(`Storing uploads in R2 bucket "${UploadService.bucketName() ?? ''}"`, 'OLDCORD');
+  }
 }
 
 logText(`Event bus ready (${ctx.bus.kind}, node "${ctx.nodeId}")`, 'OLDCORD');
@@ -457,6 +462,25 @@ app.get('/proxy/:url', async (req: Request, res: Response) => {
   }
 });
 
+const serveByHash =
+  (dir: (req: Request) => string) =>
+  async (req: Request, res: Response): Promise<void> => {
+    try {
+      const key = await UploadService.findByHash(
+        dir(req),
+        path.basename(req.params.file as string),
+      );
+
+      if (!key || !(await UploadService.send(req, res, key))) {
+        res.status(404).send('File not found');
+      }
+    } catch (error) {
+      logText(error, 'error');
+
+      if (!res.headersSent) res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+    }
+  };
+
 app.get('/attachments/:guildid/:channelid/:filename', async (req: Request, res: Response) => {
   const guildId = path.basename(req.params.guildid as string);
   const channelId = path.basename(req.params.channelid as string);
@@ -464,19 +488,23 @@ app.get('/attachments/:guildid/:channelid/:filename', async (req: Request, res: 
   const safeBabyModeExtensionsImage = ['.png', '.jpg', '.jpeg', '.gif', '.webp'];
   const safeBabyModeExtensionsVideo = ['.mp4', '.mov', '.webm'];
   const plainTextExtensions = ['.html', '.htm', '.txt', '.text', '.json', '.js', '.css', '.xml'];
-  const baseFilePath = path.join(
-    process.cwd(),
-    'www_dynamic',
-    'attachments',
-    guildId,
-    channelId,
-    fileName,
-  );
+  const dirKey = `attachments/${guildId}/${channelId}`;
+  const fileKey = `${dirKey}/${fileName}`;
   const ext = path.extname(fileName).toLowerCase();
+  const isSafeMedia =
+    safeBabyModeExtensionsImage.includes(ext) || safeBabyModeExtensionsVideo.includes(ext);
+  const downloadHeaders: Record<string, string> = {
+    'Content-Disposition': `attachment; filename="${fileName}"`,
+    'Content-Type': 'application/octet-stream',
+  };
 
   res.setHeader('X-Content-Type-Options', 'nosniff'); //fuck you browser
 
-  //to-do make html, text, etc files render as plain text
+  const sendOriginal = async (headers?: Record<string, string>) => {
+    if (!(await UploadService.send(req, res, fileKey, { headers }))) {
+      res.status(404).send('File not found');
+    }
+  };
 
   try {
     const query = req.query as Record<string, string | undefined>;
@@ -485,52 +513,46 @@ app.get('/attachments/:guildid/:channelid/:filename', async (req: Request, res: 
     const height = query.height;
 
     if (format === 'jpeg' && safeBabyModeExtensionsVideo.includes(ext)) {
-      const fixed_path = baseFilePath.replace(fileName, 'thumbnail.png');
+      const sent = await UploadService.send(req, res, `${dirKey}/thumbnail.png`, {
+        headers: { 'Content-Type': 'image/png' },
+      });
 
-      if (fs.existsSync(fixed_path)) {
-        res.status(200).type('image/png').sendFile(fixed_path);
-        return;
-      }
+      if (sent) return;
     }
 
     if (!width || !height) {
       if (plainTextExtensions.includes(ext)) {
-        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-        res.setHeader('Content-Disposition', 'inline');
-      } else if (
-        !safeBabyModeExtensionsImage.includes(ext) &&
-        !safeBabyModeExtensionsVideo.includes(ext)
-      ) {
-        res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
-        res.setHeader('Content-Type', 'application/octet-stream');
+        await sendOriginal({
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Content-Disposition': 'inline',
+        });
+      } else {
+        await sendOriginal(isSafeMedia ? undefined : downloadHeaders);
       }
 
-      res.status(200).sendFile(baseFilePath);
       return;
     }
 
     if (ext === '.gif' || safeBabyModeExtensionsVideo.includes(ext)) {
-      res.status(200).sendFile(baseFilePath);
+      await sendOriginal();
       return;
     }
 
     const mime = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : 'image/png';
     const resizedFileName = `${fileName.split('.').slice(0, -1).join('.')}_${width}_${height}.${mime.split('/')[1]}`;
-    const resizedFilePath = path.join(
-      process.cwd(),
-      'www_dynamic',
-      'attachments',
-      guildId,
-      channelId,
-      resizedFileName,
-    );
+    const resizedKey = `${dirKey}/${resizedFileName}`;
 
-    if (fs.existsSync(resizedFilePath)) {
-      res.status(200).type(mime).sendFile(resizedFilePath);
+    if (await UploadService.send(req, res, resizedKey, { headers: { 'Content-Type': mime } })) {
       return;
     }
 
-    const imageBuffer = fs.readFileSync(baseFilePath);
+    const imageBuffer = await UploadService.get(fileKey);
+
+    if (!imageBuffer) {
+      res.status(404).send('File not found');
+      return;
+    }
+
     const image = await Jimp.read(imageBuffer);
 
     let w = parseInt(width);
@@ -550,54 +572,33 @@ app.get('/attachments/:guildid/:channelid/:filename', async (req: Request, res: 
 
     const resizedImage = await image.getBuffer(mime);
 
-    fs.writeFileSync(resizedFilePath, resizedImage);
+    await UploadService.put(resizedKey, resizedImage);
 
-    res.status(200).type(mime).sendFile(resizedFilePath);
+    res.status(200).type(mime).setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.send(resizedImage);
     return;
-  } catch {
-    if (!safeBabyModeExtensionsImage.includes(ext) && !safeBabyModeExtensionsVideo.includes(ext)) {
-      res.setHeader('Content-Type', 'application/octet-stream');
-      res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+  } catch (error) {
+    if (res.headersSent) {
+      logText(error, 'error');
+      return;
     }
 
-    res.status(200).sendFile(baseFilePath);
-    return;
+    try {
+      await sendOriginal(isSafeMedia ? undefined : downloadHeaders);
+    } catch (fallbackError) {
+      logText(fallbackError, 'error');
+
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+      if (!res.headersSent) res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+    }
   }
 });
 
 //No one can upload to these other than the instance owner so no real risk here until we allow them to
-app.get('/icons/:serverid/:file', (req: Request, res: Response) => {
-  try {
-    const directoryPath = path.join(
-      process.cwd(),
-      'www_dynamic',
-      'icons',
-      req.params.serverid as string,
-    );
-
-    if (!fs.existsSync(directoryPath)) {
-      return res.status(404).send('File not found');
-    }
-
-    const files = fs.readdirSync(directoryPath);
-    const matchedFile = files.find((file: string) =>
-      file.startsWith((req.params.file as string).split('.')[0]),
-    );
-
-    if (!matchedFile) {
-      return res.status(404).send('File not found');
-    }
-
-    const filePath = path.join(directoryPath, matchedFile);
-
-    res.status(200).sendFile(filePath);
-    return;
-  } catch (error) {
-    logText(error, 'error');
-
-    return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
-  }
-});
+app.get(
+  '/icons/:serverid/:file',
+  serveByHash((req) => `icons/${path.basename(req.params.serverid as string)}`),
+);
 
 app.get('/app-assets/:applicationid/store/:file', (req: Request, res: Response) => {
   try {
@@ -692,199 +693,40 @@ app.get(
   },
 );
 
-app.get('/channel-icons/:channelid/:file', (req: Request, res: Response) => {
-  try {
-    const directoryPath = path.join(
-      process.cwd(),
-      'www_dynamic',
-      'group_icons',
-      req.params.channelid as string,
-    );
+app.get(
+  '/channel-icons/:channelid/:file',
+  serveByHash((req) => `group_icons/${path.basename(req.params.channelid as string)}`),
+);
 
-    if (!fs.existsSync(directoryPath)) {
-      return res.status(404).send('File not found');
-    }
+app.get(
+  '/app-icons/:applicationid/:file',
+  serveByHash((req) => `applications_icons/${path.basename(req.params.applicationid as string)}`),
+);
 
-    const files = fs.readdirSync(directoryPath);
-    const matchedFile = files.find((file: string) =>
-      file.startsWith((req.params.file as string).split('.')[0]),
-    );
+app.get(
+  '/splashes/:serverid/:file',
+  serveByHash((req) => `splashes/${path.basename(req.params.serverid as string)}`),
+);
 
-    if (!matchedFile) {
-      return res.status(404).send('File not found');
-    }
+app.get(
+  '/banners/:serverid/:file',
+  serveByHash((req) => `banners/${path.basename(req.params.serverid as string)}`),
+);
 
-    const filePath = path.join(directoryPath, matchedFile);
+app.get(
+  '/avatars/:userid/:file',
+  serveByHash((req) => {
+    const userid = req.params.userid as string;
 
-    res.status(200).sendFile(filePath);
-    return;
-  } catch (error) {
-    logText(error, 'error');
+    //to-do think of long term solution to webhook overrides
+    return `avatars/${path.basename(userid.includes('WEBHOOK_') ? userid.split('_')[1] : userid)}`;
+  }),
+);
 
-    return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
-  }
-});
-
-app.get('/app-icons/:applicationid/:file', (req: Request, res: Response) => {
-  try {
-    const directoryPath = path.join(
-      process.cwd(),
-      'www_dynamic',
-      'applications_icons',
-      req.params.applicationid as string,
-    );
-
-    if (!fs.existsSync(directoryPath)) {
-      return res.status(404).send('File not found');
-    }
-
-    const files = fs.readdirSync(directoryPath);
-    const matchedFile = files.find((file: string) =>
-      file.startsWith((req.params.file as string).split('.')[0]),
-    );
-
-    if (!matchedFile) {
-      return res.status(404).send('File not found');
-    }
-
-    const filePath = path.join(directoryPath, matchedFile);
-
-    res.status(200).sendFile(filePath);
-    return;
-  } catch (error) {
-    logText(error, 'error');
-
-    return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
-  }
-});
-
-app.get('/splashes/:serverid/:file', (req: Request, res: Response) => {
-  try {
-    const directoryPath = path.join(
-      process.cwd(),
-      'www_dynamic',
-      'splashes',
-      req.params.serverid as string,
-    );
-
-    if (!fs.existsSync(directoryPath)) {
-      return res.status(404).send('File not found');
-    }
-
-    const files = fs.readdirSync(directoryPath);
-    const matchedFile = files.find((file: string) =>
-      file.startsWith((req.params.file as string).split('.')[0]),
-    );
-
-    if (!matchedFile) {
-      return res.status(404).send('File not found');
-    }
-
-    const filePath = path.join(directoryPath, matchedFile);
-
-    res.status(200).sendFile(filePath);
-    return;
-  } catch (error) {
-    logText(error, 'error');
-
-    return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
-  }
-});
-
-app.get('/banners/:serverid/:file', (req: Request, res: Response) => {
-  try {
-    const directoryPath = path.join(
-      process.cwd(),
-      'www_dynamic',
-      'banners',
-      req.params.serverid as string,
-    );
-
-    if (!fs.existsSync(directoryPath)) {
-      return res.status(404).send('File not found');
-    }
-
-    const files = fs.readdirSync(directoryPath);
-    const matchedFile = files.find((file: string) =>
-      file.startsWith((req.params.file as string).split('.')[0]),
-    );
-
-    if (!matchedFile) {
-      return res.status(404).send('File not found');
-    }
-
-    const filePath = path.join(directoryPath, matchedFile);
-
-    res.status(200).sendFile(filePath);
-    return;
-  } catch (error) {
-    logText(error, 'error');
-
-    return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
-  }
-});
-
-app.get('/avatars/:userid/:file', (req: Request, res: Response) => {
-  try {
-    let userid = req.params.userid;
-
-    if (req.params.userid.includes('WEBHOOK_')) {
-      userid = (req.params.userid as string).split('_')[1];
-    } //to-do think of long term solution to webhook overrides
-
-    const directoryPath = path.join(process.cwd(), 'www_dynamic', 'avatars', userid as string);
-
-    if (!fs.existsSync(directoryPath)) {
-      return res.status(404).send('File not found');
-    }
-
-    const files = fs.readdirSync(directoryPath);
-    const matchedFile = files.find((file: string) =>
-      file.startsWith((req.params.file as string).split('.')[0]),
-    );
-
-    if (!matchedFile) {
-      return res.status(404).send('File not found');
-    }
-
-    const filePath = path.join(directoryPath, matchedFile);
-
-    res.status(200).sendFile(filePath);
-    return;
-  } catch (error) {
-    logText(error, 'error');
-
-    return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
-  }
-});
-
-app.get('/emojis/:file', (req: Request, res: Response) => {
-  try {
-    const directoryPath = path.join(process.cwd(), 'www_dynamic', 'emojis');
-
-    if (!fs.existsSync(directoryPath)) {
-      return res.status(404).send('File not found');
-    }
-
-    const files = fs.readdirSync(directoryPath);
-    const matchedFile = files.find((file: string) =>
-      file.startsWith((req.params.file as string).split('.')[0]),
-    );
-
-    if (!matchedFile) {
-      return res.status(404).send('File not found');
-    }
-
-    const filePath = path.join(directoryPath, matchedFile);
-
-    res.status(200).sendFile(filePath);
-    return;
-  } catch (error) {
-    logText(error, 'error');
-
-    return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
-  }
-});
+app.get(
+  '/emojis/:file',
+  serveByHash(() => 'emojis'),
+);
 
 app.use('/assets', express.static(path.join(process.cwd(), 'www_static', 'assets')));
 
@@ -902,26 +744,17 @@ if (ctx.config.serveDesktopClient) {
 
 app.use(clientMiddleware);
 
-app.get('/api/users/:userid/avatars/:file', (req: Request, res: Response) => {
+app.get('/api/users/:userid/avatars/:file', async (req: Request, res: Response) => {
   try {
-    const filePath = path.join(
-      process.cwd(),
-      'www_dynamic',
-      'avatars',
-      req.params.userid as string,
-      req.params.file as string,
-    );
+    const key = `avatars/${path.basename(req.params.userid as string)}/${path.basename(req.params.file as string)}`;
 
-    if (!fs.existsSync(filePath)) {
-      return res.status(404).send('File not found');
+    if (!(await UploadService.send(req, res, key))) {
+      res.status(404).send('File not found');
     }
-
-    res.status(200).sendFile(filePath);
-    return;
   } catch (error) {
     logText(error, 'error');
 
-    return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+    if (!res.headersSent) res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
   }
 });
 

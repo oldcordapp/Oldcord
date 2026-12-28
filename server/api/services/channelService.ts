@@ -224,7 +224,7 @@ export const ChannelService = {
         let iconHash = channelData.icon;
 
         if (channelData.icon?.includes('data:image/')) {
-          iconHash = UploadService.saveImage('group_icons', channelId, channelData.icon);
+          iconHash = await UploadService.saveImage('group_icons', channelId, channelData.icon);
         }
 
         const updatedGroup = await prisma.groupChannel.update({

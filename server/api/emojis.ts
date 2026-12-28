@@ -1,6 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
 import { Router } from 'express';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'fs';
 import type { ZodType } from 'zod';
 
 import { events } from '../bus/publish.ts';
@@ -20,6 +19,7 @@ import {
   type EmojiUpdateRequest,
 } from '../types/requests/emojiRequests.ts';
 import { AuditLogService } from './services/auditLogService.ts';
+import { UploadService } from './services/uploadService.ts';
 
 const router = Router({ mergeParams: true });
 
@@ -113,14 +113,9 @@ router.post(
       }
 
       const emoji_id = Snowflake.generate();
-      const dir = './www_dynamic/emojis';
-      const filePath = `${dir}/${emoji_id}.${image.extension}`;
+      const fileKey = `emojis/${emoji_id}.${image.extension}`;
 
-      if (!existsSync(dir)) {
-        mkdirSync(dir, { recursive: true });
-      }
-
-      writeFileSync(filePath, Buffer.from(image.data, 'base64'));
+      await UploadService.put(fileKey, Buffer.from(image.data, 'base64'));
 
       const newEmoji: StoredEmoji = {
         id: emoji_id,
@@ -132,7 +127,7 @@ router.post(
       try {
         await saveEmojis(guild.id, updatedEmojis);
       } catch (error) {
-        rmSync(filePath, { force: true }); // don't leave an orphaned file behind
+        await UploadService.remove(fileKey); // don't leave an orphaned file behind
         throw error;
       }
 
@@ -228,6 +223,10 @@ router.delete(
       const remaining = emojis.filter((x) => x.id !== emoji_id);
 
       await saveEmojis(guild.id, remaining);
+
+      const fileKey = await UploadService.findByHash('emojis', emoji_id);
+
+      if (fileKey) await UploadService.remove(fileKey);
 
       await AuditLogService.insertEntry(
         guild.id,
