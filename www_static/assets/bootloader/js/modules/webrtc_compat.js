@@ -494,7 +494,7 @@ function patchTrackSwapping(proto) {
     const t =
       live.find((tr) => released.has(tr.sender) && ofKind(tr)) ||
       live.find((tr) => tr.sender.track === track) ||
-      (first && first.sender.track == null ? first : null);
+      (first && first.sender.track === null ? first : null);
 
     if (t) {
       released.delete(t.sender);
