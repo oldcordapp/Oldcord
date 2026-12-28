@@ -60,6 +60,15 @@ router.delete(
         return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
       }
 
+      const stored = await prisma.invite.findUnique({
+        where: { code: invite.code },
+        select: { code: true },
+      });
+
+      if (!stored) {
+        return res.status(404).json(errors.response_404.UNKNOWN_INVITE);
+      }
+
       const auditChanges = [
         { key: 'code', old_value: invite.code },
         { key: 'channel_id', old_value: invite.channel.id },

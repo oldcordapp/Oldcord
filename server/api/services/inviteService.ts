@@ -22,6 +22,36 @@ type InviteWithRelations = Prisma.InviteGetPayload<{
 }>;
 
 export const InviteService = {
+  _formatInviteGuild(guild: InviteWithRelations['guild']): Invite['guild'] {
+    return {
+      id: guild.id,
+      name: guild.name,
+      icon: guild.icon,
+      splash: guild.splash ?? null,
+      owner_id: guild.owner_id,
+      features: Array.isArray(guild.features) ? (guild.features as string[]) : [],
+      region: guild.region,
+      afk_channel_id: guild.afk_channel_id,
+      afk_timeout: guild.afk_timeout,
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-assignment
+      verification_level: guild.verification_level,
+      roles: [],
+      members: [],
+      channels: [],
+    };
+  },
+  _formatInviteChannel(
+    channel: InviteWithRelations['channel'],
+    guild_id: string,
+  ): Invite['channel'] {
+    return {
+      id: channel.id,
+      name: channel.name ?? 'Channel ' + channel.id,
+      guild_id: guild_id,
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-assignment
+      type: channel.type,
+    };
+  },
   _formatInviteResponse(invite: InviteWithRelations): Invite {
     return {
       code: invite.code,
@@ -32,29 +62,34 @@ export const InviteService = {
       max_uses: invite.maxUses,
       uses: invite.uses,
       created_at: invite.createdAt,
-      guild: {
-        id: invite.guild.id,
-        name: invite.guild.name,
-        icon: invite.guild.icon,
-        splash: invite.guild.splash ?? null,
-        owner_id: invite.guild.owner_id,
-        features: Array.isArray(invite.guild.features) ? (invite.guild.features as string[]) : [],
-        region: invite.guild.region,
-        afk_channel_id: invite.guild.afk_channel_id,
-        afk_timeout: invite.guild.afk_timeout,
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-assignment
-        verification_level: invite.guild.verification_level,
-        roles: [],
-        members: [],
-        channels: [],
-      },
-      channel: {
-        id: invite.channel.id,
-        name: invite.channel.name ?? 'Channel ' + invite.channel.id,
-        guild_id: invite.guild.id,
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-assignment
-        type: invite.channel.type,
-      },
+      guild: this._formatInviteGuild(invite.guild),
+      channel: this._formatInviteChannel(invite.channel, invite.guild.id),
+    };
+  },
+
+  async getVanityInvite(code: string): Promise<Invite | null> {
+    const guild = await prisma.guild.findFirst({ where: { vanity_url: code } });
+
+    if (!guild) return null;
+
+    const channel = await prisma.channel.findFirst({
+      where: { guild_id: guild.id, type: 0 },
+      orderBy: { position: 'asc' },
+    });
+
+    if (!channel) return null;
+
+    return {
+      code: code,
+      temporary: false,
+      revoked: false,
+      inviter: null,
+      max_age: 0,
+      max_uses: 0,
+      uses: 0,
+      expires_at: null,
+      guild: this._formatInviteGuild(guild),
+      channel: this._formatInviteChannel(channel, guild.id),
     };
   },
 
@@ -76,6 +111,10 @@ export const InviteService = {
     });
 
     if (!invite) {
+      const vanity = await this.getVanityInvite(code);
+
+      if (vanity) return vanity;
+
       throw new ApiError({
         status: 404,
         message: errors.response_404.UNKNOWN_INVITE,
@@ -102,28 +141,34 @@ export const InviteService = {
       },
     });
 
-    if (!invite) return { status: 404, error: 'UNKNOWN_INVITE' };
+    const guild =
+      invite?.guild ??
+      (await prisma.guild.findFirst({ where: { vanity_url: code }, include: guildInclude }));
 
-    const canJoin = await GuildService.canJoin(user_id, invite.guild.id);
+    if (!guild) return { status: 404, error: 'UNKNOWN_INVITE' };
+
+    const canJoin = await GuildService.canJoin(user_id, guild.id);
 
     if (!canJoin.canJoin) {
       return { status: 403, error: canJoin.reason ?? 'Unknown Error' };
     }
 
-    if (invite.maxUses && invite.maxUses > 0 && invite.uses && invite.uses >= invite.maxUses) {
+    if (invite?.maxUses && invite.maxUses > 0 && invite.uses && invite.uses >= invite.maxUses) {
       return { status: 403, error: 'INVITE_MAX_USES_REACHED' };
     }
 
-    const result = await GuildService.addMember(user_id, invite.guild.id, invite.guild);
+    const result = await GuildService.addMember(user_id, guild.id, guild);
 
     if (result.status !== 200 || !result.data) {
       return { status: result.status, error: result.error?.message ?? 'Internal Server Error' };
     }
 
-    await prisma.invite.update({
-      where: { code },
-      data: { uses: { increment: 1 } },
-    });
+    if (invite) {
+      await prisma.invite.update({
+        where: { code },
+        data: { uses: { increment: 1 } },
+      });
+    }
 
     return result.data;
   },

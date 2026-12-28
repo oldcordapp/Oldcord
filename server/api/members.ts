@@ -367,7 +367,7 @@ router.patch(
           suppress: voiceState.suppress,
         });
 
-        const rtcUrl = globalUtils.generateRTCServerURL();
+        const rtcUrl = globalUtils.generateRTCInternalURL();
 
         // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
         if (rtcUrl && voiceState) {

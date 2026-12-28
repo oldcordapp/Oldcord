@@ -506,7 +506,7 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
 
     const token = globalUtils.generateString(30);
 
-    const output = await fetch(`http://${url}/internal/sync`, {
+    const output = await fetch(`http://${globalUtils.generateRTCInternalURL()}/internal/sync`, {
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${process.env.RTC_SECRET_KEY ?? 'CHANGEME'}`,

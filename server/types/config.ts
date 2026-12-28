@@ -7,6 +7,7 @@ export interface Config {
   assets_cdn_url: string; //Using your own hosted CDN with oldcord assets? Put it here!
   media_server_public_ip: boolean; //Are you hosting a public facing Oldcord instance? This is then true, or false, if you don't care about voice.
   signaling_server_url: string;
+  signaling_internal_url?: string; //How this instance reaches the RTC server's internal API (e.g. its VPC address:port). Falls back to signaling_server_url.
   signaling_server_port: number;
   udp_server_port: number;
   port: number;

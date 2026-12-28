@@ -256,6 +256,10 @@ const globalUtils = {
   generateRTCServerURL: (): string => {
     return _config.signaling_server_url;
   },
+  generateRTCInternalURL: (): string => {
+    // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
+    return _config.signaling_internal_url || _config.signaling_server_url;
+  },
   generateString: (length: number): string => {
     let result = '';
     const characters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
