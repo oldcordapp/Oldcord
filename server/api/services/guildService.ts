@@ -143,6 +143,7 @@ export const GuildService = {
       }),
       features: guild.features as string[],
       exclusions: guild.exclusions as string[],
+      vanity_url_code: guild.vanity_url ?? null,
       widget_enabled: false,
       widget_channel_id: null,
       premium_progress_bar_enabled: guild.premium_progress_bar_enabled,
@@ -400,6 +401,7 @@ export const GuildService = {
             premium_tier: new_level,
             features: Array.from(featuresSet),
           },
+          include: guildInclude,
         });
 
         if (updatedGuild.system_channel_id) {
@@ -419,7 +421,7 @@ export const GuildService = {
           );
         }
 
-        await events.toGuild(updatedGuild.id, 'GUILD_UPDATE', updatedGuild);
+        await events.toGuild(updatedGuild.id, 'GUILD_UPDATE', this._formatResponse(updatedGuild));
 
         return {
           id: subscription_id,
@@ -569,10 +571,10 @@ export const GuildService = {
             premium_tier: new_level,
             features: finalFeatures,
           },
-          include: { roles: true, channels: true },
+          include: guildInclude,
         });
 
-        await events.toGuild(updatedGuild.id, 'GUILD_UPDATE', updatedGuild);
+        await events.toGuild(updatedGuild.id, 'GUILD_UPDATE', this._formatResponse(updatedGuild));
 
         return true;
       });
@@ -1075,9 +1077,10 @@ export const GuildService = {
         data: {
           vanity_url: vanity_url,
         },
+        include: guildInclude,
       });
 
-      await events.toGuild(updatedGuild.id, 'GUILD_UPDATE', updatedGuild);
+      await events.toGuild(updatedGuild.id, 'GUILD_UPDATE', this._formatResponse(updatedGuild));
 
       return { success: true, vanity_url: updatedGuild.vanity_url ?? '' };
     } catch (error) {

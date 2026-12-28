@@ -964,9 +964,8 @@ router.get(
   '/:guildid/vanity-url',
   guildMiddleware,
   guildPermissionsMiddleware('ADMINISTRATOR'),
-  cacheForMiddleware(60 * 10, 'private', false),
   (req: Request, res: Response) => {
-    return res.status(200).json({ code: req.guild.vanity_url_code });
+    return res.status(200).json({ code: req.guild.vanity_url_code ?? null });
   },
 );
 
@@ -993,7 +992,8 @@ router.patch(
 
       req.guild.vanity_url_code = code;
 
-      return res.status(200).json({ code: result.vanity_url });
+      // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
+      return res.status(200).json({ code: result.vanity_url || null });
     } catch (error) {
       logText(error, 'error');
 
