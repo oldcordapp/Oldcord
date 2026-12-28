@@ -230,6 +230,7 @@ function buildLimiter(
     windowMs,
     limit: max,
     store: new ClusterRateLimitStore(`${timeframe}:`),
+    validate: { creationStack: false },
     keyGenerator: (req: Request) =>
       (req.account as Account | undefined)?.id ?? ipKeyGenerator(req.ip ?? ''),
     skip: (req: Request) => {
@@ -250,7 +251,34 @@ function buildLimiter(
   });
 }
 
+function getLimiter(
+  timeframe: RatelimitCategory,
+  ignore_trusted: boolean,
+  entry: { timeFrame: number; maxPerTimeFrame: number },
+): RateLimitRequestHandler {
+  const cacheKey = `${timeframe}:${String(ignore_trusted)}`;
+  const signature = `${entry.timeFrame.toString()}:${entry.maxPerTimeFrame.toString()}`;
+  let limiter = limiters.get(cacheKey);
+
+  if (limiter?.signature !== signature) {
+    limiter = {
+      signature,
+      handler: buildLimiter(timeframe, ignore_trusted, entry.timeFrame, entry.maxPerTimeFrame),
+    };
+    limiters.set(cacheKey, limiter);
+  }
+
+  return limiter.handler;
+}
+
 function rateLimitMiddleware(timeframe: RatelimitCategory, ignore_trusted = true) {
+  const initialConfig = config.ratelimit_config as Config['ratelimit_config'] | undefined;
+  const initialEntry = initialConfig?.[timeframe];
+
+  if (initialConfig?.enabled && initialEntry?.timeFrame) {
+    getLimiter(timeframe, ignore_trusted, initialEntry);
+  }
+
   return function (req: Request, res: Response, next: NextFunction) {
     if (!ctx.config?.ratelimit_config) {
       next();
@@ -265,19 +293,7 @@ function rateLimitMiddleware(timeframe: RatelimitCategory, ignore_trusted = true
       return;
     }
 
-    const cacheKey = `${timeframe}:${String(ignore_trusted)}`;
-    const signature = `${entry.timeFrame.toString()}:${entry.maxPerTimeFrame.toString()}`;
-    let limiter = limiters.get(cacheKey);
-
-    if (limiter?.signature !== signature) {
-      limiter = {
-        signature,
-        handler: buildLimiter(timeframe, ignore_trusted, entry.timeFrame, entry.maxPerTimeFrame),
-      };
-      limiters.set(cacheKey, limiter);
-    }
-
-    return limiter.handler(req, res, next);
+    return getLimiter(timeframe, ignore_trusted, entry)(req, res, next);
   };
 }
 
