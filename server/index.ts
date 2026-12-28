@@ -74,7 +74,7 @@ import { AccountService } from './api/services/accountService.ts';
 import { DatabaseService } from './api/services/databaseService.ts';
 import { clusterPresence, createBus, deliverLocally, sessionIndex } from './bus/index.ts';
 import ctx from './context.ts';
-import emailer from './helpers/emailer.js';
+import emailer, { type EmailConfig } from './helpers/emailer.js';
 import mrServer from './mrserver.ts';
 import { prisma } from './prisma.ts';
 import type { Config } from './types/config.ts';
@@ -189,8 +189,50 @@ ctx.slowmodeCache = new Map();
 ctx.gatewayIntentMap = new Map();
 ctx.using_media_relay = globalUtils.config.mr_server.enabled;
 
-if (globalUtils.config.email_config.enabled) {
-  ctx.emailer = new emailer(globalUtils.config.email_config);
+if (process.env.MAIL_ENABLED?.toLowerCase() === 'true') {
+  const config: EmailConfig = {
+    fromAddress: '',
+    username: '',
+    password: '',
+    ['api-key']: '',
+    platform: '',
+    host: '',
+    enabled: false,
+    max_per_timeframe: 0,
+    timeframe_ms: 0,
+    ratelimiter_modifier: 0,
+  };
+
+  try {
+    config['api-key'] = process.env.BREVO_API_KEY !== '' ? process.env.BREVO_API_KEY : '';
+    config.platform = process.env.MAIL_PLATFORM !== '' ? process.env.MAIL_PLATFORM : '';
+    config.fromAddress =
+      (process.env.MAIL_FROM_ADDRESS !== '' ? process.env.MAIL_FROM_ADDRESS : '') ?? '';
+    config.host = process.env.MAIL_HOST !== '' ? process.env.MAIL_HOST : '';
+    config.username = process.env.MAIL_USERNAME !== '' ? process.env.MAIL_USERNAME : '';
+    config.password = process.env.MAIL_PASSWORD !== '' ? process.env.MAIL_PASSWORD : '';
+    config.timeframe_ms =
+      process.env.MAIL_TIMEFRAME_MS !== ''
+        ? parseInt(process.env.MAIL_TIMEFRAME_MS ?? '86400000')
+        : 0;
+    config.ratelimiter_modifier =
+      process.env.MAIL_RATELIMIT_MODIFIER !== ''
+        ? parseInt(process.env.MAIL_RATELIMIT_MODIFIER ?? '1.2')
+        : 1;
+    config.max_per_timeframe =
+      process.env.MAX_PER_TIMEFRAME !== '' ? parseInt(process.env.MAX_PER_TIMEFRAME ?? '100') : 100;
+    config.enabled = true;
+  } catch {
+    //shut the fuck up eslint
+    config.enabled = false;
+
+    logText(
+      'Failed to parse email_config from .env! Emails have been forcefully disabled on this instance. Make sure you have each entry with their corresponding "s.',
+      'error',
+    );
+  }
+
+  ctx.emailer = new emailer(config);
 }
 
 ctx.sessions = new Map<string, Session>();
@@ -935,15 +977,18 @@ app.get('/channels/:guildid/:channelid', (_req: Request, res: Response) => {
 app.get('/instance', (req: Request, res: Response) => {
   const portAppend = globalUtils.nonStandardPort ? ':' + config.port.toString() : '';
   const base_url = config.base_url + portAppend;
+  const captchaSecretKey = process.env.CAPTCHA_SECRET_KEY;
+  const captchaSiteKey = process.env.CAPTCHA_SITE_KEY;
 
   res.json({
     instance: config.instance,
     custom_invite_url:
       config.custom_invite_url == '' ? base_url + '/invite' : config.custom_invite_url,
     gateway: globalUtils.generateGatewayURL(req),
-    captcha_options: config.captcha_config.enabled
-      ? { ...config.captcha_config, secret_key: undefined }
-      : {},
+    captcha_options:
+      captchaSecretKey && captchaSecretKey !== '' && captchaSiteKey && captchaSiteKey !== ''
+        ? { type: 'recaptchav2', secret_key: undefined, site_key: captchaSiteKey, enabled: true }
+        : {},
     assets_cdn_url: config.assets_cdn_url || 'https://cdn.oldcordapp.com',
   });
 });

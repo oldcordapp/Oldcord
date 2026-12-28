@@ -1,7 +1,6 @@
 import type { Request, Response } from 'express';
 import { Router } from 'express';
 
-import ctx from '../context.ts';
 import { response_500 } from '../helpers/errors.ts';
 import { logText } from '../helpers/logger.ts';
 import { cacheForMiddleware, rateLimitMiddleware } from '../helpers/middlewares.ts';
@@ -62,14 +61,14 @@ router.get(
     try {
       const query = req.query.q as string | undefined;
 
-      if (!query || !ctx.config?.klipy_api_key) {
+      if (process.env.KLIPY_API_KEY === '' || !process.env.KLIPY_API_KEY) {
         return res.json([]);
       }
 
       const baseUrl = 'https://api.klipy.com/v2/search';
       const params = new URLSearchParams({
-        q: query,
-        key: ctx.config.klipy_api_key,
+        q: query ?? '',
+        key: process.env.KLIPY_API_KEY,
         limit: '50',
         media_filter: 'tinygif',
       }).toString();

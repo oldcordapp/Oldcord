@@ -1,5 +1,3 @@
-import ctx from "../context.ts";
-
 export interface RecaptchaSiteVerifyResponse {
   success: boolean;
   challenge_ts?: string;
@@ -8,15 +6,15 @@ export interface RecaptchaSiteVerifyResponse {
 }
 
 export async function verify(answer: string): Promise<boolean> {
-  const secret = ctx.config?.captcha_config.secret_key;
+  const secret = process.env.CAPTCHA_SECRET_KEY;
 
-  if (!secret || !answer) {
+  if (!secret || secret === '' || !answer) {
     return false;
   }
 
   try {
     const params = new URLSearchParams();
-    
+
     params.append('secret', secret);
     params.append('response', answer);
 

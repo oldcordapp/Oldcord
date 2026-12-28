@@ -5,7 +5,12 @@ interface JSONReviverContext {
   source: string;
 }
 
-type JSONReviver = (this: unknown, key: string, value: unknown, context: JSONReviverContext) => unknown;
+type JSONReviver = (
+  this: unknown,
+  key: string,
+  value: unknown,
+  context: JSONReviverContext,
+) => unknown;
 
 interface JSON {
   parse(text: string, reviver?: JSONReviver): unknown;
@@ -13,12 +18,4 @@ interface JSON {
 
 interface SyntaxError {
   status: number;
-}
-
-declare global {
-  var config: {
-    captcha_config?: {
-      secret_key: string;
-    };
-  };
 }

@@ -31,6 +31,15 @@ import { AuthService } from './services/authService.ts';
 
 const isInviteRequest = (req: Request) => !!req.header('referer')?.includes('/invite/');
 
+const isCaptchaEnabled = () => {
+  return process.env.CAPTCHA_SITE_KEY &&
+    process.env.CAPTCHA_SITE_KEY !== '' &&
+    process.env.CAPTCHA_SECRET_KEY &&
+    process.env.CAPTCHA_SECRET_KEY !== ''
+    ? true
+    : false;
+};
+
 function validateRegister(req: Request, res: Response, next: NextFunction): void {
   const limits = ctx.config?.limits;
 
@@ -46,13 +55,13 @@ function validateRegister(req: Request, res: Response, next: NextFunction): void
       limits: { email: limits.email, password: limits.password, username: limits.username },
       legacy: req.client_build === 'june_12_2015',
       isInvite: isInviteRequest(req),
-      captchaEnabled: !!ctx.config?.captcha_config.enabled,
+      captchaEnabled: isCaptchaEnabled(),
     }),
   )(req, res, next);
 }
 
 const validateVerify = (req: Request, res: Response, next: NextFunction) => {
-  validateBody(VerifyEmailRequest(!!ctx.config?.captcha_config.enabled))(req, res, next);
+  validateBody(VerifyEmailRequest(isCaptchaEnabled()))(req, res, next);
 };
 
 router.post(
@@ -106,7 +115,7 @@ router.post(
       //We get around this by redirecting clients on 2015/2016 who wish to make an account to a working 2018 client then back to their original clients after they make their account/whatever.
 
       // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-      if (ctx.config?.captcha_config.enabled && !(await verify(body.captcha_key!))) {
+      if (isCaptchaEnabled() && !(await verify(body.captcha_key!))) {
         return res.status(400).json({ captcha_key: 'Invalid captcha response.' });
       }
 
@@ -282,7 +291,7 @@ router.post(
 
       let emailToken: string | null = globalUtils.generateString(60);
 
-      if (!ctx.config?.email_config.enabled) {
+      if (process.env.MAIL_ENABLED?.toLowerCase() !== 'true') {
         emailToken = null;
       }
 
@@ -387,7 +396,7 @@ router.post(
         return res.status(401).json(errors.response_401.UNAUTHORIZED);
       }
 
-      if (ctx.config?.captcha_config.enabled) {
+      if (isCaptchaEnabled()) {
         // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
         const verifyAnswer = await verify(captcha_key!);
 
@@ -459,7 +468,7 @@ router.post(
         return res.status(204).send();
       }
 
-      if (!ctx.config?.email_config.enabled) {
+      if (process.env.MAIL_ENABLED?.toLowerCase() !== 'true') {
         return res.status(204).send();
       }
 

@@ -26,7 +26,6 @@ export interface Config {
   max_message_embeds: number;
   require_release_date_cookie: boolean;
   cache_authenticated_get_requests: boolean;
-  klipy_api_key: string;
   mr_server: {
     enabled: boolean;
     agents: string[];
@@ -59,20 +58,6 @@ export interface Config {
   };
   cert_path: string;
   key_path: string;
-  captcha_config: {
-    type: string;
-    secret_key: string;
-    site_key: string;
-    enabled: boolean;
-  };
-  email_config: {
-    fromAddress: string;
-    'brevo-api-key': string;
-    enabled: boolean;
-    max_per_timeframe: number;
-    timeframe_ms: number;
-    ratelimiter_modifier: number;
-  };
   limits: {
     username: {
       min: number;

@@ -23,7 +23,6 @@
   },
   "require_release_date_cookie": true,
   "cache_authenticated_get_requests": true,
-  "klipy_api_key": "",
   "mr_server": {
     "enabled": false,
     "port": 4444,
@@ -56,20 +55,6 @@
   },
   "cert_path": "",
   "key_path": "",
-  "captcha_config": {
-    "type": "recaptchav2",
-    "secret_key": "6LeIxAcTAAAAAGG-vFI1TnRWxMZNFuojJ4WifJWe",
-    "site_key": "6LeIxAcTAAAAAJcZVRqyHh71UMIEGNQ_MXjiZKhI",
-    "enabled": true
-  },
-  "email_config": {
-    "fromAddress": "support@example.com",
-    "brevo-api-key": "",
-    "enabled": false,
-    "timeframe_ms": 86400000,
-    "ratelimiter_modifier": 1.2,
-    "max_per_timeframe": 100
-  },
   "limits": {
     "username": {
       "min": 2,
@@ -131,7 +116,6 @@
   "integration_config": [],
   "ratelimit_config": {
     "enabled": false,
-    "deep_mode": false,
     "registration": {
       "maxPerTimeFrame": 50,
       "timeFrame": 3600000,
