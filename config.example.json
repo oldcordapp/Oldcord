@@ -8,7 +8,6 @@
   "media_server_public_ip": false,
   "signaling_server_url": "",
   "signaling_internal_url": "",
-  "signaling_server_port": 5000,
   "port": 1337,
   "ws_port": 1337,
   "includePortInUrl": true,

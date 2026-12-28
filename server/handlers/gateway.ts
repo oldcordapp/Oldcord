@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-base-to-string */
 import type WebSocket from 'ws';
 
 import { ChannelService } from '../api/services/channelService.ts';
@@ -506,21 +507,33 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
 
     const token = globalUtils.generateString(30);
 
-    const output = await fetch(`http://${globalUtils.generateRTCInternalURL()}/internal/sync`, {
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${process.env.RTC_SECRET_KEY ?? 'CHANGEME'}`,
-      },
-      body: JSON.stringify({
-        user_id: socket.session.user.id,
-        server_id: guild_id ?? channel_id, //When you're dm calling someone you don't have a guild id lol
-        channel_id: channel_id,
-        session_id: session.id,
-        token: token,
-      }),
-      method: 'POST',
-      signal: AbortSignal.timeout(5000),
-    });
+    const internalUrl = globalUtils.generateRTCInternalURL();
+
+    let output: Response;
+
+    try {
+      output = await fetch(`http://${internalUrl}/internal/sync`, {
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${process.env.RTC_SECRET_KEY ?? 'CHANGEME'}`,
+        },
+        body: JSON.stringify({
+          user_id: socket.session.user.id,
+          server_id: guild_id ?? channel_id, //When you're dm calling someone you don't have a guild id lol
+          channel_id: channel_id,
+          session_id: session.id,
+          token: token,
+        }),
+        method: 'POST',
+        redirect: 'error',
+        signal: AbortSignal.timeout(5000),
+      });
+    } catch (error) {
+      const reason = error instanceof Error ? String(error.cause ?? error.message) : String(error);
+
+      logText(`Voice: could not reach the signaling server at ${internalUrl} (${reason})`, 'error');
+      return;
+    }
 
     if (!output.ok) {
       logText(`Voice: signaling server rejected the sync (${output.status.toString()})`, 'error');

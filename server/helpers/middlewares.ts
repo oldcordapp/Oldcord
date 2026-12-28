@@ -540,7 +540,13 @@ function instanceMiddleware(flag_check: string) {
 
     if (check) {
       if (flag_check === 'VERIFIED_EMAIL_REQUIRED') {
-        if (req.account.verified) {
+        const account = req.account as Account | undefined;
+
+        if (!account) {
+          return res.status(401).json(errors.response_401.UNAUTHORIZED);
+        }
+
+        if (account.verified) {
           next();
           return;
         }
