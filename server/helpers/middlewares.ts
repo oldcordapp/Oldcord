@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
-import rateLimit from 'express-rate-limit';
+import rateLimit, { ipKeyGenerator, type RateLimitRequestHandler } from 'express-rate-limit';
 import { existsSync, mkdirSync, writeFileSync } from 'fs';
 import { ZodError, ZodType } from 'zod';
 
@@ -11,6 +11,7 @@ import { InviteService } from '../api/services/inviteService.ts';
 import { MessageService } from '../api/services/messageService.ts';
 import { OAuthService } from '../api/services/oauthService.ts';
 import { WebhookService } from '../api/services/webhookService.ts';
+import { ClusterRateLimitStore } from '../bus/limits.ts';
 import ctx from '../context.ts';
 import { prisma } from '../prisma.ts';
 import type { Account, AccountSettings } from '../types/account.ts';
@@ -217,6 +218,38 @@ function clientMiddleware(req: Request, res: Response, next: NextFunction) {
 
 type RatelimitCategory = keyof Omit<Config['ratelimit_config'], 'enabled'>;
 
+const limiters = new Map<string, { signature: string; handler: RateLimitRequestHandler }>();
+
+function buildLimiter(
+  timeframe: RatelimitCategory,
+  ignore_trusted: boolean,
+  windowMs: number,
+  max: number,
+): RateLimitRequestHandler {
+  return rateLimit({
+    windowMs,
+    limit: max,
+    store: new ClusterRateLimitStore(`${timeframe}:`),
+    keyGenerator: (req: Request) =>
+      (req.account as Account | undefined)?.id ?? ipKeyGenerator(req.ip ?? ''),
+    skip: (req: Request) => {
+      const accountId = (req.account as Account | undefined)?.id;
+
+      return ignore_trusted && !!accountId && !!ctx.config?.trusted_users.includes(accountId);
+    },
+    handler: (req: Request, res: Response) => {
+      const resetTime = req.rateLimit?.resetTime?.getTime();
+      const retryAfter = resetTime ? Math.ceil(resetTime - Date.now()) : Math.ceil(windowMs);
+
+      res.status(429).json({
+        ...errors.response_429.RATE_LIMITED,
+        retry_after: retryAfter,
+        global: true,
+      });
+    },
+  });
+}
+
 function rateLimitMiddleware(timeframe: RatelimitCategory, ignore_trusted = true) {
   return function (req: Request, res: Response, next: NextFunction) {
     if (!ctx.config?.ratelimit_config) {
@@ -232,33 +265,19 @@ function rateLimitMiddleware(timeframe: RatelimitCategory, ignore_trusted = true
       return;
     }
 
-    const rL = rateLimit({
-      windowMs: entry.timeFrame,
-      max: entry.maxPerTimeFrame,
-      handler: (req: Request, res: Response) => {
-        if (
-          ignore_trusted &&
-          req.account.id &&
-          ctx.config?.trusted_users.includes(req.account.id)
-        ) {
-          next();
-          return;
-        }
+    const cacheKey = `${timeframe}:${String(ignore_trusted)}`;
+    const signature = `${entry.timeFrame.toString()}:${entry.maxPerTimeFrame.toString()}`;
+    let limiter = limiters.get(cacheKey);
 
-        const resetTime = req.rateLimit?.resetTime?.getTime();
-        const retryAfter = resetTime
-          ? Math.ceil(resetTime - Date.now())
-          : Math.ceil(entry.timeFrame);
+    if (limiter?.signature !== signature) {
+      limiter = {
+        signature,
+        handler: buildLimiter(timeframe, ignore_trusted, entry.timeFrame, entry.maxPerTimeFrame),
+      };
+      limiters.set(cacheKey, limiter);
+    }
 
-        res.status(429).json({
-          ...errors.response_429.RATE_LIMITED,
-          retry_after: retryAfter,
-          global: true,
-        });
-      },
-    });
-
-    return rL(req, res, next);
+    return limiter.handler(req, res, next);
   };
 }
 

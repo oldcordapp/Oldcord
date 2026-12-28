@@ -73,7 +73,14 @@ import { Readable } from 'stream';
 import { AccountService } from './api/services/accountService.ts';
 import { DatabaseService } from './api/services/databaseService.ts';
 import { UploadService } from './api/services/uploadService.ts';
-import { clusterPresence, createBus, deliverLocally, sessionIndex } from './bus/index.ts';
+import {
+  clusterLimits,
+  clusterPresence,
+  clusterVoice,
+  createBus,
+  deliverLocally,
+  sessionIndex,
+} from './bus/index.ts';
 import ctx from './context.ts';
 import emailer, { type EmailConfig } from './helpers/emailer.js';
 import mrServer from './mrserver.ts';
@@ -244,7 +251,9 @@ ctx.nodeId = config.node?.id ?? 'main';
 ctx.bus = createBus(config, ctx.nodeId);
 
 sessionIndex.attach(ctx.bus, deliverLocally);
+clusterVoice.start(ctx.bus, ctx.nodeId, deliverLocally);
 clusterPresence.start(ctx.bus, ctx.nodeId, deliverLocally);
+clusterLimits.start(ctx.bus, ctx.nodeId);
 
 if (config.bus?.type === 'nats') {
   Snowflake.useNodeWorker(ctx.nodeId, config.node?.worker_id);

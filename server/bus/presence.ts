@@ -28,6 +28,11 @@ interface PresenceEntry {
 
 type Deliver = (event: BusEvent) => Promise<void>;
 
+interface NodeWatcher {
+  joined: (node: string) => void;
+  left: (node: string) => void;
+}
+
 const HEARTBEAT_MS = 5000;
 const NODE_TIMEOUT_MS = 15000;
 const STATUS_ORDER: StatusType[] = ['online', 'dnd', 'idle'];
@@ -63,6 +68,7 @@ class ClusterPresence {
 
   private remote = new Map<string, Map<string, NodePresence>>();
   private nodes = new Map<string, { startedAt: number; lastSeen: number }>();
+  private watchers: NodeWatcher[] = [];
   private timer: NodeJS.Timeout | null = null;
   private unsubscribe: (() => void) | null = null;
 
@@ -89,6 +95,10 @@ class ClusterPresence {
     this.timer = null;
     this.unsubscribe = null;
     this.bus = null;
+  }
+
+  watchNodes(watcher: NodeWatcher) {
+    this.watchers.push(watcher);
   }
 
   remoteFor(userId: string): NodePresence[] {
@@ -145,11 +155,16 @@ class ClusterPresence {
         if (known) {
           logText(`Node "${node}" restarted`, 'OLDCORD');
           this.dropNode(node);
+
+          for (const watcher of this.watchers) watcher.left(node);
         } else {
           logText(`Node "${node}" joined the cluster`, 'OLDCORD');
         }
 
         void this.sendSnapshot();
+
+        for (const watcher of this.watchers) watcher.joined(node);
+
         return;
       }
       case CLUSTER.SNAPSHOT: {
@@ -210,6 +225,8 @@ class ClusterPresence {
       this.nodes.delete(node);
 
       const dropped = this.dropNode(node);
+
+      for (const watcher of this.watchers) watcher.left(node);
 
       logText(
         `Node "${node}" stopped responding, marking ${dropped.length.toString()} user(s) offline`,

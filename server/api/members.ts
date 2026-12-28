@@ -3,6 +3,7 @@ import { Router } from 'express';
 import type { ZodType } from 'zod';
 
 import { events } from '../bus/publish.ts';
+import { clusterVoice } from '../bus/voice.ts';
 import ctx from '../context.ts';
 import errors from '../helpers/errors.ts';
 import globalUtils from '../helpers/globalutils.ts';
@@ -211,9 +212,7 @@ router.patch(
       const actorId = req.account.id;
       const body = req.body as MemberUpdateRequest;
       const reason = auditReason(req);
-      const voiceState = ctx.guild_voice_states
-        .get(guild.id)
-        ?.find((v) => v.user_id === member.user.id);
+      let voiceState = clusterVoice.find(guild.id, member.user.id);
       const can = (permission: GuildPermission) =>
         permissions.hasGuildPermissionTo(guild.id, actorId, permission);
       const auditChanges: AuditLogChange[] = [];
@@ -346,10 +345,14 @@ router.patch(
       }
 
       if (voiceState) {
-        voiceState.channel_id = body.channel_id ?? voiceState.channel_id ?? null;
-        voiceState.mute = body.mute ?? voiceState.mute;
-        voiceState.deaf = body.deaf ?? voiceState.deaf;
+        voiceState = await clusterVoice.patch(guild.id, member.user.id, {
+          channel_id: body.channel_id ?? voiceState.channel_id ?? null,
+          mute: body.mute ?? voiceState.mute,
+          deaf: body.deaf ?? voiceState.deaf,
+        });
+      }
 
+      if (voiceState) {
         await events.toGuild(guild.id, 'VOICE_STATE_UPDATE', {
           guild_id: guild.id,
           channel_id: voiceState.channel_id ?? null,

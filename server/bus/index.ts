@@ -4,10 +4,12 @@ import { NatsBus } from './natsBus.ts';
 import type { EventBus } from './types.ts';
 
 export { deliverLocally } from './delivery.ts';
+export { clusterLimits } from './limits.ts';
 export { clusterPresence } from './presence.ts';
 export { events } from './publish.ts';
 export { sessionIndex } from './sessionIndex.ts';
 export type { Audience, BusEvent, EventBus } from './types.ts';
+export { clusterVoice } from './voice.ts';
 
 export function createBus(config: Config, nodeId: string): EventBus {
   const bus = config.bus ?? { type: 'local' };

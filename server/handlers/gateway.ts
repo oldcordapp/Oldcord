@@ -2,6 +2,7 @@ import type WebSocket from 'ws';
 
 import { ChannelService } from '../api/services/channelService.ts';
 import { events } from '../bus/publish.ts';
+import { clusterVoice } from '../bus/voice.ts';
 import ctx from '../context.ts';
 import globalUtils from '../helpers/globalutils.ts';
 import lazyRequest from '../helpers/lazyRequest.ts';
@@ -311,13 +312,10 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
   if (channel_id === null) {
     const targetContextId = callContextId ?? socket.current_guild_id;
     if (targetContextId && user_id) {
-      const voiceStates = ctx.guild_voice_states.get(targetContextId) ?? [];
-      const existingIndex = voiceStates.findIndex((v) => v.user_id === user_id);
+      const removed = await clusterVoice.remove(targetContextId, user_id);
 
-      if (existingIndex !== -1) {
-        voiceStates.splice(existingIndex, 1);
-        ctx.guild_voice_states.set(targetContextId, voiceStates);
-      }
+      //current_guild_id holds the channel id during DM calls, so guild_id can't be trusted here
+      if (removed) guild_id = removed.guild_id;
 
       // Dispatch event appropriately depending on whether it's a guild or DM channel
       if (guild_id) {
@@ -334,8 +332,7 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
           suppress: false,
         });
       } else {
-        // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-        await events.toPrivateChannel(channel_id!, 'VOICE_STATE_UPDATE', {
+        await events.toPrivateChannel(targetContextId, 'VOICE_STATE_UPDATE', {
           channel_id: null,
           guild_id: null,
           user_id: user_id,
@@ -445,11 +442,10 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
   }
 
   if (callContextId) {
-    const voiceStates = ctx.guild_voice_states.get(callContextId) ?? [];
-
-    let existingState = voiceStates.find((y) => y.user_id === socket.user_id);
+    let existingState = clusterVoice.find(callContextId, socket.user_id);
 
     if (existingState) {
+      existingState.session_id = socket.session.id;
       existingState.channel_id = channel_id;
       existingState.guild_id = guild_id ?? null;
       // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
@@ -473,10 +469,9 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
         self_video: self_video ?? false,
         suppress: false,
       };
-      voiceStates.push(existingState);
     }
 
-    ctx.guild_voice_states.set(callContextId, voiceStates);
+    await clusterVoice.set(callContextId, existingState);
 
     const voiceStatePayload = {
       channel_id: channel_id,

@@ -9,6 +9,7 @@ import multer, { MulterError } from 'multer';
 import { extname, join } from 'path';
 import type { ZodType } from 'zod';
 
+import { clusterLimits } from '../bus/limits.ts';
 import { events } from '../bus/publish.ts';
 import ctx from '../context.ts';
 import type { EmbedObject } from '../helpers/embedder.ts';
@@ -652,7 +653,7 @@ router.post(
             });
           }
 
-          ctx.slowmodeCache.set(key, currentTime);
+          clusterLimits.noteSlowmode(key, currentTime);
         } //Slowmode implementation
       }
 

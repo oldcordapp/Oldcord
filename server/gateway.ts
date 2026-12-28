@@ -6,6 +6,7 @@ import { WebSocketServer } from 'ws';
 import zlib from 'zlib';
 
 import { events } from './bus/publish.ts';
+import { clusterVoice } from './bus/voice.ts';
 import ctx from './context.ts';
 import { gatewayHandlers } from './handlers/gateway.js';
 import globalUtils from './helpers/globalutils.js';
@@ -221,31 +222,17 @@ export class GatewayServer extends EventEmitter {
   }
 
   public async handleClientClose(socket: WebSocket) {
-    if (socket.current_guild_id) {
-      const voiceStates = ctx.guild_voice_states.get(socket.current_guild_id);
-
-      if (!voiceStates) {
-        return;
-      }
-
-      const possibleIndex = voiceStates.findIndex((x) => x.user_id === socket.user_id);
-      const myVoiceState = voiceStates[possibleIndex];
-
-      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-      if (!myVoiceState) {
-        return;
-      }
-
-      myVoiceState.channel_id = null;
-
-      await events.toGuild(socket.current_guild_id, 'VOICE_STATE_UPDATE', myVoiceState);
-
-      voiceStates.splice(possibleIndex, 1);
-    }
-
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-    if (socket.session) {
-      socket.session.onClose();
+    if (!socket.session) return;
+
+    socket.session.onClose();
+
+    //Matched by session, so closing one client doesn't pull the user out of a call on another
+    for (const { contextId, state } of await clusterVoice.removeSession(socket.session.id)) {
+      const left = { ...state, channel_id: null };
+
+      if (state.guild_id) await events.toGuild(state.guild_id, 'VOICE_STATE_UPDATE', left);
+      else await events.toPrivateChannel(contextId, 'VOICE_STATE_UPDATE', left);
     }
   }
 

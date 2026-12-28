@@ -1,6 +1,7 @@
 import { totp } from 'speakeasy';
 
 import { events } from '../../bus/publish.ts';
+import { clusterVoice } from '../../bus/voice.ts';
 import ctx from '../../context.ts';
 import type { Prisma } from '../../generated/prisma/client/client.ts';
 import globalUtils from '../../helpers/globalutils.ts';
@@ -508,7 +509,7 @@ export const AccountService = {
     await removeFromGroupDms(userId);
     await handleMessages(userId);
     await removeGuildMemberships(userId, mini);
-    clearVoiceStates(userId);
+    await clearVoiceStates(userId);
 
     await prisma.user.delete({ where: { id: userId } });
 
@@ -793,16 +794,8 @@ async function removeGuildMemberships(
   }
 }
 
-function clearVoiceStates(userId: string) {
-  for (const [contextId, states] of ctx.guild_voice_states) {
-    const index = states.findIndex((state) => state.user_id === userId);
-
-    if (index === -1) continue;
-
-    const [state] = states.splice(index, 1);
-
-    ctx.guild_voice_states.set(contextId, states);
-
+async function clearVoiceStates(userId: string) {
+  for (const { state } of await clusterVoice.removeUser(userId)) {
     if (state.guild_id) {
       void events.toGuild(state.guild_id, 'VOICE_STATE_UPDATE', { ...state, channel_id: null });
     }

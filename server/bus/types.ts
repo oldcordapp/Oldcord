@@ -19,6 +19,12 @@ export const CLUSTER = {
   HEARTBEAT: 'OC_NODE_HEARTBEAT',
   PRESENCE: 'OC_PRESENCE',
   SNAPSHOT: 'OC_PRESENCE_SNAPSHOT',
+  RATELIMIT_HITS: 'OC_RATELIMIT_HITS',
+  SLOWMODE: 'OC_SLOWMODE_UPDATE',
+  VOICE_SET: 'OC_VOICE_SET',
+  VOICE_PATCH: 'OC_VOICE_PATCH',
+  VOICE_REMOVE: 'OC_VOICE_REMOVE',
+  VOICE_SNAPSHOT: 'OC_VOICE_SNAPSHOT',
 } as const;
 
 export type Variant = 'personalizeChannel' | 'personalizeGuild' | 'personalizeMessage';
@@ -46,4 +52,6 @@ export const subjects = {
   user: (userId: string) => `oc.user.${userId}`,
   guild: (guildId: string) => `oc.guild.${guildId}`,
   cluster: 'oc.cluster',
+  limits: 'oc.limits',
+  voice: 'oc.voice',
 };
