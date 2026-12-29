@@ -509,10 +509,17 @@ app.get('/attachments/:guildid/:channelid/:filename', async (req: Request, res: 
 
   res.setHeader('X-Content-Type-Options', 'nosniff'); //fuck you browser
 
-  const variantCache = 'private, max-age=31536000, immutable';
+  const browserTtl = ctx.config?.attachment_cache?.browser_ttl ?? 86400;
+  const edgeTtl = ctx.config?.attachment_cache?.edge_ttl ?? 2592000;
+  const originalCache = `public, max-age=${browserTtl.toString()}, s-maxage=${edgeTtl.toString()}`;
+  const variantCache = `private, max-age=${browserTtl.toString()}`;
 
   const sendOriginal = async (headers?: Record<string, string>) => {
-    if (!(await UploadService.send(req, res, fileKey, { headers }))) {
+    if (
+      !(await UploadService.send(req, res, fileKey, {
+        headers: { 'Cache-Control': originalCache, ...headers },
+      }))
+    ) {
       res.status(404).send('File not found');
     }
   };

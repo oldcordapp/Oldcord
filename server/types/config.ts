@@ -8,6 +8,10 @@ export interface Config {
   media_server_public_ip: boolean; //Are you hosting a public facing Oldcord instance? This is then true, or false, if you don't care about voice.
   signaling_server_url: string;
   signaling_internal_url?: string; //How this instance reaches the RTC server's internal API (e.g. its VPC address:port). Falls back to signaling_server_url.
+  attachment_cache?: {
+    browser_ttl: number; //Seconds a browser keeps an attachment. Deleted attachments can stay visible to people who already loaded them for this long.
+    edge_ttl: number; //Seconds a CDN such as Cloudflare keeps it. Purged on delete when CLOUDFLARE_ZONE_ID and CLOUDFLARE_PURGE_TOKEN are set.
+  };
   udp_server_port: number;
   port: number;
   ws_port: number;

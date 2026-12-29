@@ -302,6 +302,36 @@ export const UploadService = {
     await Promise.all(keys.map((key) => this.remove(key)));
   },
 
+  async purgeCdn(urls: string[]): Promise<void> {
+    const { CLOUDFLARE_ZONE_ID, CLOUDFLARE_PURGE_TOKEN } = process.env;
+
+    if (!CLOUDFLARE_ZONE_ID || !CLOUDFLARE_PURGE_TOKEN || urls.length === 0) return;
+
+    // Cloudflare takes at most 30 urls per purge request on most plans
+    for (let i = 0; i < urls.length; i += 30) {
+      try {
+        const response = await fetch(
+          `https://api.cloudflare.com/client/v4/zones/${CLOUDFLARE_ZONE_ID}/purge_cache`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${CLOUDFLARE_PURGE_TOKEN}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ files: urls.slice(i, i + 30) }),
+            signal: AbortSignal.timeout(5000),
+          },
+        );
+
+        if (!response.ok) {
+          logText(`Cloudflare cache purge failed (${response.status.toString()})`, 'error');
+        }
+      } catch (error) {
+        logText(error, 'error');
+      }
+    }
+  },
+
   async findByHash(dir: string, requested: string): Promise<string | null> {
     const base = requested.split('.')[0];
 

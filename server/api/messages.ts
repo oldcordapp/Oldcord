@@ -325,8 +325,19 @@ function processEmbeds(input: MessageEmbedInput[]): Embed[] {
 const attachmentDir = (channelId: string, fileId: string) =>
   join('.', 'www_dynamic', 'attachments', channelId, fileId);
 
+const attachmentOrigin = () =>
+  `${globalUtils.config.secure ? 'https' : 'http'}://${globalUtils.config.base_url}${globalUtils.nonStandardPort ? `:${String(ctx.config?.port)}` : ''}`;
+
 const removeAttachments = (channelId: string, ids: string[]) =>
-  Promise.all(ids.map((id) => UploadService.removePrefix(`attachments/${channelId}/${id}`)));
+  Promise.all(
+    ids.map(async (id) => {
+      const prefix = `attachments/${channelId}/${id}`;
+      const keys = await UploadService.list(`${prefix}/`);
+
+      await UploadService.removePrefix(prefix);
+      await UploadService.purgeCdn(keys.map((key) => `${attachmentOrigin()}/${key}`));
+    }),
+  );
 
 async function getVideoDimensions(
   filePath: string,
@@ -381,10 +392,8 @@ async function saveAttachment(
     size: file.size,
     name: sanitizedName,
     filename: sanitizedName,
-    // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
-    url: `${globalUtils.config.secure ? 'https' : 'http'}://${globalUtils.config.base_url}${globalUtils.nonStandardPort ? `:${ctx.config?.port.toString()}` : ''}/attachments/${channelId}/${fileId}/${sanitizedName}`,
-    // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
-    proxy_url: `${globalUtils.config.secure ? 'https' : 'http'}://${globalUtils.config.base_url}${globalUtils.nonStandardPort ? `:${ctx.config?.port.toString()}` : ''}/attachments/${channelId}/${fileId}/${sanitizedName}`,
+    url: `${attachmentOrigin()}/attachments/${channelId}/${fileId}/${sanitizedName}`,
+    proxy_url: `${attachmentOrigin()}/attachments/${channelId}/${fileId}/${sanitizedName}`,
     width: 0,
     height: 0,
   };

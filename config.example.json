@@ -8,6 +8,10 @@
   "media_server_public_ip": false,
   "signaling_server_url": "",
   "signaling_internal_url": "",
+  "attachment_cache": {
+    "browser_ttl": 86400,
+    "edge_ttl": 2592000
+  },
   "port": 1337,
   "ws_port": 1337,
   "includePortInUrl": true,
