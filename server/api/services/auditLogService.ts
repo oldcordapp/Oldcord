@@ -6,6 +6,7 @@ import Snowflake from '../../helpers/snowflake.ts';
 import { prisma } from '../../prisma.ts';
 import type { Account } from '../../types/account.ts';
 import {
+  AuditLogActionType,
   type AuditLogChange,
   type AuditLogEntry,
   type AuditLogOptions,
@@ -22,6 +23,20 @@ interface AuditLogWhereClause {
   };
   user_id?: string;
 }
+
+const LEGACY_AUDIT_LOG_CUTOFF = new Date('2018-12-21T00:00:00Z');
+
+const LEGACY_UNSUPPORTED_ACTIONS = [
+  AuditLogActionType.MEMBER_MOVE,
+  AuditLogActionType.MEMBER_DISCONNECT,
+  AuditLogActionType.BOT_ADD,
+  AuditLogActionType.MESSAGE_BULK_DELETE,
+  AuditLogActionType.MESSAGE_PIN,
+  AuditLogActionType.MESSAGE_UNPIN,
+  AuditLogActionType.INTEGRATION_CREATE,
+  AuditLogActionType.INTEGRATION_UPDATE,
+  AuditLogActionType.INTEGRATION_DELETE,
+];
 
 export const AuditLogService = {
   async insertEntry(
@@ -145,17 +160,14 @@ export const AuditLogService = {
       whereClause.user_id = user_id;
     }
 
+    const isLegacy = date !== undefined && date < LEGACY_AUDIT_LOG_CUTOFF;
+
     const entries = await prisma.auditLog.findMany({
       where: {
         ...whereClause,
-        action_type:
-          date && date.getFullYear() < 2019
-            ? whereClause.action_type !== undefined
-              ? whereClause.action_type < 74
-                ? whereClause.action_type
-                : undefined
-              : { lt: 74 } //NO MSG pins & unpin
-            : whereClause.action_type, // modern clients behave normally
+        action_type: isLegacy
+          ? { equals: whereClause.action_type, notIn: LEGACY_UNSUPPORTED_ACTIONS }
+          : whereClause.action_type,
       },
       take: clampedLimit,
       orderBy: { id: 'desc' },

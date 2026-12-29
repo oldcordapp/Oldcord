@@ -1,10 +1,19 @@
-import ytdl_core from '@distube/ytdl-core';
-const { getInfo } = ytdl_core;
-import { type CheerioAPI,load } from 'cheerio';
+import { type CheerioAPI, load } from 'cheerio';
 import { Jimp } from 'jimp';
 
 import ctx from '../context.ts';
 import { logText } from './logger.ts';
+
+const USER_AGENT = 'Bot: Mozilla/5.0 (compatible; Oldcordbot/2.0; +https://oldcordapp.com)';
+
+interface YouTubeOEmbed {
+  title: string;
+  author_name: string;
+  author_url: string;
+  thumbnail_url: string;
+  thumbnail_width: number;
+  thumbnail_height: number;
+}
 
 const hexToDecimal = (hex: string): number => {
   let cleanHex = hex;
@@ -62,9 +71,7 @@ const embedder = {
   getEmbedInfo: async (url: string): Promise<EmbedObject | null> => {
     try {
       const content = await fetch(url, {
-        headers: {
-          'User-Agent': 'Bot: Mozilla/5.0 (compatible; Oldcordbot/2.0; +https://oldcordapp.com)',
-        },
+        headers: { 'User-Agent': USER_AGENT },
       });
 
       if (!content.ok) {
@@ -142,9 +149,7 @@ const embedder = {
         const full_img = new URL(ogImage, url).href;
 
         fetch2 = await fetch(full_img, {
-          headers: {
-            'User-Agent': 'Bot: Mozilla/5.0 (compatible; Oldcordbot/2.0; +https://oldcordapp.com)',
-          },
+          headers: { 'User-Agent': USER_AGENT },
         });
 
         if (fetch2.ok) {
@@ -226,42 +231,47 @@ const embedder = {
 
   embedYouTube: async (url: string): Promise<EmbedObject> => {
     try {
-      const info = await getInfo(url);
-      const videoDetails = info.videoDetails;
+      const [oembedResult, pageResult] = await Promise.allSettled([
+        fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(url)}`),
+        fetch(url, { headers: { 'User-Agent': USER_AGENT, 'Accept-Language': 'en' } }),
+      ]);
 
-      const thumbnails = videoDetails.thumbnails;
+      if (oembedResult.status !== 'fulfilled' || !oembedResult.value.ok) {
+        return {};
+      }
 
-      const validThumbnails = thumbnails.filter(
-        (thumbnail) => thumbnail.width < 800 && thumbnail.height < 800,
-      );
+      const oembed = (await oembedResult.value.json()) as YouTubeOEmbed;
 
-      const largestThumbnail = validThumbnails.reduce((largest, current) => {
-        const largestSize = largest.width * largest.height;
-        const currentSize = current.width * current.height;
-        return currentSize > largestSize ? current : largest;
-      }, validThumbnails[0]);
+      if (!oembed.title) {
+        return {};
+      }
 
-      const thumbnailUrl = largestThumbnail.url;
-      const thumbnailWidth = largestThumbnail.width;
-      const thumbnailHeight = largestThumbnail.height;
-      const uploader = videoDetails.author.name;
-      const channelUrl = videoDetails.author.channel_url;
+      let description: string | null = null;
+
+      if (pageResult.status === 'fulfilled' && pageResult.value.ok) {
+        const $ = load(await pageResult.value.text());
+
+        description =
+          $('meta[property="og:description"]').attr('content') ??
+          $('meta[name="description"]').attr('content') ??
+          null;
+      }
 
       return {
         type: 'video',
         inlineMedia: true,
         url: url,
-        description: videoDetails.description ?? null,
-        title: videoDetails.title,
+        description: description,
+        title: oembed.title,
         thumbnail: {
-          proxy_url: `/proxy/${encodeURIComponent(thumbnailUrl)}`,
-          url: thumbnailUrl,
-          width: thumbnailWidth,
-          height: thumbnailHeight,
+          proxy_url: `/proxy/${encodeURIComponent(oembed.thumbnail_url)}`,
+          url: oembed.thumbnail_url,
+          width: oembed.thumbnail_width,
+          height: oembed.thumbnail_height,
         },
         author: {
-          url: channelUrl,
-          name: uploader,
+          url: oembed.author_url,
+          name: oembed.author_name,
         },
         provider: {
           url: 'https://youtube.com',
@@ -322,10 +332,13 @@ const embedder = {
 
       if (currentUrl.includes('youtube.com/watch?v=') || currentUrl.includes('youtu.be/')) {
         embed = await embedder.embedYouTube(currentUrl);
+
+        if (!embed.title) continue;
       }
 
       if (
-        (ctx.config.custom_invite_url !== '' && currentUrl.includes(ctx.config.custom_invite_url)) ||
+        (ctx.config.custom_invite_url !== '' &&
+          currentUrl.includes(ctx.config.custom_invite_url)) ||
         currentUrl.includes('/invite/') ||
         currentUrl.includes('/gifts/')
       ) {

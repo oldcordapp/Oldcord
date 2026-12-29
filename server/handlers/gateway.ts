@@ -179,9 +179,12 @@ async function handlePresence(socket: WebSocket, packet: GatewayPresencePacket) 
     gameField = activitiesField[0];
   }
 
-  let setStatusTo = !isLegacy ? d.status?.toLowerCase() : 'online';
+  const hasStatus = typeof d.status === 'string';
+  let setStatusTo = hasStatus ? d.status?.toLowerCase() : 'online';
 
-  const isIdleRequested = isLegacy ? d.idle_since != null || d.afk : d.since != 0 || d.afk;
+  const isIdleRequested = hasStatus
+    ? setStatusTo === 'idle' || (setStatusTo === 'online' && (d.since ?? 0) > 0)
+    : d.idle_since != null;
 
   if (isIdleRequested) {
     setStatusTo = 'idle';

@@ -312,7 +312,10 @@ router.patch(
         }
 
         if (newEmail) {
-          if (await globalUtils.badEmail(newEmail)) {
+          if (
+            ctx.config?.instance.flags.includes('ENFORCE_BAD_EMAILS') &&
+            (await globalUtils.badEmail(newEmail))
+          ) {
             return res.status(400).json({
               code: 400,
               email: 'That email address is not allowed. Try another.',

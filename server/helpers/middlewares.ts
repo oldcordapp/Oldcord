@@ -546,7 +546,7 @@ function instanceMiddleware(flag_check: string) {
           return res.status(401).json(errors.response_401.UNAUTHORIZED);
         }
 
-        if (account.verified) {
+        if (account.verified || account.bot) {
           next();
           return;
         }
@@ -1169,7 +1169,7 @@ function channelPermissionsMiddleware(permission: string) {
 
       const hasRoles = Array.isArray(memberData.roles) && memberData.roles.length > 0;
       const isOwner = guild.owner_id === sender.id;
-      const bypass = isOwner || hasRoles;
+      const bypass = isOwner || hasRoles || sender.bot;
 
       const now = Date.now();
 

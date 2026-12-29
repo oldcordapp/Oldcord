@@ -181,7 +181,7 @@ export const InviteService = {
     max_age: number,
     xkcdpass: boolean,
     regenerate: boolean,
-  ): Promise<Invite | null> {
+  ): Promise<{ invite: Invite; created: boolean } | null> {
     try {
       const sender = await prisma.user.findUnique({
         where: {
@@ -214,7 +214,10 @@ export const InviteService = {
         });
 
         if (existing) {
-          return this._formatInviteResponse({ ...existing, inviter: existing.inviter });
+          return {
+            invite: this._formatInviteResponse({ ...existing, inviter: existing.inviter }),
+            created: false,
+          };
         }
       }
 
@@ -240,7 +243,10 @@ export const InviteService = {
         },
       });
 
-      return this._formatInviteResponse({ ...newInvite, inviter: newInvite.inviter });
+      return {
+        invite: this._formatInviteResponse({ ...newInvite, inviter: newInvite.inviter }),
+        created: true,
+      };
     } catch (error) {
       logText(error, 'error');
       return null;

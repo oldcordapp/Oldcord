@@ -418,7 +418,7 @@ router.post(
         });
       }
 
-      const invite = await InviteService.createInvite(
+      const result = await InviteService.createInvite(
         channel.guild_id,
         channel.id,
         sender.id,
@@ -429,8 +429,14 @@ router.post(
         regenerate,
       );
 
-      if (!invite) {
+      if (!result) {
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+      }
+
+      const { invite, created } = result;
+
+      if (!created) {
+        return res.status(200).json(invite);
       }
 
       await AuditLogService.insertEntry(
