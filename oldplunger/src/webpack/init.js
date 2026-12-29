@@ -56,15 +56,18 @@ export function init() {
       Object.defineProperty(potentialWebpackRequire, 'p', {
         configurable: true,
         set: function (bundlePath) {
+          // Some 2015 builds load chunks from //d3dsisomax34re.cloudfront.net/assets/ instead of /assets/
+          const isAssetsPath = typeof bundlePath === 'string' && bundlePath.endsWith('/assets/');
+
           Object.defineProperty(potentialWebpackRequire, 'p', {
-            value: bundlePath,
+            value: isAssetsPath ? '/assets/' : bundlePath,
             writable: true,
             configurable: true,
           });
 
           // The following code is from Vencord
 
-          if (bundlePath !== '/assets/' || /(?:=>|{return)"[^"]/.exec(String(this.u))) {
+          if (!isAssetsPath || /(?:=>|{return)"[^"]/.exec(String(this.u))) {
             return;
           }
 

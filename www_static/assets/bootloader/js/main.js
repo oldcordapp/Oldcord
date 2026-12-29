@@ -385,6 +385,9 @@ class Bootloader {
     // Remove GLOBAL_ENV scripts
     html = html.replace(/<script(\s[^>]*)?>\s*window\.GLOBAL_ENV\s*=[\s\S]*?<\/script>/g, '');
 
+    // Remove the 2017 "fast connect" gateway socket, it opens long before the client is ready to adopt it
+    html = html.replace(/<script(\s[^>]*)?>(?:(?!<\/script>)[\s\S])*?window\._ws\s*=(?:(?!<\/script>)[\s\S])*?<\/script>/g, '');
+
     const parser = new DOMParser();
     const doc = parser.parseFromString(html, 'text/html');
     return { head: doc.head.innerHTML, body: doc.body.innerHTML };

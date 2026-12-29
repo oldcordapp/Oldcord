@@ -13,15 +13,17 @@ router.get(
   },
 );
 
+const STUN_SERVERS = [
+  'stun:stun.l.google.com:19302',
+  'stun:stun1.l.google.com:19302',
+  'stun:stun.cloudflare.com:3478',
+  'stun:stun.services.mozilla.com:3478',
+];
+
 router.get('/ice', (_req: Request, res: Response) => {
   return res.status(200).json({
-    servers: [
-      {
-        url: 'stun:stun.l.google.com:19302',
-        username: '',
-        credential: '',
-      },
-    ],
+    ttl: 60 * 60 * 24,
+    servers: STUN_SERVERS.map((url) => ({ url, username: '', credential: '' })),
   });
 });
 

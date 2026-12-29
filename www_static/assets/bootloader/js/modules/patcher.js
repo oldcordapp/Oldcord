@@ -57,7 +57,7 @@ const patcher = {
       '$1{}',
     );
     script = script.replace(
-      /(?:return\s+)?\w+(?:\.default|\["default"\])\.post\(\{[\s\S]*?url:\w+\.Endpoints\.TRACK[\s\S]*?\}\)(?:\.catch\(function\(\w\)\{[\s\S]*?\}\))?/g,
+      /(?:return\s+)?\w+(?:\.default|\["default"\])\.post\(\{(?:[^{}]|\{[^{}]*\})*?url:\w+\.Endpoints\.TRACK(?:[^{}]|\{[^{}]*\})*?\}\)(?:\.catch\(function\(\w\)\{[^{}]*\}\))?/g,
       'null;',
     );
     script = script.replace(
@@ -257,6 +257,14 @@ const patcher = {
     
     // Make fields consistent
     if (window.release_date.endsWith('_2015')) script = script.replaceAll('.presence.', '.presences.');
+
+    // Newer builds save "keybinds" in a shape the 2015 keybind store can't read, so skip entries that aren't keybinds
+    if (window.release_date.endsWith('_2015')) {
+      script = script.replace(
+        /(\w)=(\w)\["default"\]\.fromJS\((\w)\["default"\]\.get\((\w)\)\)\|\|new \2\["default"\]\.Map(?=,\1\.forEach\(function\(\w\)\{\w=Math\.max\(parseInt\(\w\.get\("id"\)\))/,
+        '$1=(function(x){return $2["default"].Iterable.isIterable(x)?x:new $2["default"].Map})($2["default"].fromJS($3["default"].get($4))).filter(function(e){return $2["default"].Map.isMap(e)&&e.has("id")})',
+      );
+    }
 
     // Use unified UserSearch worker script
     window.userSearchWorker = function () {
