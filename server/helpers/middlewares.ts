@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unnecessary-condition */
 import type { NextFunction, Request, Response } from 'express';
 import rateLimit, { ipKeyGenerator, type RateLimitRequestHandler } from 'express-rate-limit';
 import { existsSync, mkdirSync, writeFileSync } from 'fs';
@@ -272,7 +273,7 @@ function getLimiter(
 }
 
 function rateLimitMiddleware(timeframe: RatelimitCategory, ignore_trusted = true) {
-  const initialConfig = config.ratelimit_config as Config['ratelimit_config'] | undefined;
+  const initialConfig = config.ratelimit_config;
   const initialEntry = initialConfig?.[timeframe];
 
   if (initialConfig?.enabled && initialEntry?.timeFrame) {
@@ -288,7 +289,7 @@ function rateLimitMiddleware(timeframe: RatelimitCategory, ignore_trusted = true
     const ratelimitConfig = ctx.config.ratelimit_config;
     const entry = ratelimitConfig[timeframe];
 
-    if (!ratelimitConfig.enabled || !entry.timeFrame) {
+    if (!ratelimitConfig.enabled || !entry?.timeFrame) {
       next();
       return;
     }
@@ -476,7 +477,6 @@ async function authMiddleware(req: Request, res: Response, next: NextFunction) {
 
     const account = (await AccountService.getByToken(token)) as Account;
 
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
     if (!account) {
       return res.status(401).json(errors.response_401.UNAUTHORIZED);
     }
@@ -611,7 +611,6 @@ async function guildMiddleware(req: Request, res: Response, next: NextFunction) 
     if (guildid) {
       const guild = await GuildService.getById(guildid as string);
 
-      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
       if (!guild) {
         return res.status(404).json(errors.response_404.UNKNOWN_GUILD);
       }
@@ -755,7 +754,6 @@ async function userMiddleware(req: Request, res: Response, next: NextFunction) {
   if (userid) {
     const user = (await AccountService.getById(userid as string)) as Account;
 
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
     if (!user) {
       return res.status(404).json(errors.response_404.UNKNOWN_USER);
     }
@@ -782,11 +780,9 @@ async function inviteMiddleware(req: Request, res: Response, next: NextFunction)
         return res.status(404).json(errors.response_404.UNKNOWN_INVITE);
       }
 
-      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
       if (!req.guild && invite.channel.guild_id) {
         const guild = await GuildService.getById(invite.channel.guild_id);
 
-        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
         if (!guild) {
           return res.status(404).json(errors.response_404.UNKNOWN_GUILD);
         }
@@ -859,7 +855,6 @@ async function messageMiddleware(req: Request, res: Response, next: NextFunction
       return res.status(404).json(errors.response_404.UNKNOWN_MESSAGE);
     }
 
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
     const channelId = req.channel?.id ?? req.params.channelid;
 
     if (channelId && rawMessage.channel_id !== channelId) {
@@ -1097,7 +1092,7 @@ function channelPermissionsMiddleware(permission: string) {
           }
 
           const friends =
-            !sender.bot && !other.bot && globalUtils.areWeFriends(sender.id, other.id);
+            !sender.bot && !other.bot && (await globalUtils.areWeFriends(sender.id, other.id));
 
           const guilds = await prisma.guild.findMany({
             where: {
@@ -1120,7 +1115,7 @@ function channelPermissionsMiddleware(permission: string) {
 
           if (!friends) {
             const hasAllowedGuild = sharedGuilds.some((guild) => {
-              const senderAllows = !(sender.settings.restricted_guilds ?? []).includes(guild.id);
+              const senderAllows = !(sender.settings?.restricted_guilds ?? []).includes(guild.id);
 
               const recipientSettings = other.settings as unknown as AccountSettings | undefined;
               const recipientAllows = !(recipientSettings?.restricted_guilds ?? []).includes(

@@ -168,10 +168,14 @@ export class GatewayServer extends EventEmitter {
     };
 
     const acknowledge = (d: number) => {
-      socket.session.send({
-        op: GatewayOpcode.HEARTBEAT_ACK,
-        d: d,
-      });
+      const ack = { op: GatewayOpcode.HEARTBEAT_ACK, d: d };
+
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+      if (socket.session) {
+        socket.session.send(ack);
+      } else {
+        this.sendPayload(socket, ack);
+      }
     };
 
     socket.hb = {

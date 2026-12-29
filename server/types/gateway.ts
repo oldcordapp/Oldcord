@@ -15,11 +15,7 @@ const identifyPayload = z.object({
   op: z.literal(2),
   d: z.object({
     token: z.string(),
-    properties: z.object({
-      os: z.string(),
-      browser: z.string(),
-      device: z.string(),
-    }),
+    properties: z.looseObject({}).optional(),
     compress: z.boolean().optional(),
     large_threshold: z.number().min(50).max(250).optional(),
     shard: z.tuple([z.number(), z.number()]).optional(),
@@ -51,8 +47,10 @@ const heartbeatInfoPayload = z.object({
   t: z.string().nullish(),
 });
 
+const STRICT_OPCODES = new Set([1, 2, 6, 10]);
+
 export const FallbackGatewayPayloadSchema = z.object({
-  op: z.number(),
+  op: z.number().refine((op) => !STRICT_OPCODES.has(op)),
   d: z.unknown().optional(),
   s: z.number().nullable().optional(),
   t: z.string().nullable().optional(),
