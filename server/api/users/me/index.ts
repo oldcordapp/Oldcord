@@ -545,21 +545,16 @@ router.get(
   async (req: Request, res: Response) => {
     try {
       const account = req.account;
-      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-      const limit = parseInt(req.query.limit as string) ?? 25;
+      const limit = parseInt(req.query.limit as string) || 25;
       const guild_id = req.query.guild_id;
       const include_roles = (req.query.roles ?? '') === 'true';
       const include_everyone_mentions = req.query.everyone !== 'false';
       const before = req.query.before;
 
-      if (!guild_id) {
-        return res.status(200).json([]); //wtf why does this crash?
-      }
-
       const recentMentions = await MessageService.getRecentMentions(
         account.id,
         before ? (before as string) : undefined,
-        limit,
+        limit > 100 ? 100 : limit,
         include_roles,
         include_everyone_mentions,
         guild_id ? (guild_id as string) : undefined,

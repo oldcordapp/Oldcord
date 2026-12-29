@@ -48,7 +48,6 @@ router.get('/', async (req: Request, res: Response) => {
         channel_id: channel.id,
       },
       include: {
-        author: true,
         attachments: true,
       },
     });
@@ -216,51 +215,27 @@ router.post('/ack', async (req: Request, res: Response) => {
     const userId = req.account.id;
     const channelId = req.channel.id;
 
-    const latestPin = await prisma.message.findFirst({
+    const now = new Date().toISOString();
+
+    await prisma.acknowledgement.upsert({
       where: {
-        channel_id: channelId,
-        pinned: true,
-      },
-      orderBy: {
-        message_id: 'desc',
-      },
-      select: {
-        message_id: true,
-        timestamp: true,
-      },
-    });
-
-    if (latestPin) {
-      const messageId = latestPin.message_id;
-
-      await prisma.acknowledgement.upsert({
-        where: {
-          user_id_channel_id: {
-            user_id: userId,
-            channel_id: channelId,
-          },
-        },
-        update: {
-          message_id: messageId,
-          last_pin_timestamp: latestPin.timestamp,
-          timestamp: new Date().toISOString(),
-        },
-        create: {
+        user_id_channel_id: {
           user_id: userId,
           channel_id: channelId,
-          message_id: messageId,
-          last_pin_timestamp: latestPin.timestamp,
-          timestamp: new Date().toISOString(),
-          mention_count: 0,
         },
-      });
-
-      await events.toUser(userId, 'MESSAGE_ACK', {
+      },
+      update: {
+        last_pin_timestamp: now,
+      },
+      create: {
+        user_id: userId,
         channel_id: channelId,
-        message_id: messageId,
-        manual: true,
-      });
-    }
+        message_id: '0',
+        last_pin_timestamp: now,
+        timestamp: now,
+        mention_count: 0,
+      },
+    });
 
     return res.status(204).send();
   } catch (error) {

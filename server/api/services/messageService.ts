@@ -1,3 +1,5 @@
+/* eslint-disable @typescript-eslint/non-nullable-type-assertion-style */
+/* eslint-disable @typescript-eslint/no-unnecessary-type-assertion */
 /* eslint-disable @typescript-eslint/no-unsafe-enum-assignment */
 import { events } from '../../bus/publish.ts';
 import ctx from '../../context.ts';
@@ -6,11 +8,11 @@ import type { MessageGetPayload, MessageWhereInput } from '../../generated/prism
 import embedder, { type EmbedObject } from '../../helpers/embedder.ts';
 import globalUtils, { parseMentions } from '../../helpers/globalutils.ts';
 import { logText } from '../../helpers/logger.ts';
+import permissions from '../../helpers/permissions.ts';
 import { deconstruct, generate } from '../../helpers/snowflake.ts';
 import { prisma } from '../../prisma.ts';
 import type { Account } from '../../types/account.ts';
 import type { Attachment } from '../../types/attachment.ts';
-import type { Bot } from '../../types/bot.ts';
 import type { Embed } from '../../types/embed.ts';
 import { type Message, MessageType } from '../../types/message.js';
 import type { Reaction } from '../../types/reaction.ts';
@@ -25,7 +27,6 @@ interface ReactionSummary {
 
 type MessageWithRelations = MessageGetPayload<{
   include: {
-    author: true;
     attachments: true;
   };
 }>;
@@ -37,6 +38,64 @@ interface MentionsData {
 }
 
 export const MessageService = {
+  async _resolveAuthors(authorIds: string[]): Promise<Map<string, User>> {
+    const unique = [...new Set(authorIds)];
+    const webhookIds = unique.filter((id) => id.startsWith('WEBHOOK_'));
+    const accountIds = unique.filter((id) => !id.startsWith('WEBHOOK_'));
+
+    const [users, bots, webhooks] = await Promise.all([
+      accountIds.length
+        ? prisma.user.findMany({
+            where: { id: { in: accountIds } },
+            select: {
+              id: true,
+              username: true,
+              discriminator: true,
+              avatar: true,
+              bot: true,
+              premium: true,
+              flags: true,
+            },
+          })
+        : [],
+      accountIds.length
+        ? prisma.bot.findMany({
+            where: { id: { in: accountIds } },
+            select: { id: true, username: true, discriminator: true, avatar: true },
+          })
+        : [],
+      Promise.all(webhookIds.map(async (id) => [id, await AccountService.getById(id)] as const)),
+    ]);
+
+    const authors = new Map<string, User>();
+
+    for (const bot of bots) {
+      authors.set(bot.id, globalUtils.miniUserObject({ ...bot, bot: true } as User));
+    }
+
+    for (const user of users) {
+      authors.set(user.id, globalUtils.miniUserObject({ ...user, bot: user.bot ?? false } as User));
+    }
+
+    for (const [id, webhook] of webhooks) {
+      if (webhook) authors.set(id, webhook as User);
+    }
+
+    for (const id of unique) {
+      if (!authors.has(id)) {
+        authors.set(id, {
+          id,
+          username: 'Deleted User',
+          discriminator: '0000',
+          avatar: null,
+          bot: false,
+        });
+      }
+    }
+
+    return authors;
+  },
+
   formatMessage: (
     row: MessageGetPayload<{
       include: {
@@ -50,7 +109,6 @@ export const MessageService = {
     isWebhook: boolean,
   ): Message => {
     return {
-      // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
       type: row.type as MessageType, //8 = boost, 9 = boosted server, guild has reached level 1, 10 = level 2, 11 = level 3 (12 = i have added what a bla bla to this channel?)
       guild_id: row.guild_id ?? undefined, //Is this necessary here?
       id: row.message_id,
@@ -98,7 +156,10 @@ export const MessageService = {
       mentions.forEach((id: string) => allMentionIds.add(id));
     });
 
-    const mentionAccounts = await AccountService.getByIds(Array.from(allMentionIds));
+    const [mentionAccounts, authors] = await Promise.all([
+      AccountService.getByIds(Array.from(allMentionIds)),
+      this._resolveAuthors(messages.map((m) => m.author_id)),
+    ]);
     const accountMap = new Map(
       mentionAccounts.map((a) => [a.id, globalUtils.miniUserObject(a as Account)]),
     );
@@ -135,7 +196,7 @@ export const MessageService = {
 
       return this.formatMessage(
         msg,
-        globalUtils.miniUserObject(msg.author as User),
+        authors.get(msg.author_id) as User,
         mentions,
         mention_roles,
         reactions,
@@ -150,7 +211,6 @@ export const MessageService = {
         where: { message_id: id },
         include: {
           attachments: true,
-          author: true,
         },
       });
 
@@ -191,7 +251,7 @@ export const MessageService = {
           };
         }
       } else {
-        author = globalUtils.miniUserObject(message.author as User);
+        author = (await this._resolveAuthors([message.author_id])).get(message.author_id) as User;
       }
 
       const mentionsData = parseMentions(message.content || '');
@@ -236,7 +296,6 @@ export const MessageService = {
           edited_timestamp: new Date().toISOString(),
         },
         include: {
-          author: true,
           attachments: true,
         },
       });
@@ -249,9 +308,11 @@ export const MessageService = {
           ? JSON.parse(message.reactions)
           : (message.reactions ?? []);
 
+      const author = (await this._resolveAuthors([message.author_id])).get(message.author_id);
+
       return this.formatMessage(
         message,
-        globalUtils.miniUserObject(message.author as User),
+        author as User,
         mentions,
         mentionsData.mention_roles,
         reactions as Reaction[],
@@ -341,34 +402,75 @@ export const MessageService = {
     guildId?: string,
   ) {
     try {
-      const mentionConditions: MessageWhereInput[] = [{ content: { contains: `<@${userId}>` } }];
+      const memberships = await prisma.member.findMany({
+        where: { user_id: userId, ...(guildId && { guild_id: guildId }) },
+        select: { guild_id: true, roles: true },
+      });
+
+      if (!memberships.length) return [];
+
+      const mentionConditions: MessageWhereInput[] = [
+        { content: { contains: `<@${userId}>` } },
+        { content: { contains: `<@!${userId}>` } },
+      ];
 
       if (includeEveryone) {
         mentionConditions.push({ mention_everyone: true });
       }
 
       if (includeRoles) {
-        mentionConditions.push({ content: { contains: '<@&' } });
+        for (const membership of memberships) {
+          for (const roleId of membership.roles as string[]) {
+            mentionConditions.push({
+              guild_id: membership.guild_id,
+              content: { contains: `<@&${roleId}>` },
+            });
+          }
+        }
       }
 
       const whereClause: MessageWhereInput = {
-        ...(guildId && { guild_id: guildId }),
+        guild_id: { in: memberships.map((m) => m.guild_id) },
+        type: MessageType.DEFAULT,
         ...(beforeId && { message_id: { lt: beforeId } }),
         OR: mentionConditions,
       };
 
-      const messages = await prisma.message.findMany({
+      // Over-fetch a little since some of these can land in channels the user can't read
+      const candidates = await prisma.message.findMany({
         where: whereClause,
-        take: limit,
+        take: limit * 2,
         orderBy: { message_id: 'desc' },
         include: {
           attachments: true,
-          author: true,
         },
       });
 
+      const readable = new Map<string, boolean>();
+      const messages: typeof candidates = [];
+
+      for (const msg of candidates) {
+        if (messages.length >= limit) break;
+        if (!msg.guild_id) continue;
+
+        let canRead = readable.get(msg.channel_id);
+
+        if (canRead === undefined) {
+          canRead = await permissions.hasChannelPermissionTo(
+            msg.channel_id,
+            msg.guild_id,
+            userId,
+            'READ_MESSAGES',
+          );
+          readable.set(msg.channel_id, canRead);
+        }
+
+        if (canRead) messages.push(msg);
+      }
+
       if (!messages.length) return [];
 
+      const authors = await this._resolveAuthors(messages.map((m) => m.author_id));
       const mentionIds = new Set<string>();
 
       messages.forEach((msg) => {
@@ -384,16 +486,6 @@ export const MessageService = {
       const finalMessages: Message[] = [];
 
       for (const msg of messages) {
-        let authorObject: Account | User | Bot | null;
-
-        if (msg.author_id.startsWith('WEBHOOK_')) {
-          authorObject = await AccountService.getById(msg.author_id);
-        } else {
-          const rawAuthor = msg.author;
-
-          authorObject = globalUtils.miniUserObject(rawAuthor as User);
-        }
-
         const { mentions: parsedMentionIds, mention_roles } = parseMentions(msg.content || '');
         const mentions = parsedMentionIds
           .map((id: string) => accountMap.get(id))
@@ -405,7 +497,7 @@ export const MessageService = {
         finalMessages.push(
           this.formatMessage(
             msg,
-            globalUtils.miniUserObject(authorObject as User),
+            authors.get(msg.author_id) as User,
             mentions,
             mention_roles,
             [],
@@ -470,7 +562,6 @@ export const MessageService = {
             edited_timestamp: null,
           },
           include: {
-            author: true,
             attachments: true,
           },
         });
@@ -487,7 +578,7 @@ export const MessageService = {
         id: result.message_id,
         channel_id: result.channel_id,
         guild_id: result.guild_id ?? undefined,
-        author: globalUtils.miniUserObject(result.author as User),
+        author: (await this._resolveAuthors([result.author_id])).get(result.author_id) as User,
         content: result.content,
         timestamp: result.timestamp,
         edited_timestamp: result.edited_timestamp,
@@ -564,7 +655,6 @@ export const MessageService = {
           },
           include: {
             attachments: true,
-            author: true,
           },
         });
 
@@ -605,7 +695,7 @@ export const MessageService = {
           };
         }
       } else {
-        author = globalUtils.miniUserObject(createdMessage.author as User);
+        author = (await this._resolveAuthors([authorId])).get(authorId) as User;
       }
 
       const mentionAccounts = await AccountService.getByIds(mentionsData.mentions);
@@ -709,14 +799,14 @@ export const MessageService = {
           where: { channel_id: channelId, message_id: { lte: messageId } },
           orderBy: { message_id: 'desc' },
           take: halfLimit + 1,
-          include: { attachments: true, author: true },
+          include: { attachments: true },
         }),
 
         prisma.message.findMany({
           where: { channel_id: channelId, message_id: { gt: messageId } },
           orderBy: { message_id: 'asc' },
           take: halfLimit,
-          include: { attachments: true, author: true },
+          include: { attachments: true },
         }),
       ]);
 
@@ -753,7 +843,7 @@ export const MessageService = {
         where: whereClause,
         take: limit,
         orderBy: { message_id: afterId ? 'asc' : 'desc' },
-        include: { attachments: true, author: true },
+        include: { attachments: true },
       });
 
       // If we queried 'after', we need to flip back to descending for the client

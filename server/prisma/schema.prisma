@@ -43,7 +43,6 @@ model User {
   bans                  Ban[]
   connectedAccounts     ConnectedAccount[]
   webhooks              Webhook[]
-  messages              Message[]
   sentRelationships     Relationship[]     @relation("RelationshipSender")
   receivedRelationships Relationship[]     @relation("RelationshipReceiver")
   createdInvites        Invite[]           @relation("UserInvites")
@@ -140,13 +139,13 @@ model Channel {
   name                  String?
   nsfw                  Boolean?  @default(false)
   guild                 Guild?    @relation(fields: [guild_id], references: [id], onDelete: Cascade)
-  messages              Message[]
   rate_limit_per_user   Int?      @default(0)
   user_limit            Int?      @default(0)
   bitrate               Int?      @default(64000)
   position              Int?      @default(0)
   recipients            User[]
   invites               Invite[]
+  messages              Message[]
 
   @@map("channels")
 }
@@ -271,7 +270,6 @@ model Message {
   author_id        String
   content          String
   edited_timestamp String?
-  author           User         @relation(fields: [author_id], references: [id], onDelete: Cascade)
   channel          Channel      @relation(fields: [channel_id], references: [id], onDelete: Cascade)
   mention_everyone Boolean      @default(false)
   nonce            String?

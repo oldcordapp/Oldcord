@@ -848,7 +848,7 @@ async function messageMiddleware(req: Request, res: Response, next: NextFunction
   try {
     const rawMessage = await prisma.message.findUnique({
       where: { message_id: messageid },
-      include: { author: true, attachments: true },
+      include: { attachments: true },
     });
 
     if (!rawMessage) {
