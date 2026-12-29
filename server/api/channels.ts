@@ -174,6 +174,10 @@ router.patch(
           if (body.user_limit !== undefined) updated.user_limit = body.user_limit;
           if (body.bitrate !== undefined) updated.bitrate = body.bitrate;
         }
+
+        if (body.permission_overwrites) {
+          updated.permission_overwrites = body.permission_overwrites;
+        }
       }
 
       const outcome = await ChannelService.updateChannel(channel.id, updated);

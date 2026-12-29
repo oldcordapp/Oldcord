@@ -57,6 +57,16 @@ export const buildChannelUpdateRequest = (nameLimit: Limit) => {
       user_limit: z
         .preprocess(numeric, z.number({ error: 'Must be a number.' }).int().transform(clamp(0, 99)))
         .optional(),
+      permission_overwrites: z
+        .array(
+          z.object({
+            id: z.string(),
+            type: z.union([z.enum(['role', 'member']), z.literal(0), z.literal(1)]),
+            allow: z.number().int().min(0).max(2_147_483_647),
+            deny: z.number().int().min(0).max(2_147_483_647),
+          }),
+        )
+        .default([]),
     }),
   );
 };
