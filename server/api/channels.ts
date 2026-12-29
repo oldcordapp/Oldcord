@@ -22,7 +22,7 @@ import {
 import permissions from '../helpers/permissions.ts';
 import { prisma } from '../prisma.ts';
 import { AuditLogActionType, type AuditLogChange } from '../types/auditlog.ts';
-import { type Channel, ChannelType } from '../types/channel.ts';
+import { type Channel, ChannelType, type PermissionOverwrite } from '../types/channel.ts';
 import { MessageType } from '../types/message.ts';
 import {
   buildChannelUpdateRequest,
@@ -175,8 +175,9 @@ router.patch(
           if (body.bitrate !== undefined) updated.bitrate = body.bitrate;
         }
 
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
         if (body.permission_overwrites) {
-          updated.permission_overwrites = body.permission_overwrites;
+          updated.permission_overwrites = body.permission_overwrites as PermissionOverwrite[];
         }
       }
 
