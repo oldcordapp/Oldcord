@@ -545,8 +545,8 @@ router.get(
       const content = str(req.query.content);
 
       const offset = Math.max(parseInt(str(req.query.offset) ?? '0', 10) || 0, 0);
-      const limit_calc = parseInt(str(req.query.limit) ?? '50', 10);
-      const limit = limit_calc > 0 && limit_calc <= 50 ? limit_calc : 50;
+      const limit_calc = parseInt(str(req.query.limit) ?? '25', 10);
+      const limit = limit_calc > 0 && limit_calc <= 25 ? limit_calc : 25;
       const has = [req.query.has].flat().filter((x): x is string => typeof x === 'string');
       const include_nsfw = req.query.include_nsfw === 'true';
 
