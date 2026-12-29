@@ -4,6 +4,7 @@ import { Router } from 'express';
 import { getRegions } from '../helpers/globalutils.js';
 import { logText } from '../helpers/logger.ts';
 import { cacheForMiddleware } from '../helpers/middlewares.ts';
+import { AccountService } from './services/accountService.ts';
 const router = Router({ mergeParams: true });
 
 router.get(
@@ -101,7 +102,10 @@ async function getTurnServers(userId: string): Promise<{ servers: IceServer[]; t
 }
 
 router.get('/ice', async (req: Request, res: Response) => {
-  const account = req.account as { id: string; bot?: boolean } | undefined;
+  const token = req.headers.authorization;
+  const account = token
+    ? ((await AccountService.getByToken(token)) as { id: string; bot?: boolean } | null)
+    : null;
   const turn =
     account && !account.bot ? await getTurnServers(account.id) : { servers: [], ttl: TURN_TTL };
 

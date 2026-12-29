@@ -663,6 +663,13 @@ export function patchWebRTCScript(script, { oldplunger = false, forceP2P = false
   script = script.replaceAll(`"sdparta_"+`, ``);
   script = script.replaceAll(`sdparta_`, ``);
 
+  // 2017 - Sept 2018: the browser engine only fetches /voice/ice and hands the servers to its
+  // RTCPeerConnection in p2p mode, so STUN/TURN never reach the normal (rtc-server) voice path
+  script = script.replaceAll(
+    /(case \w+\.(?:Features|MediaEngineFeatures)\.ICE:)return this\.p2p/g,
+    '$1return!0',
+  );
+
   // 2015-2016: no munging and no plan-b, the server's SDP can be used as-is
   script = script.replace(
     `E["default"].createSessionDescription(e,this.payloadType,this.remoteSDP,t,n)`,
