@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unnecessary-condition */
 /* eslint-disable @typescript-eslint/no-base-to-string */
 import type WebSocket from 'ws';
 
@@ -49,7 +50,6 @@ interface PresenceObject {
 async function handleIdentify(socket: WebSocket, packet: GatewayIdentifyPacket) {
   const { token, intents, presence } = packet.d;
 
-  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
   if (socket.session?.user) {
     socket.close(4005, 'You have already identified.');
     return;
@@ -109,6 +109,9 @@ async function handleIdentify(socket: WebSocket, packet: GatewayIdentifyPacket) 
     ctx.gatewayIntentMap.delete(user.id);
   }
 
+  // Closed while we were looking the user up, its close event already ran without a session
+  if (socket.readyState !== socket.OPEN) return;
+
   const savedStatus = user.bot ? 'online' : (user.settings.status ?? 'online');
   const finalStatus = presence?.status === savedStatus ? presence.status : savedStatus;
 
@@ -134,6 +137,13 @@ async function handleIdentify(socket: WebSocket, packet: GatewayIdentifyPacket) 
 
   socket.session.start();
   await socket.session.prepareReady();
+
+  if (socket.readyState !== socket.OPEN) {
+    // handleClientClose already did this if the socket closed after the session was attached
+    if (!socket.session.dead) socket.session.onClose();
+    return;
+  }
+
   await socket.session.updatePresence(finalStatus, null, false, true);
 
   await prisma.user.update({
@@ -301,16 +311,14 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
   let guild_id: string | null | undefined = packet.d.guild_id;
   const { user_id, session } = socket;
 
-  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
   if (!session) {
     socket.close(4003, 'Not authenticated');
     return;
   }
 
   guild_id = guild_id ?? socket.current_guild_id;
-  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+
   if (channel_id === undefined) {
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
     channel_id = session.channel_id ?? null;
   }
 
@@ -377,7 +385,7 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
   callContextId = guild_id ?? channel_id;
 
   session.guild_id = guild_id ?? '0';
-  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+
   session.channel_id = channel_id ?? '0';
 
   socket.current_guild_id ??= guild_id ?? channel_id;
@@ -455,9 +463,9 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
       existingState.session_id = socket.session.id;
       existingState.channel_id = channel_id;
       existingState.guild_id = guild_id ?? null;
-      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+
       if (self_mute !== undefined) existingState.self_mute = self_mute;
-      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+
       if (self_deaf !== undefined) existingState.self_deaf = self_deaf;
 
       if (self_video !== undefined) existingState.self_video = self_video;
@@ -469,9 +477,9 @@ async function handleVoiceState(socket: WebSocket, packet: GatewayVoiceStatePack
         channel_id: channel_id,
         mute: false,
         deaf: false,
-        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+
         self_deaf: self_deaf ?? false,
-        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+
         self_mute: self_mute ?? false,
         self_video: self_video ?? false,
         suppress: false,
@@ -775,7 +783,6 @@ async function handleResume(socket: WebSocket, packet: GatewayResumePacket) {
     return;
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
   if (socket.session || socket.resumed) {
     socket.close(4005, 'Cannot resume at this time');
     return;
@@ -833,14 +840,29 @@ async function handleResume(socket: WebSocket, packet: GatewayResumePacket) {
   }
 
   if (session2.eventsBuffer.find((x) => x.seq == packet.d.seq)) {
-    socket.session = session2;
-
     await prisma.user.update({
       where: { id: user.id },
       data: { last_seen_at: new Date().toISOString() },
     });
 
-    socket.session.resume(session2.seq, socket);
+    if (socket.readyState !== socket.OPEN) return;
+
+    // terminate() may have run during the awaits above, leaving session2 unregistered
+    if (ctx.sessions.get(session_id) !== session2) {
+      socket.send(JSON.stringify({ op: GatewayOpcode.INVALID_SESSION, d: false }));
+      socket.close(4009, 'Session invalidated');
+      return;
+    }
+
+    const previous = session2.socket;
+
+    socket.session = session2;
+    session2.resume(packet.d.seq, socket);
+
+    if (previous !== socket && previous.readyState === previous.OPEN) {
+      previous.close(4009, 'Session resumed elsewhere');
+    }
+
     return;
   } else {
     socket.send(

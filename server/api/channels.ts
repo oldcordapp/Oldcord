@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unnecessary-condition */
 /* eslint-disable @typescript-eslint/no-unsafe-enum-comparison */
 import type { NextFunction, Request, Response } from 'express';
 import { Router } from 'express';
@@ -175,7 +176,6 @@ router.patch(
           if (body.bitrate !== undefined) updated.bitrate = body.bitrate;
         }
 
-        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
         if (body.permission_overwrites) {
           updated.permission_overwrites = body.permission_overwrites as PermissionOverwrite[];
         }
@@ -187,7 +187,6 @@ router.patch(
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
       }
 
-      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
       if (
         channel.guild_id &&
         channelType(req) === ChannelType.CATEGORY &&

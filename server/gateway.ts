@@ -229,6 +229,9 @@ export class GatewayServer extends EventEmitter {
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
     if (!socket.session) return;
 
+    // An old socket closing after its session resumed on a new one
+    if (socket.session.socket !== socket) return;
+
     socket.session.onClose();
 
     //Matched by session, so closing one client doesn't pull the user out of a call on another

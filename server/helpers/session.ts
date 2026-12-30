@@ -512,7 +512,7 @@ class session implements Session {
         _trace: [JSON.stringify(['oldcord-v4', { micros: 0, calls: ['oldcord-v4'] }])],
       });
 
-      void this.updatePresence('online', null, false);
+      void this.updatePresence(this.presence.status, this.presence.game, false);
     }
   }
   async prepareReady() {
