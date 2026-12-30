@@ -106,8 +106,6 @@ const embedder = {
       });
 
       if (!content.ok) {
-        console.log(await content.text());
-        console.log('return null here');
         return null;
       }
 
@@ -445,7 +443,6 @@ const embedder = {
         const result = await embedder.getEmbedInfo(currentUrl);
 
         if (result == null) {
-          console.log('uh null klipy embed');
           continue;
         }
 
