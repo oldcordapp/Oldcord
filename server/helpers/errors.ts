@@ -160,6 +160,10 @@ const errors = {
       code: 50012,
       message: 'Invalid OAuth State',
     },
+    OAUTH2_APPLICATION_REQUIRES_CODE_GRANT: {
+      code: 9000005,
+      message: 'This bot requires a code grant',
+    },
     INVALID_AUTHENTICATION_TOKEN: {
       code: 50014,
       message: 'Invalid authentication token',

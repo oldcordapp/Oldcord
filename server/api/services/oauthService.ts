@@ -1,5 +1,3 @@
-/* eslint-disable @typescript-eslint/no-misused-promises */
-/* eslint-disable @typescript-eslint/no-unnecessary-condition */
 import { genSalt, hash } from 'bcrypt';
 
 import type { Prisma } from '../../generated/prisma/client/client.ts';
@@ -176,10 +174,25 @@ export const OAuthService = {
     if (scope.includes('bot')) {
       const bot = dbApplication.bot;
 
-      if (!bot) return { status: 404, error: errors.response_404.UNKNOWN_APPLICATION };
+      if (!bot || (!bot.public && dbApplication.owner_id !== account_id)) {
+        throw new ApiError(
+          {
+            status: 404,
+            message: errors.response_404.UNKNOWN_APPLICATION,
+          },
+          404,
+        );
+      }
 
-      if (!bot.public && dbApplication.owner_id !== account_id) {
-        return { status: 404, error: errors.response_404.UNKNOWN_APPLICATION };
+      // There is no code grant flow yet, so a bot that requires one can't be added through the bot scope
+      if (bot.require_code_grant) {
+        throw new ApiError(
+          {
+            status: 400,
+            message: errors.response_400.OAUTH2_APPLICATION_REQUIRES_CODE_GRANT,
+          },
+          400,
+        );
       }
 
       const { public: is_public, require_code_grant, token: _token, ...botData } = bot;
@@ -205,18 +218,19 @@ export const OAuthService = {
       },
     });
 
-    const authorizedGuilds = guilds
-      .filter((guild) => {
-        const isOwner = guild.owner_id === account_id;
-        const isStaffOverride = isStaff && staffPrivilege >= 3;
-
-        return (
-          isOwner ||
+    const isStaffOverride = isStaff && staffPrivilege >= 3;
+    const canManage = await Promise.all(
+      guilds.map(
+        async (guild) =>
+          guild.owner_id === account_id ||
           isStaffOverride ||
-          permissions.hasGuildPermissionTo(guild.id, account_id, 'ADMINISTRATOR') ||
-          permissions.hasGuildPermissionTo(guild.id, account_id, 'MANAGE_GUILD')
-        );
-      })
+          (await permissions.hasGuildPermissionTo(guild.id, account_id, 'ADMINISTRATOR')) ||
+          (await permissions.hasGuildPermissionTo(guild.id, account_id, 'MANAGE_GUILD')),
+      ),
+    );
+
+    const authorizedGuilds = guilds
+      .filter((_, i) => canManage[i])
       .map((guild) => ({
         id: guild.id,
         icon: guild.icon,
@@ -251,10 +265,17 @@ export const OAuthService = {
       include: { bot: true },
     });
 
-    if (!application?.bot) {
+    if (!application?.bot || (!application.bot.public && application.owner_id !== userId)) {
       return {
         status: 404,
         error: errors.response_404.UNKNOWN_APPLICATION,
+      };
+    }
+
+    if (application.bot.require_code_grant) {
+      return {
+        status: 400,
+        error: errors.response_400.OAUTH2_APPLICATION_REQUIRES_CODE_GRANT,
       };
     }
 

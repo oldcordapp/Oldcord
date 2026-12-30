@@ -69,7 +69,7 @@ router.post(
       );
 
       if (result.status !== 200) {
-        return res.status(result.status).json(result);
+        return res.status(result.status).json(result.error);
       }
 
       return res.json({

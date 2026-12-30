@@ -56,7 +56,13 @@ router.get('/:applicationid', applicationMiddleware, (req: Request, res: Respons
       return res.status(404).json(errors.response_404.UNKNOWN_APPLICATION);
     }
 
-    return res.status(200).json(req.application);
+    return res
+      .status(200)
+      .json(
+        OAuthService.formatApplication(
+          req.application as unknown as Parameters<typeof OAuthService.formatApplication>[0],
+        ),
+      );
   } catch (error) {
     logText(error, 'error');
 
