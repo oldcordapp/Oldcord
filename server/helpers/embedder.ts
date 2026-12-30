@@ -18,6 +18,25 @@ const gifProviderOf = (url: string) => {
   return name ? { name, url: `https://${host}` } : null;
 };
 
+interface KlipyFile {
+  url: string;
+  width: number;
+  height: number;
+}
+
+type KlipyFormats = Partial<Record<'gif' | 'webp' | 'jpg' | 'mp4' | 'webm', KlipyFile>>;
+
+interface KlipyItemResponse {
+  result: boolean;
+  data?: {
+    slug: string;
+    title: string;
+    file: Partial<Record<'hd' | 'md' | 'sm' | 'xs', KlipyFormats>>;
+  };
+}
+
+const KLIPY_URL = /^https?:\/\/(?:www\.)?klipy\.com\/(gifs|stickers)\/([\w-]+)\/?$/;
+
 interface YouTubeOEmbed {
   title: string;
   author_name: string;
@@ -87,6 +106,8 @@ const embedder = {
       });
 
       if (!content.ok) {
+        console.log(await content.text());
+        console.log('return null here');
         return null;
       }
 
@@ -293,6 +314,60 @@ const embedder = {
     }
   },
 
+  embedKlipy: async (url: string): Promise<EmbedObject> => {
+    const match = KLIPY_URL.exec(url);
+    const key = process.env.KLIPY_API_KEY;
+
+    if (!match || !key) return {};
+
+    try {
+      const [, kind, slug] = match;
+      const response = await fetch(
+        `https://api.klipy.com/api/v1/${encodeURIComponent(key)}/${kind}/${encodeURIComponent(slug)}`,
+        { signal: AbortSignal.timeout(5000) },
+      );
+
+      if (!response.ok) return {};
+
+      const { data } = (await response.json()) as KlipyItemResponse;
+
+      if (!data) return {};
+
+      const sizes = [data.file.hd, data.file.md, data.file.sm, data.file.xs];
+      const image = sizes.find((f) => f?.gif)?.gif;
+      const video = sizes.find((f) => f?.mp4)?.mp4;
+
+      if (!image) return {};
+
+      const embed: EmbedObject = {
+        type: 'gifv',
+        url: url,
+        provider: { name: 'KLIPY', url: 'https://klipy.com' },
+        thumbnail: {
+          url: image.url,
+          proxy_url: `/proxy/${encodeURIComponent(image.url)}`,
+          width: image.width,
+          height: image.height,
+        },
+      };
+
+      if (video) {
+        embed.video = {
+          url: video.url,
+          proxy_url: `/proxy/${encodeURIComponent(video.url)}`,
+          width: video.width,
+          height: video.height,
+        };
+      }
+
+      return embed;
+    } catch (error) {
+      logText(error, 'error');
+
+      return {};
+    }
+  },
+
   generateMsgEmbeds: async (
     content: string,
     attachments: Attachment[],
@@ -344,6 +419,12 @@ const embedder = {
         if (!embed.title) continue;
       }
 
+      if (KLIPY_URL.test(currentUrl)) {
+        embed = await embedder.embedKlipy(currentUrl);
+
+        if (!embed.type) continue;
+      }
+
       if (
         (ctx.config.custom_invite_url !== '' &&
           currentUrl.includes(ctx.config.custom_invite_url)) ||
@@ -353,7 +434,7 @@ const embedder = {
         continue;
       }
 
-      if (!embed.title) {
+      if (!embed.title && !embed.type) {
         const urlObj = new URL(currentUrl);
 
         urlObj.search = '';
@@ -364,6 +445,7 @@ const embedder = {
         const result = await embedder.getEmbedInfo(currentUrl);
 
         if (result == null) {
+          console.log('uh null klipy embed');
           continue;
         }
 
@@ -447,7 +529,13 @@ const embedder = {
   },
 };
 
-export const { embed_cache, getEmbedInfo, embedAttachedVideo, embedYouTube, generateMsgEmbeds } =
-  embedder;
+export const {
+  embed_cache,
+  getEmbedInfo,
+  embedAttachedVideo,
+  embedYouTube,
+  embedKlipy,
+  generateMsgEmbeds,
+} = embedder;
 
 export default embedder;
