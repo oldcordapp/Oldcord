@@ -271,10 +271,27 @@ router.delete(
   },
 );
 
+// GitHub and Gitea deliveries sent to the plain URL instead of /github or /gitea.
+// Gitea also sends X-GitHub-Event, so it's checked first
+const forwardProviderWebhooks = (req: Request, res: Response, next: NextFunction): void => {
+  if (req.headers['x-gitea-event']) {
+    validateGitea(req, res, () => void handleGiteaWebhook(req, res));
+    return;
+  }
+
+  if (req.headers['x-github-event']) {
+    void handleGithubWebhook(req, res);
+    return;
+  }
+
+  next();
+};
+
 router.post(
   '/:webhookid/:webhooktoken',
   webhookMiddleware,
   webhookTokenMiddleware,
+  forwardProviderWebhooks,
   validateBody(WebhookExecuteSchema),
   async (req: Request, res: Response) => {
     try {
@@ -285,10 +302,6 @@ router.post(
 
       if (!channel) {
         return res.status(404).json(errors.response_404.UNKNOWN_CHANNEL);
-      }
-
-      if (req.headers['X-Gitea-Event']) {
-        return await handleGiteaWebhook(req, res);
       }
 
       const override: { username: string | null; avatar_url: string | null } = {
@@ -522,7 +535,8 @@ async function handleGiteaWebhook(req: Request, res: Response) {
       return res.status(404).json(errors.response_404.UNKNOWN_WEBHOOK);
     }
 
-    if (req.params.token !== webhook.token) {
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+    if ((req.params.token ?? req.params.webhooktoken) !== webhook.token) {
       return res.status(401).json(errors.response_401.UNAUTHORIZED);
     }
 
@@ -585,105 +599,107 @@ router.post(
   handleGiteaWebhook,
 );
 
+async function handleGithubWebhook(req: Request, res: Response) {
+  try {
+    const webhook = req.webhook;
+    const event = req.headers['x-github-event'];
+
+    if (typeof event !== 'string' || !Object.hasOwn(GITHUB_EVENT_SCHEMAS, event)) {
+      logText(`Unhandled GitHub event: ${String(event)}`, 'warn');
+
+      return res.status(204).send();
+    }
+
+    const parsed = GITHUB_EVENT_SCHEMAS[event as keyof typeof GITHUB_EVENT_SCHEMAS].safeParse(
+      req.body,
+    );
+
+    if (!parsed.success) {
+      return res.status(400).json({ code: 400, message: 'Invalid GitHub payload.' });
+    }
+
+    const data = parsed.data;
+    let embeds: Embed[];
+
+    switch (event) {
+      case 'push':
+        embeds = handleGithubPush(data as GithubPushPayload);
+        break;
+      case 'issues':
+        embeds = handleGithubIssue(data as GithubIssuePayload);
+        break;
+      case 'issue_comment':
+        embeds = handleGithubIssueComment(data as GithubIssueCommentPayload);
+        break;
+      case 'pull_request':
+        embeds = handleGithubPullRequest(data as GithubPullRequestPayload);
+        break;
+      case 'watch':
+        embeds = handleGithubStar(data);
+        break;
+      default:
+        embeds = handleGithubFork(data as GithubForkPayload);
+    }
+
+    if (embeds.length === 0) {
+      return res.status(204).send();
+    }
+
+    const override = { username: 'GitHub', avatar_url: 'github' };
+    await UploadService.ensureFrom(
+      `avatars/${webhook.id}/github.png`,
+      './www_static/assets/misc/github.png',
+    );
+
+    const override_id = Snowflake.generate();
+
+    const createMessage = await MessageService.createMessage(
+      webhook.guild_id,
+      webhook.channel_id,
+      `WEBHOOK_${webhook.id}_${override_id}`,
+      '',
+      '',
+      [],
+      false,
+      { mention_everyone: false, mentions: [], mention_roles: [] },
+      embeds as EmbedObject[],
+    );
+
+    if (!createMessage) {
+      return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+    }
+
+    const tryCreateOverride = await WebhookService.createWebhookOverride(
+      webhook.id,
+      override_id,
+      override.username,
+      override.avatar_url,
+    );
+
+    if (!tryCreateOverride) {
+      return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+    }
+
+    createMessage.author.username = override.username;
+    createMessage.author.avatar = override.avatar_url;
+
+    await events.toChannel(webhook.guild_id, webhook.channel_id, 'MESSAGE_CREATE', createMessage);
+
+    void MessageService.attachLinkEmbeds(createMessage, webhook.guild_id);
+
+    return res.status(204).send();
+  } catch (error) {
+    logText(error, 'error');
+
+    return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+  }
+}
+
 router.post(
   '/:webhookid/:webhooktoken/github',
   webhookMiddleware,
   webhookTokenMiddleware,
-  async (req: Request, res: Response) => {
-    try {
-      const webhook = req.webhook;
-      const event = req.headers['x-github-event'];
-
-      if (typeof event !== 'string' || !Object.hasOwn(GITHUB_EVENT_SCHEMAS, event)) {
-        logText(`Unhandled GitHub event: ${String(event)}`, 'warn');
-
-        return res.status(204).send();
-      }
-
-      const parsed = GITHUB_EVENT_SCHEMAS[event as keyof typeof GITHUB_EVENT_SCHEMAS].safeParse(
-        req.body,
-      );
-
-      if (!parsed.success) {
-        return res.status(400).json({ code: 400, message: 'Invalid GitHub payload.' });
-      }
-
-      const data = parsed.data;
-      let embeds: Embed[];
-
-      switch (event) {
-        case 'push':
-          embeds = handleGithubPush(data as GithubPushPayload);
-          break;
-        case 'issues':
-          embeds = handleGithubIssue(data as GithubIssuePayload);
-          break;
-        case 'issue_comment':
-          embeds = handleGithubIssueComment(data as GithubIssueCommentPayload);
-          break;
-        case 'pull_request':
-          embeds = handleGithubPullRequest(data as GithubPullRequestPayload);
-          break;
-        case 'watch':
-          embeds = handleGithubStar(data);
-          break;
-        default:
-          embeds = handleGithubFork(data as GithubForkPayload);
-      }
-
-      if (embeds.length === 0) {
-        return res.status(204).send();
-      }
-
-      const override = { username: 'GitHub', avatar_url: 'github' };
-      await UploadService.ensureFrom(
-        `avatars/${webhook.id}/github.png`,
-        './www_static/assets/misc/github.png',
-      );
-
-      const override_id = Snowflake.generate();
-
-      const createMessage = await MessageService.createMessage(
-        webhook.guild_id,
-        webhook.channel_id,
-        `WEBHOOK_${webhook.id}_${override_id}`,
-        '',
-        '',
-        [],
-        false,
-        { mention_everyone: false, mentions: [], mention_roles: [] },
-        embeds as EmbedObject[],
-      );
-
-      if (!createMessage) {
-        return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
-      }
-
-      const tryCreateOverride = await WebhookService.createWebhookOverride(
-        webhook.id,
-        override_id,
-        override.username,
-        override.avatar_url,
-      );
-
-      if (!tryCreateOverride) {
-        return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
-      }
-
-      createMessage.author.username = override.username;
-      createMessage.author.avatar = override.avatar_url;
-
-      await events.toChannel(webhook.guild_id, webhook.channel_id, 'MESSAGE_CREATE', createMessage);
-
-      void MessageService.attachLinkEmbeds(createMessage, webhook.guild_id);
-
-      return res.status(204).send();
-    } catch (error) {
-      logText(error, 'error');
-
-      return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
-    }
-  },
+  handleGithubWebhook,
 );
 
 export default router;
