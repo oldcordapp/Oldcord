@@ -54,7 +54,7 @@ export interface FormattedGifResult {
 }
 
 router.get(
-  '/tenor/search',
+  ['/tenor/search', '/giphy/search'],
   rateLimitMiddleware('tenorSearch'),
   cacheForMiddleware(60 * 30, 'public', true),
   async (req: Request, res: Response): Promise<Response> => {
