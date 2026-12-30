@@ -7,6 +7,17 @@ import { logText } from './logger.ts';
 
 const USER_AGENT = 'Bot: Mozilla/5.0 (compatible; Oldcordbot/2.0; +https://oldcordapp.com)';
 
+const GIF_PROVIDERS: Record<string, string> = {
+  'tenor.com': 'Tenor',
+  'klipy.com': 'KLIPY',
+};
+
+const gifProviderOf = (url: string) => {
+  const host = new URL(url).hostname.replace(/^www\./, '');
+  const name = GIF_PROVIDERS[host];
+  return name ? { name, url: `https://${host}` } : null;
+};
+
 interface YouTubeOEmbed {
   title: string;
   author_name: string;
@@ -106,26 +117,22 @@ const embedder = {
 
       const text: string = await content.text();
       const $: CheerioAPI = load(text);
+      const meta = (key: string) =>
+        $(`meta[property="${key}"]`).attr('content') ?? $(`meta[name="${key}"]`).attr('content');
       const videoUrl =
-        $('meta[property="og:video"]').attr('content') ??
-        $('meta[property="twitter:player:stream"]').attr('content');
+        meta('og:video:secure_url') ??
+        meta('og:video:url') ??
+        meta('og:video') ??
+        meta('twitter:player:stream');
       const videoWidth =
-        parseInt(
-          $('meta[property="og:video:width"]').attr('content') ??
-            $('meta[property="twitter:player:width"]').attr('content') ??
-            '',
-        ) || 480;
+        parseInt(meta('og:video:width') ?? meta('twitter:player:width') ?? '') || 480;
       const videoHeight =
-        parseInt(
-          $('meta[property="og:video:height"]').attr('content') ??
-            $('meta[property="twitter:player:height"]').attr('content') ??
-            '',
-        ) || 270;
+        parseInt(meta('og:video:height') ?? meta('twitter:player:height') ?? '') || 270;
       const description = $('meta[name="description"]').attr('content');
       const themeColor = $('meta[name="theme-color"]').attr('content');
       const ogTitle = $('meta[property="og:title"]').attr('content');
-      let ogImage = $('meta[property="og:image"]').attr('content');
-      const twitterImage = $('meta[property="twitter:image"]').attr('content');
+      let ogImage = meta('og:image');
+      const twitterImage = meta('twitter:image');
 
       if (!ogImage && twitterImage) {
         ogImage = twitterImage;
@@ -368,12 +375,11 @@ const embedder = {
           title: result.title,
         };
 
-        if (currentUrl.startsWith('https://tenor.com')) {
+        const gifProvider = gifProviderOf(currentUrl);
+
+        if (gifProvider) {
           embed.type = 'gifv';
-          embed.provider = {
-            name: 'Tenor',
-            url: 'https://tenor.com',
-          };
+          embed.provider = gifProvider;
 
           if (result.image) {
             embed.thumbnail = {
