@@ -57,7 +57,7 @@ import path from 'path';
 import router from './api/index.js';
 import gateway from './gateway.ts';
 import errors from './helpers/errors.js';
-import globalUtils from './helpers/globalutils.js';
+import globalUtils, { BlockedUrlError, safeFetch } from './helpers/globalutils.js';
 import { logText } from './helpers/logger.ts';
 import {
   apiVersionMiddleware,
@@ -370,6 +370,9 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
 
 app.use(corsMiddleware);
 
+const PROXY_VIDEO_HOSTS = ['klipy.com'];
+const PROXY_VIDEO_TYPES = ['video/mp4', 'video/webm'];
+
 app.get('/proxy/:url', async (req: Request, res: Response) => {
   let requestUrl: string | URL | Request;
   let width = parseInt(req.query.width as string);
@@ -402,7 +405,10 @@ app.get('/proxy/:url', async (req: Request, res: Response) => {
   }
 
   try {
-    const response = await fetch(requestUrl);
+    const host = new URL(requestUrl).hostname.toLowerCase();
+    const videoAllowed = PROXY_VIDEO_HOSTS.some((h) => host === h || host.endsWith(`.${h}`));
+    const range = videoAllowed ? req.headers.range : undefined;
+    const response = await safeFetch(requestUrl, range ? { headers: { range } } : {});
 
     if (!response.ok) {
       res.status(400).send('Invalid URL.');
@@ -411,6 +417,25 @@ app.get('/proxy/:url', async (req: Request, res: Response) => {
 
     const contentType = (response.headers.get('content-type')?.toLowerCase() ?? 'image/jpeg') as
       'image/png' | 'image/jpeg' | 'image/gif' | 'image/bmp' | 'image/tiff' | 'image/x-ms-bmp';
+
+    // GIF pickers preview as mp4/webm, so those are allowed from the GIF providers only
+    if (videoAllowed && PROXY_VIDEO_TYPES.some((t) => contentType.startsWith(t))) {
+      if (!response.body) {
+        res.status(500).send('Empty response body from target URL.');
+        return;
+      }
+
+      res.status(response.status);
+
+      for (const name of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
+        const value = response.headers.get(name);
+
+        if (value) res.setHeader(name, value);
+      }
+
+      Readable.fromWeb(response.body).pipe(res);
+      return;
+    }
 
     if (!contentType.startsWith('image/')) {
       res.status(400).send('Only images are supported via this route. Try harder.');
@@ -451,9 +476,10 @@ app.get('/proxy/:url', async (req: Request, res: Response) => {
     } else {
       res.setHeader('Content-Type', contentType);
 
-      const contentLength = response.headers.get('content-length');
+      const headers = response.headers;
+      const contentLength = headers.get('content-length') as string | undefined;
 
-      if (contentLength) {
+      if (contentLength !== undefined) {
         res.setHeader('Content-Length', contentLength);
       }
 
@@ -465,6 +491,11 @@ app.get('/proxy/:url', async (req: Request, res: Response) => {
       Readable.fromWeb(response.body).pipe(res);
     }
   } catch (error) {
+    if (error instanceof BlockedUrlError) {
+      res.status(400).send('Invalid URL.');
+      return;
+    }
+
     logText(error, 'error');
 
     res.status(500).send('Internal server error.');

@@ -598,13 +598,36 @@ export const MessageService = {
     }
   },
 
+  async repairLastMessageId(channelId: string, removedIds: string[]): Promise<void> {
+    const channel = await prisma.channel.findUnique({
+      where: { id: channelId },
+      select: { last_message_id: true },
+    });
+
+    if (!channel || !removedIds.includes(channel.last_message_id)) return;
+
+    const latest = await prisma.message.findFirst({
+      where: { channel_id: channelId },
+      orderBy: { message_id: 'desc' },
+      select: { message_id: true },
+    });
+
+    await prisma.channel.update({
+      where: { id: channelId },
+      data: { last_message_id: latest?.message_id ?? '0' },
+    });
+  },
+
   async deleteMessage(messageId: string): Promise<boolean> {
     try {
-      await prisma.message.delete({
+      const deleted = await prisma.message.delete({
         where: {
           message_id: messageId,
         },
+        select: { channel_id: true },
       });
+
+      await this.repairLastMessageId(deleted.channel_id, [messageId]);
 
       return true;
     } catch (error) {

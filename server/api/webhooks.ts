@@ -1,13 +1,11 @@
 import type { NextFunction, Request, Response } from 'express';
 import { Router } from 'express';
-import { lookup } from 'node:dns/promises';
-import { isIP } from 'node:net';
 
 import { events } from '../bus/publish.ts';
 import ctx from '../context.ts';
 import type { EmbedObject } from '../helpers/embedder.ts';
 import errors from '../helpers/errors.ts';
-import globalUtils from '../helpers/globalutils.ts';
+import globalUtils, { safeFetch } from '../helpers/globalutils.ts';
 import { logText } from '../helpers/logger.ts';
 import md5 from '../helpers/md5.ts';
 import { authMiddleware, validateBody, webhookMiddleware } from '../helpers/middlewares.ts';
@@ -93,46 +91,14 @@ const AVATAR_TYPES: Record<string, string> = {
 
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 
-function isPrivateAddress(ip: string): boolean {
-  if (ip.includes(':')) {
-    const v6 = ip.toLowerCase();
-
-    return (
-      v6 === '::1' ||
-      v6 === '::' ||
-      v6.startsWith('fc') ||
-      v6.startsWith('fd') ||
-      v6.startsWith('fe80') ||
-      v6.startsWith('::ffff:')
-    );
-  }
-
-  const [a = 0, b = 0] = ip.split('.').map(Number);
-
-  return (
-    a === 0 ||
-    a === 10 ||
-    a === 127 ||
-    a >= 224 ||
-    (a === 100 && b >= 64 && b <= 127) ||
-    (a === 169 && b === 254) ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168)
-  );
-}
-
 async function downloadAvatar(
   rawUrl: string,
 ): Promise<{ buffer: Buffer; extension: string } | null> {
-  const url = new URL(rawUrl);
-  const host = url.hostname.replace(/^\[|\]$/g, '');
-  const addresses = isIP(host) ? [{ address: host }] : await lookup(host, { all: true });
+  const response = await safeFetch(rawUrl, { signal: AbortSignal.timeout(5000) }).catch(() => null);
 
-  if (addresses.some((a) => isPrivateAddress(a.address))) {
+  if (!response) {
     return null;
   }
-
-  const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(5000) });
 
   if (!response.ok) {
     return null;

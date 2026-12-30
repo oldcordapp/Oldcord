@@ -32,6 +32,7 @@ import { type StaffAuditLogEntry } from '../types/staff.ts';
 import type { User } from '../types/user.ts';
 import { AccountDeletionResult, AccountService } from './services/accountService.ts';
 import { guildInclude, GuildService } from './services/guildService.ts';
+import { MessageService } from './services/messageService.ts';
 
 /**
  * GET /users/:userid
@@ -878,6 +879,8 @@ router.delete(
           channel_id: true,
         },
       });
+
+      await MessageService.repairLastMessageId(deletedMsg.channel_id, [deletedMsg.message_id]);
 
       if (!deletedMsg.guild_id) {
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);

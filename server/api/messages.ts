@@ -916,6 +916,8 @@ router.post(
         where: { message_id: { in: deletedIds }, channel_id: channel.id },
       });
 
+      await MessageService.repairLastMessageId(channel.id, deletedIds);
+
       removeAttachments(
         channel.id,
         targets.flatMap((t) => t.attachments.map((a) => a.attachment_id)),
@@ -950,10 +952,9 @@ router.post(
   },
 );
 
+// The message itself doesn't need to exist, clients can still hold a deleted last_message_id
 router.post(
   '/:messageid/ack',
-  messageMiddleware,
-  messageInChannelMiddleware,
   instanceMiddleware('VERIFIED_EMAIL_REQUIRED'),
   rateLimitMiddleware('ackMessage'),
   validateBody(MessageAckSchema),
@@ -961,10 +962,14 @@ router.post(
     try {
       const account = req.account;
       const channel = req.channel;
-      const message = req.message;
+      const messageId = req.params.messageid as string;
       const { manual } = req.body as MessageAckRequest;
 
-      if (!(await MessageService.acknowledgeMessage(account.id, channel.id, message.id, 0))) {
+      if (!/^\d{1,20}$/.test(messageId)) {
+        return res.status(404).json(errors.response_404.UNKNOWN_MESSAGE);
+      }
+
+      if (!(await MessageService.acknowledgeMessage(account.id, channel.id, messageId, 0))) {
         logText('Message acknowledgement failed', 'error');
 
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
@@ -972,11 +977,11 @@ router.post(
 
       await events.toUser(account.id, 'MESSAGE_ACK', {
         channel_id: channel.id,
-        message_id: message.id,
+        message_id: messageId,
         manual, //This is for if someone clicks mark as read
       });
 
-      return res.status(200).json({ token: globalUtils.generateAckToken(account.id, message.id) });
+      return res.status(200).json({ token: globalUtils.generateAckToken(account.id, messageId) });
     } catch (error) {
       logText(error, 'error');
 

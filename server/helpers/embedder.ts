@@ -2,6 +2,7 @@ import { type CheerioAPI, load } from 'cheerio';
 import { Jimp } from 'jimp';
 
 import ctx from '../context.ts';
+import { safeFetch } from './globalutils.ts';
 import { logText } from './logger.ts';
 
 const USER_AGENT = 'Bot: Mozilla/5.0 (compatible; Oldcordbot/2.0; +https://oldcordapp.com)';
@@ -70,7 +71,7 @@ const embedder = {
 
   getEmbedInfo: async (url: string): Promise<EmbedObject | null> => {
     try {
-      const content = await fetch(url, {
+      const content = await safeFetch(url, {
         headers: { 'User-Agent': USER_AGENT },
       });
 
@@ -148,7 +149,7 @@ const embedder = {
       if (ogImage) {
         const full_img = new URL(ogImage, url).href;
 
-        fetch2 = await fetch(full_img, {
+        fetch2 = await safeFetch(full_img, {
           headers: { 'User-Agent': USER_AGENT },
         });
 
@@ -233,7 +234,7 @@ const embedder = {
     try {
       const [oembedResult, pageResult] = await Promise.allSettled([
         fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(url)}`),
-        fetch(url, { headers: { 'User-Agent': USER_AGENT, 'Accept-Language': 'en' } }),
+        safeFetch(url, { headers: { 'User-Agent': USER_AGENT, 'Accept-Language': 'en' } }),
       ]);
 
       if (oembedResult.status !== 'fulfilled' || !oembedResult.value.ok) {

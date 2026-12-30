@@ -2,6 +2,8 @@ import { compareSync, genSalt, hash } from 'bcrypt';
 import { createHmac, randomBytes } from 'crypto';
 import type { Request } from 'express';
 import { existsSync, readFileSync } from 'fs';
+import { lookup } from 'node:dns/promises';
+import { BlockList, isIP } from 'node:net';
 import type { WebSocket } from 'ws';
 import { z } from 'zod';
 
@@ -35,6 +37,80 @@ const SuperPropsSchema = z.object({
   referring_domain: z.string().catch(''),
   browser_user_agent: z.string().min(10),
 });
+
+const blockedAddresses = new BlockList();
+
+for (const [network, prefix] of [
+  ['0.0.0.0', 8],
+  ['10.0.0.0', 8],
+  ['100.64.0.0', 10],
+  ['127.0.0.0', 8],
+  ['169.254.0.0', 16],
+  ['172.16.0.0', 12],
+  ['192.0.0.0', 24],
+  ['192.168.0.0', 16],
+  ['198.18.0.0', 15],
+  ['224.0.0.0', 4],
+  ['240.0.0.0', 4],
+] as const) {
+  blockedAddresses.addSubnet(network, prefix, 'ipv4');
+}
+
+for (const [network, prefix] of [
+  ['::', 128],
+  ['::1', 128],
+  ['fc00::', 7],
+  ['fe80::', 10],
+  ['ff00::', 8],
+] as const) {
+  blockedAddresses.addSubnet(network, prefix, 'ipv6');
+}
+
+export class BlockedUrlError extends Error {}
+
+export function isPrivateAddress(address: string): boolean {
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
+
+  if (mapped) return blockedAddresses.check(mapped[1], 'ipv4');
+
+  return blockedAddresses.check(address, isIP(address) === 6 ? 'ipv6' : 'ipv4');
+}
+
+// For URLs users control (link previews, the media proxy, webhook avatars). Every redirect hop is
+// checked too, since a public URL can redirect to localhost or the VPC
+export async function safeFetch(
+  input: string | URL,
+  init: RequestInit = {},
+  maxRedirects = 5,
+): Promise<Response> {
+  let url = new URL(input);
+
+  for (let hop = 0; ; hop++) {
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+      throw new BlockedUrlError(`Refusing to fetch a ${url.protocol} URL`);
+    }
+
+    const host = url.hostname.replace(/^\[|\]$/g, '');
+    const addresses = isIP(host)
+      ? [host]
+      : (await lookup(host, { all: true })).map((a) => a.address);
+
+    if (addresses.length === 0 || addresses.some(isPrivateAddress)) {
+      throw new BlockedUrlError(`Refusing to fetch ${url.hostname}`);
+    }
+
+    const response = await fetch(url, { ...init, redirect: 'manual' });
+    const location = response.headers.get('location');
+
+    if (response.status < 300 || response.status >= 400 || !location) return response;
+
+    await response.body?.cancel();
+
+    if (hop >= maxRedirects) throw new BlockedUrlError('Too many redirects');
+
+    url = new URL(location, url);
+  }
+}
 
 export const UpdateAccountResult = {
   InvalidDiscriminator: 0,
