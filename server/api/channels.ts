@@ -187,6 +187,20 @@ router.patch(
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
       }
 
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+      if (
+        channel.guild_id &&
+        channelType(req) === ChannelType.CATEGORY &&
+        body.permission_overwrites
+      ) {
+        await ChannelService.syncCategoryOverwrites(
+          channel.guild_id,
+          channel.id,
+          channel.permission_overwrites ?? [],
+          updated.permission_overwrites ?? [],
+        );
+      }
+
       if (groupDm) {
         await events.toPrivateChannel(outcome.id, 'CHANNEL_UPDATE', outcome, 'personalizeChannel');
 
@@ -617,6 +631,15 @@ router.put(
 
       await ChannelService.updateChannelPermissionOverwrites(channel.id, updatedOverwrites);
 
+      if (channelType(req) === ChannelType.CATEGORY) {
+        await ChannelService.syncCategoryOverwrites(
+          guild.id,
+          channel.id,
+          overwrites,
+          updatedOverwrites,
+        );
+      }
+
       if (auditChanges.length > 0) {
         await AuditLogService.insertEntry(
           guild.id,
@@ -675,6 +698,15 @@ router.delete(
       const remaining = overwrites.filter((x) => x.id !== id);
 
       await ChannelService.updateChannelPermissionOverwrites(channel.id, remaining);
+
+      if (channelType(req) === ChannelType.CATEGORY) {
+        await ChannelService.syncCategoryOverwrites(
+          req.guild.id,
+          channel.id,
+          overwrites,
+          remaining,
+        );
+      }
 
       const role =
         deleted.type === 'role' ? req.guild.roles.find((r) => r.id === deleted.id) : undefined;

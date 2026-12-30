@@ -458,6 +458,67 @@ export const ChannelService = {
     }
   },
 
+  overwritesEqual(a: PermissionOverwrite[], b: PermissionOverwrite[]): boolean {
+    if (a.length !== b.length) return false;
+
+    const key = (o: PermissionOverwrite) =>
+      `${o.id}:${(o.type satisfies string) === 'role' || (o.type satisfies string) === '0' ? 'role' : 'member'}:${(o.allow satisfies number).toString()}:${(o.deny satisfies number).toString()}`;
+    const left = a.map(key).sort();
+    const right = b.map(key).sort();
+
+    return left.every((k, i) => k === right[i]);
+  },
+
+  // Children whose overwrites matched the category's before the change are the synced ones
+  async syncCategoryOverwrites(
+    guildId: string,
+    categoryId: string,
+    before: PermissionOverwrite[],
+    after: PermissionOverwrite[],
+  ): Promise<void> {
+    try {
+      const children = await prisma.channel.findMany({
+        where: { guild_id: guildId, parent_id: categoryId },
+      });
+
+      const synced = children.filter((child) =>
+        this.overwritesEqual(
+          (child.permission_overwrites ?? []) as unknown as PermissionOverwrite[],
+          before,
+        ),
+      );
+
+      if (synced.length === 0) return;
+
+      await prisma.$transaction(
+        synced.map((child) =>
+          prisma.channel.update({
+            where: { id: child.id },
+            data: { permission_overwrites: after as unknown as InputJsonValue },
+          }),
+        ),
+      );
+
+      await Promise.all(
+        synced.map(async (child) =>
+          events.toChannel(
+            guildId,
+            child.id,
+            'CHANNEL_UPDATE',
+            this._formatChannelObjectSimple({
+              ...child,
+              permission_overwrites: after as unknown as PrismaChannel['permission_overwrites'],
+            }),
+            'READ_MESSAGES',
+            'personalizeChannel',
+          ),
+        ),
+      );
+    } catch (error) {
+      logText(error, 'error');
+    }
+  },
+
   async deleteChannel(channelId: string): Promise<boolean> {
     try {
       await prisma.channel.delete({
