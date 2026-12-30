@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express';
+import { Jimp } from 'jimp';
 import { createHash, createHmac } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { copyFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -334,10 +335,11 @@ export const UploadService = {
 
   async findByHash(dir: string, requested: string): Promise<string | null> {
     const base = requested.split('.')[0];
+    const wanted = extname(requested).toLowerCase();
 
     if (!base) return null;
 
-    const cacheKey = `${dir}/${base}`;
+    const cacheKey = `${dir}/${base}${wanted}`;
     const cached = hashCache.get(cacheKey);
 
     if (cached) return cached;
@@ -345,7 +347,9 @@ export const UploadService = {
     const names = r2Config()
       ? (await this.list(`${dir}/${base}`)).map((key) => key.slice(dir.length + 1))
       : await readdir(localPath(dir)).catch(() => [] as string[]);
-    const name = names.find((n) => n === base || (n.startsWith(`${base}.`) && !n.includes('/')));
+    const name =
+      names.find((n) => wanted && n === `${base}${wanted}`) ??
+      names.find((n) => n === base || (n.startsWith(`${base}.`) && !n.includes('/')));
     const match = name ? `${dir}/${name}` : null;
 
     if (!match) return null;
@@ -359,6 +363,22 @@ export const UploadService = {
     hashCache.set(cacheKey, match);
 
     return match;
+  },
+
+  async staticFrameOf(gifKey: string): Promise<string | null> {
+    const pngKey = gifKey.replace(/\.gif$/i, '.png');
+
+    if (await this.exists(pngKey)) return pngKey;
+
+    const gif = await this.get(gifKey);
+
+    if (!gif) return null;
+
+    const frame = await Jimp.read(gif);
+
+    await this.put(pngKey, await frame.getBuffer('image/png'));
+
+    return pngKey;
   },
 
   async ensureFrom(key: string, sourcePath: string): Promise<void> {
@@ -475,7 +495,7 @@ export const UploadService = {
 
     const extension = base64Data.split('/')[1].split(';')[0].replace('jpeg', 'jpg');
     const imgBuffer = base64Data.replace(/^data:image\/\w+;base64,/, '');
-    const fileHash = md5(generateString(30));
+    const fileHash = `${extension === 'gif' ? 'a_' : ''}${md5(generateString(30))}`;
 
     await this.put(`${type}/${id}/${fileHash}.${extension}`, Buffer.from(imgBuffer, 'base64'));
 

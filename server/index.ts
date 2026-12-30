@@ -475,10 +475,12 @@ const serveByHash =
   (dir: (req: Request) => string) =>
   async (req: Request, res: Response): Promise<void> => {
     try {
-      const key = await UploadService.findByHash(
-        dir(req),
-        path.basename(req.params.file as string),
-      );
+      const requested = path.basename(req.params.file as string);
+      let key = await UploadService.findByHash(dir(req), requested);
+
+      if (key?.toLowerCase().endsWith('.gif') && !requested.toLowerCase().endsWith('.gif')) {
+        key = await UploadService.staticFrameOf(key);
+      }
 
       if (!key || !(await UploadService.send(req, res, key))) {
         res.status(404).send('File not found');

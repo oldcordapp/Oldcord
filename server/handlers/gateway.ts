@@ -186,6 +186,9 @@ async function handlePresence(socket: WebSocket, packet: GatewayPresencePacket) 
     ? setStatusTo === 'idle' || (setStatusTo === 'online' && (d.since ?? 0) > 0)
     : d.idle_since != null;
 
+  // Idle from inactivity is temporary, saving it would make it the user's chosen status so we're not going to do that.
+  const isAutoIdle = isIdleRequested && (hasStatus ? (d.since ?? 0) > 0 : true);
+
   if (isIdleRequested) {
     setStatusTo = 'idle';
   }
@@ -203,7 +206,7 @@ async function handlePresence(socket: WebSocket, packet: GatewayPresencePacket) 
 
   //Legacy clients send idle_since: number, game: null when idling. so just assume they are trying to idle instead.
 
-  await socket.session.updatePresence(setStatusTo ?? 'idle', gameField, true, false);
+  await socket.session.updatePresence(setStatusTo ?? 'idle', gameField, !isAutoIdle, false);
 }
 
 function checkVerification(
