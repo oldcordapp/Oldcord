@@ -29,6 +29,10 @@ const router = Router({ mergeParams: true });
 const isPrivileged = (req: Request) =>
   req.guild.owner_id === req.account.id || (req.is_staff && req.staff_details.privilege >= 3);
 
+router.get('/', (req: Request, res: Response) => {
+  return res.status(200).json(req.guild.roles);
+});
+
 router.get('/:roleid', roleMiddleware, (req: Request, res: Response) => {
   return res.status(200).json(req.role);
 });

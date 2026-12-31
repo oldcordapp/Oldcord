@@ -734,6 +734,10 @@ router.get(
   },
 );
 
+router.get('/:guildid/channels', guildMiddleware, (req: Request, res: Response) => {
+  return res.status(200).json(req.guild.channels);
+});
+
 router.post(
   '/:guildid/channels',
   guildMiddleware,

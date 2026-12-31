@@ -14,11 +14,71 @@ import {
   validateBody,
 } from '../../../helpers/middlewares.ts';
 import { cacheForMiddleware } from '../../../helpers/middlewares.ts';
+import { PermissionFlags } from '../../../helpers/permissions.ts';
 import { prisma } from '../../../prisma.ts';
 import type { GuildSettings } from '../../../types/account.ts';
 import { UserGuildSettingsUpdateRequest } from '../../../types/requests/userGuildSettingsUpdateRequest.ts';
 
 const router = Router();
+
+router.get('/', async (req: Request, res: Response) => {
+  const account = req.account;
+
+  const memberRows = await prisma.member.findMany({
+    where: { user_id: account.id },
+    select: {
+      roles: true,
+      guild: {
+        select: {
+          id: true,
+          name: true,
+          icon: true,
+          owner_id: true,
+          features: true,
+          roles: { select: { role_id: true, permissions: true } },
+        },
+      },
+    },
+  });
+
+  const adminBit = BigInt(PermissionFlags.ADMINISTRATOR);
+  const allPermissions = Object.values(PermissionFlags).reduce(
+    (total, bit) => total | BigInt(bit),
+    0n,
+  );
+
+  const result = memberRows.map((row) => {
+    const guild = row.guild;
+    const isOwner = guild.owner_id === account.id;
+
+    let perms = 0n;
+
+    if (isOwner) {
+      perms = allPermissions;
+    } else {
+      const everyone = guild.roles.find((role) => role.role_id === guild.id);
+      perms = BigInt(everyone?.permissions ?? 0);
+
+      for (const roleId of row.roles as unknown as string[]) {
+        const role = guild.roles.find((r) => r.role_id === roleId);
+        if (role) perms |= BigInt(role.permissions);
+      }
+
+      if ((perms & adminBit) === adminBit) perms = allPermissions;
+    }
+
+    return {
+      id: guild.id,
+      name: guild.name,
+      icon: guild.icon,
+      owner: isOwner,
+      permissions: Number(perms),
+      features: (guild.features ?? []) as unknown as string[],
+    };
+  });
+
+  return res.status(200).json(result);
+});
 
 router.delete(
   '/:guildid',

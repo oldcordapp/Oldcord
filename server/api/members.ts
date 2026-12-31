@@ -56,6 +56,23 @@ const validateWithNicknameLimit =
     validateBody(build(limit), nickFieldErrors)(req, res, next);
   };
 
+router.get('/', (req: Request, res: Response) => {
+  const after = typeof req.query.after === 'string' ? req.query.after : null;
+  const limitRaw = typeof req.query.limit === 'string' ? parseInt(req.query.limit, 10) : NaN;
+  const limit = Number.isNaN(limitRaw) ? 1 : Math.min(Math.max(limitRaw, 1), 1000);
+
+  const sorted = [...req.guild.members].sort((a, b) => {
+    const diff = BigInt(a.user.id) - BigInt(b.user.id);
+    return diff < 0n ? -1 : diff > 0n ? 1 : 0;
+  });
+
+  const filtered = after
+    ? sorted.filter((member) => BigInt(member.user.id) > BigInt(after))
+    : sorted;
+
+  return res.status(200).json(filtered.slice(0, limit));
+});
+
 router.get(
   '/:memberid',
   memberMiddleware,
