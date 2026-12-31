@@ -6,7 +6,7 @@ import { copyFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promi
 import { dirname, extname, join, relative, sep } from 'node:path';
 import { Readable } from 'node:stream';
 
-import { generateString } from '../../helpers/globalutils.ts';
+import globalUtils, { generateString } from '../../helpers/globalutils.ts';
 import { logText } from '../../helpers/logger.ts';
 import md5 from '../../helpers/md5.ts';
 
@@ -301,6 +301,37 @@ export const UploadService = {
     const keys = await this.list(prefix.endsWith('/') ? prefix : `${prefix}/`);
 
     await Promise.all(keys.map((key) => this.remove(key)));
+  },
+
+  attachmentOrigin(): string {
+    const cfg = globalUtils.config;
+
+    return `${cfg.secure ? 'https' : 'http'}://${cfg.base_url}${globalUtils.nonStandardPort ? `:${String(cfg.port)}` : ''}`;
+  },
+
+  // Removes every file under each prefix, then purges the attachment urls from Cloudflare
+  async removeFiles(prefixes: string[]): Promise<void> {
+    const removed: string[] = [];
+
+    for (let i = 0; i < prefixes.length; i += 10) {
+      await Promise.all(
+        prefixes.slice(i, i + 10).map(async (raw) => {
+          const prefix = raw.endsWith('/') ? raw : `${raw}/`;
+          const keys = await this.list(prefix);
+
+          if (keys.length === 0) return;
+
+          await this.removePrefix(prefix);
+          removed.push(...keys);
+        }),
+      );
+    }
+
+    await this.purgeCdn(
+      removed
+        .filter((key) => key.startsWith('attachments/'))
+        .map((key) => `${this.attachmentOrigin()}/${key}`),
+    );
   },
 
   async purgeCdn(urls: string[]): Promise<void> {

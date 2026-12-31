@@ -21,6 +21,7 @@ import type { StaffDetails } from '../../types/staff.ts';
 import type { User } from '../../types/user.ts';
 import { ChannelService } from './channelService.ts';
 import { GuildService } from './guildService.ts';
+import { UploadService } from './uploadService.ts';
 
 export const PUBLIC_USER_SELECT = {
   id: true,
@@ -494,6 +495,7 @@ export const AccountService = {
 
     await events.logout(userId);
 
+    const filePrefixes = await collectUserFiles(userId);
     const mini = globalUtils.miniUserObject(user as unknown as Account);
 
     for (const app of user.applications) {
@@ -512,6 +514,10 @@ export const AccountService = {
     await clearVoiceStates(userId);
 
     await prisma.user.delete({ where: { id: userId } });
+
+    UploadService.removeFiles(filePrefixes).catch((err: unknown) => {
+      logText(err, 'error');
+    });
 
     logText(`Deleted account ${userId} and cleaned up everything pointing at it`, 'OLDCORD');
 
@@ -568,6 +574,23 @@ export const AccountService = {
   },
 };
 
+async function collectUserFiles(userId: string): Promise<string[]> {
+  const prefixes = [`avatars/${userId}`];
+
+  // anonymized messages stay, so their attachments have to as well
+  if (ctx.config?.instance.flags.includes('ANONYMIZE_MESSAGES')) return prefixes;
+
+  const attachments = await prisma.attachment.findMany({
+    where: { message: { author_id: userId } },
+    select: { attachment_id: true, message: { select: { channel_id: true } } },
+  });
+
+  return [
+    ...prefixes,
+    ...attachments.map((a) => `attachments/${a.message.channel_id}/${a.attachment_id}`),
+  ];
+}
+
 async function deleteApplication(applicationId: string, botId: string | null) {
   if (botId) {
     const botUser = await prisma.user.findUnique({ where: { id: botId }, select: { id: true } });
@@ -584,6 +607,10 @@ async function deleteApplication(applicationId: string, botId: string | null) {
 
   await prisma.bot.deleteMany({ where: { application_id: applicationId } });
   await prisma.application.deleteMany({ where: { id: applicationId } });
+
+  UploadService.removeFiles([`applications_icons/${applicationId}`]).catch((err: unknown) => {
+    logText(err, 'error');
+  });
 }
 
 async function handOverGuild(guildId: string, userId: string) {

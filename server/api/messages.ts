@@ -325,19 +325,10 @@ function processEmbeds(input: MessageEmbedInput[]): Embed[] {
 const attachmentDir = (channelId: string, fileId: string) =>
   join('.', 'www_dynamic', 'attachments', channelId, fileId);
 
-const attachmentOrigin = () =>
-  `${globalUtils.config.secure ? 'https' : 'http'}://${globalUtils.config.base_url}${globalUtils.nonStandardPort ? `:${String(ctx.config?.port)}` : ''}`;
+const attachmentOrigin = () => UploadService.attachmentOrigin();
 
 const removeAttachments = (channelId: string, ids: string[]) =>
-  Promise.all(
-    ids.map(async (id) => {
-      const prefix = `attachments/${channelId}/${id}`;
-      const keys = await UploadService.list(`${prefix}/`);
-
-      await UploadService.removePrefix(prefix);
-      await UploadService.purgeCdn(keys.map((key) => `${attachmentOrigin()}/${key}`));
-    }),
-  );
+  UploadService.removeFiles(ids.map((id) => `attachments/${channelId}/${id}`));
 
 async function getVideoDimensions(
   filePath: string,

@@ -66,6 +66,31 @@ export const hasAttachmentWithExtension = (extensions: string[]): Prisma.Message
   },
 });
 
+async function removeGuildFiles(
+  guildId: string,
+  guild: { custom_emojis: unknown; channels: { id: string }[]; webhooks: { id: string }[] },
+) {
+  await UploadService.removeFiles([
+    `icons/${guildId}`,
+    `splashes/${guildId}`,
+    `banners/${guildId}`,
+    ...guild.channels.map((c) => `attachments/${c.id}`),
+    ...guild.webhooks.map((w) => `avatars/${w.id}`),
+  ]);
+
+  const emojis = Array.isArray(guild.custom_emojis)
+    ? (guild.custom_emojis as { id?: string }[])
+    : [];
+
+  for (const emoji of emojis) {
+    if (!emoji.id) continue;
+
+    const key = await UploadService.findByHash('emojis', emoji.id);
+
+    if (key) await UploadService.remove(key);
+  }
+}
+
 export const GuildService = {
   _formatResponse(guild: GuildSelectPayload): Guild {
     return {
@@ -195,11 +220,26 @@ export const GuildService = {
 
   async delete(guild_id: string) {
     try {
+      const guild = await prisma.guild.findUnique({
+        where: { id: guild_id },
+        select: {
+          custom_emojis: true,
+          channels: { select: { id: true } },
+          webhooks: { select: { id: true } },
+        },
+      });
+
       await prisma.guild.delete({
         where: {
           id: guild_id,
         },
       });
+
+      if (guild) {
+        removeGuildFiles(guild_id, guild).catch((err: unknown) => {
+          logText(err, 'error');
+        });
+      }
 
       return true;
     } catch (error) {
