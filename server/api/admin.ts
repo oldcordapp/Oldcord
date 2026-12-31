@@ -1039,6 +1039,8 @@ router.post(
         flag: 'w',
       });
 
+      if (ctx.config) Object.assign(ctx.config, configJson);
+
       return res.status(204).send();
     } catch (error) {
       logText(error, 'error');

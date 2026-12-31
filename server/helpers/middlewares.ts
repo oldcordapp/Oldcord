@@ -298,15 +298,35 @@ function rateLimitMiddleware(timeframe: RatelimitCategory, ignore_trusted = true
     }
 
     const ratelimitConfig = ctx.config.ratelimit_config;
-    const entry = ratelimitConfig[timeframe];
+    const lockdown = ctx.config.lockdown?.enabled ? ctx.config.lockdown : null;
+    const baseEntry = ratelimitConfig[timeframe];
 
-    if (!ratelimitConfig.enabled || !entry?.timeFrame) {
+    if ((!ratelimitConfig.enabled && !lockdown) || !baseEntry?.timeFrame) {
       next();
       return;
     }
 
+    const divisor = lockdown?.ratelimit_divisor ?? 1;
+    const entry =
+      divisor > 1
+        ? {
+            timeFrame: baseEntry.timeFrame,
+            maxPerTimeFrame: Math.max(1, Math.floor(baseEntry.maxPerTimeFrame / divisor)),
+          }
+        : baseEntry;
+
     return getLimiter(timeframe, ignore_trusted, entry)(req, res, next);
   };
+}
+
+async function lockdownMiddleware(req: Request, _res: Response, next: NextFunction) {
+  const lockdown = ctx.config?.lockdown;
+
+  if (lockdown?.enabled && lockdown.slowdown_ms > 0 && !req.path.startsWith('/admin')) {
+    await new Promise((resolve) => setTimeout(resolve, lockdown.slowdown_ms));
+  }
+
+  next();
 }
 
 /**
@@ -1276,6 +1296,7 @@ export {
   guildPermissionsMiddleware,
   instanceMiddleware,
   inviteMiddleware,
+  lockdownMiddleware,
   memberMiddleware,
   messageMiddleware,
   missingField,

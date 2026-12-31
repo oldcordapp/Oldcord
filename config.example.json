@@ -57,6 +57,12 @@
     },
     "flags": []
   },
+  "lockdown": {
+    "enabled": false,
+    "block_registrations": true,
+    "ratelimit_divisor": 5,
+    "slowdown_ms": 1000
+  },
   "cert_path": "",
   "key_path": "",
   "limits": {
@@ -121,179 +127,184 @@
   "ratelimit_config": {
     "enabled": false,
     "registration": {
-      "maxPerTimeFrame": 50,
-      "timeFrame": 3600000,
-      "breakdown": "1000 * 60 * 60"
+      "maxPerTimeFrame": 15,
+      "timeFrame": 300000,
+      "breakdown": "1000 * 60 * 5"
     },
     "subscriptions": {
-      "maxPerTimeFrame": 100,
-      "timeFrame": 3600000,
-      "breakdown": "1000 * 60 * 60"
+      "maxPerTimeFrame": 10,
+      "timeFrame": 60000,
+      "breakdown": "1000 * 60"
     },
     "reports": {
-      "maxPerTimeFrame": 10,
-      "timeFrame": 3600000,
-      "breakdown": "1000 * 60 * 60"
+      "maxPerTimeFrame": 5,
+      "timeFrame": 600000,
+      "breakdown": "1000 * 60 * 10"
     },
     "bans": {
-      "maxPerTimeFrame": 100,
-      "timeFrame": 3600000,
-      "breakdown": "1000 * 60 * 60"
+      "maxPerTimeFrame": 30,
+      "timeFrame": 60000,
+      "breakdown": "1000 * 60"
     },
     "typing": {
-      "maxPerTimeFrame": 100,
+      "maxPerTimeFrame": 20,
       "timeFrame": 60000,
       "breakdown": "1000 * 60"
     },
     "updateChannel": {
-      "maxPerTimeFrame": 100,
-      "timeFrame": 3600000,
-      "breakdown": "1000 * 60 * 60"
+      "maxPerTimeFrame": 30,
+      "timeFrame": 60000,
+      "breakdown": "1000 * 60"
     },
     "deleteChannel": {
-      "maxPerTimeFrame": 5,
-      "timeFrame": 3600000,
-      "breakdown": "1000 * 60 * 60"
+      "maxPerTimeFrame": 15,
+      "timeFrame": 60000,
+      "breakdown": "1000 * 60"
     },
     "tenorSearch": {
-      "maxPerTimeFrame": 250,
-      "timeFrame": 3600000,
-      "breakdown": "1000 * 60 * 60"
+      "maxPerTimeFrame": 60,
+      "timeFrame": 60000,
+      "breakdown": "1000 * 60"
     },
     "createGuild": {
-      "maxPerTimeFrame": 50,
-      "timeFrame": 3600000,
-      "breakdown": "1000 * 60 * 60"
+      "maxPerTimeFrame": 10,
+      "timeFrame": 600000,
+      "breakdown": "1000 * 60 * 10"
     },
     "deleteGuild": {
-      "maxPerTimeFrame": 50,
-      "timeFrame": 3600000,
-      "breakdown": "1000 * 60 * 60"
+      "maxPerTimeFrame": 10,
+      "timeFrame": 600000,
+      "breakdown": "1000 * 60 * 10"
     },
     "updateGuild": {
-      "maxPerTimeFrame": 50,
-      "timeFrame": 3600000,
-      "breakdown": "1000 * 60 * 60"
+      "maxPerTimeFrame": 20,
+      "timeFrame": 60000,
+      "breakdown": "1000 * 60"
     },
     "messageSearching": {
-      "maxPerTimeFrame": 50,
-      "timeFrame": 3600000,
-      "breakdown": "1000 * 60 * 60"
+      "maxPerTimeFrame": 20,
+      "timeFrame": 60000,
+      "breakdown": "1000 * 60"
     },
     "createChannel": {
-      "maxPerTimeFrame": 100,
-      "timeFrame": 3600000,
-      "breakdown": "1000 * 60 * 60"
+      "maxPerTimeFrame": 20,
+      "timeFrame": 60000,
+      "breakdown": "1000 * 60"
     },
     "deleteInvite": {
-      "maxPerTimeFrame": 50,
-      "timeFrame": 3600000,
-      "breakdown": "1000 * 60 * 60"
+      "maxPerTimeFrame": 30,
+      "timeFrame": 60000,
+      "breakdown": "1000 * 60"
     },
     "useInvite": {
-      "maxPerTimeFrame": 50,
-      "timeFrame": 3600000,
-      "breakdown": "1000 * 60 * 60"
+      "maxPerTimeFrame": 10,
+      "timeFrame": 60000,
+      "breakdown": "1000 * 60"
     },
     "createInvite": {
-      "maxPerTimeFrame": 50,
-      "timeFrame": 3600000,
-      "breakdown": "1000 * 60 * 60"
+      "maxPerTimeFrame": 15,
+      "timeFrame": 60000,
+      "breakdown": "1000 * 60"
     },
     "kickMember": {
-      "maxPerTimeFrame": 200,
-      "timeFrame": 3600000,
-      "breakdown": "1000 * 60 * 60"
+      "maxPerTimeFrame": 30,
+      "timeFrame": 60000,
+      "breakdown": "1000 * 60"
     },
     "banMember": {
-      "maxPerTimeFrame": 200,
-      "timeFrame": 3600000,
-      "breakdown": "1000 * 60 * 60"
+      "maxPerTimeFrame": 30,
+      "timeFrame": 60000,
+      "breakdown": "1000 * 60"
     },
     "updateMember": {
-      "maxPerTimeFrame": 200,
-      "timeFrame": 3600000,
-      "breakdown": "1000 * 60 * 60"
+      "maxPerTimeFrame": 30,
+      "timeFrame": 60000,
+      "breakdown": "1000 * 60"
     },
     "updateNickname": {
-      "maxPerTimeFrame": 300,
-      "timeFrame": 3600000,
-      "breakdown": "1000 * 60 * 60"
+      "maxPerTimeFrame": 10,
+      "timeFrame": 60000,
+      "breakdown": "1000 * 60"
     },
     "sendMessage": {
       "maxPerTimeFrame": 5,
+      "timeFrame": 5000,
+      "breakdown": "1000 * 5"
+    },
+    "deleteMessage": {
+      "maxPerTimeFrame": 20,
       "timeFrame": 10000,
       "breakdown": "1000 * 10"
     },
-    "deleteMessage": {
-      "maxPerTimeFrame": 1000,
-      "timeFrame": 3600000,
-      "breakdown": "1000 * 60 * 60"
-    },
     "bulkDeleteMessage": {
-      "maxPerTimeFrame": 1000,
-      "timeFrame": 3600000,
-      "breakdown": "1000 * 60 * 60"
+      "maxPerTimeFrame": 10,
+      "timeFrame": 60000,
+      "breakdown": "1000 * 60"
     },
     "updateMessage": {
-      "maxPerTimeFrame": 75,
-      "timeFrame": 30000,
-      "breakdown": "1000 * 30"
+      "maxPerTimeFrame": 10,
+      "timeFrame": 10000,
+      "breakdown": "1000 * 10"
     },
     "ackMessage": {
-      "maxPerTimeFrame": 250,
+      "maxPerTimeFrame": 50,
       "timeFrame": 10000,
       "breakdown": "1000 * 10"
     },
     "addReaction": {
-      "maxPerTimeFrame": 100,
+      "maxPerTimeFrame": 20,
       "timeFrame": 10000,
       "breakdown": "1000 * 10"
     },
     "removeReaction": {
-      "maxPerTimeFrame": 100,
+      "maxPerTimeFrame": 20,
       "timeFrame": 10000,
       "breakdown": "1000 * 10"
     },
     "updateRole": {
-      "maxPerTimeFrame": 100,
-      "timeFrame": 3600000,
-      "breakdown": "1000 * 60 * 60"
+      "maxPerTimeFrame": 50,
+      "timeFrame": 60000,
+      "breakdown": "1000 * 60"
     },
     "deleteRole": {
-      "maxPerTimeFrame": 100,
-      "timeFrame": 3600000,
-      "breakdown": "1000 * 60 * 60"
+      "maxPerTimeFrame": 20,
+      "timeFrame": 60000,
+      "breakdown": "1000 * 60"
     },
     "createRole": {
-      "maxPerTimeFrame": 100,
-      "timeFrame": 3600000,
-      "breakdown": "1000 * 60 * 60"
+      "maxPerTimeFrame": 20,
+      "timeFrame": 60000,
+      "breakdown": "1000 * 60"
     },
     "createPrivateChannel": {
-      "maxPerTimeFrame": 100,
-      "timeFrame": 3600000,
-      "breakdown": "1000 * 60 * 60"
+      "maxPerTimeFrame": 10,
+      "timeFrame": 60000,
+      "breakdown": "1000 * 60"
     },
     "leaveGuild": {
-      "maxPerTimeFrame": 400,
-      "timeFrame": 3600000,
-      "breakdown": "1000 * 60 * 60"
+      "maxPerTimeFrame": 20,
+      "timeFrame": 60000,
+      "breakdown": "1000 * 60"
     },
     "updateUsersGuildSettings": {
-      "maxPerTimeFrame": 100,
-      "timeFrame": 3600000,
-      "breakdown": "1000 * 60 * 60"
+      "maxPerTimeFrame": 30,
+      "timeFrame": 60000,
+      "breakdown": "1000 * 60"
     },
     "updateMe": {
-      "maxPerTimeFrame": 100,
-      "timeFrame": 3600000,
-      "breakdown": "1000 * 60 * 60"
+      "maxPerTimeFrame": 10,
+      "timeFrame": 60000,
+      "breakdown": "1000 * 60"
     },
     "pins": {
-      "maxPerTimeFrame": 100,
-      "timeFrame": 3600000,
-      "breakdown": "1000 * 60 * 60"
+      "maxPerTimeFrame": 30,
+      "timeFrame": 60000,
+      "breakdown": "1000 * 60"
+    },
+    "hypesquadHouseChange": {
+      "maxPerTimeFrame": 5,
+      "timeFrame": 600000,
+      "breakdown": "1000 * 60 * 10"
     }
   },
   "serveDesktopClient": false,

@@ -48,7 +48,7 @@ const originalJsonParse = JSON.parse;
 import cookieParser from 'cookie-parser';
 import type { NextFunction, Request, Response } from 'express';
 import express from 'express';
-import fs, { existsSync, readFileSync } from 'fs';
+import fs, { existsSync } from 'fs';
 import { createServer, Server } from 'http';
 import https from 'https';
 import { Jimp } from 'jimp';
@@ -85,7 +85,6 @@ import ctx from './context.ts';
 import emailer, { type EmailConfig } from './helpers/emailer.js';
 import mrServer from './mrserver.ts';
 import { prisma } from './prisma.ts';
-import type { Config } from './types/config.ts';
 import type { Session } from './types/session.ts';
 // TODO: Replace all String() or "as type" conversions with better ones
 
@@ -155,9 +154,7 @@ async function refreshInstanceInvites(amount: number) {
   }
 }
 
-const configRead = readFileSync(configPath, 'utf8');
-
-ctx.config ??= JSON.parse(configRead) as Config;
+ctx.config ??= globalUtils.config;
 
 globalUtils.config = ctx.config;
 

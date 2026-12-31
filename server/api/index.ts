@@ -1,6 +1,6 @@
 import express from 'express';
 
-import { authMiddleware, instanceMiddleware } from '../helpers/middlewares.ts';
+import { authMiddleware, instanceMiddleware, lockdownMiddleware } from '../helpers/middlewares.ts';
 const app = express();
 import type { Request, Response } from 'express';
 
@@ -28,6 +28,7 @@ import users from './users/index.ts';
 import voice from './voice.ts';
 import webhooks from './webhooks.js';
 
+app.use(lockdownMiddleware);
 app.use('/auth', auth);
 app.use('/connections', instanceMiddleware('VERIFIED_EMAIL_REQUIRED'), connections);
 

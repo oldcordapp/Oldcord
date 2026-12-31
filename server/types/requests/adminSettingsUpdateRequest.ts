@@ -7,11 +7,21 @@ const rateLimitEntry = z.object({
   maxPerTimeFrame: z.number().int().positive(),
 });
 
+const secret = z.string().trim().min(16, 'Must be at least 16 characters.').max(256);
+
 export const AdminSettingsUpdateRequest = z.object({
+  token_secret: secret.optional(),
+  ack_secret: secret.optional(),
   default_client_build: z.string().trim().min(1).max(64).optional(),
   require_release_date_cookie: z.boolean().optional(),
   trusted_users: z.array(snowflake).max(500).optional(),
-  instance: z.object({ flags: z.array(z.string().max(64)).max(100).optional() }).optional(),
+  instance: z
+    .object({
+      name: z.string().trim().min(1).max(100).optional(),
+      description: z.string().max(500).optional(),
+      flags: z.array(z.string().max(64)).max(100).optional(),
+    })
+    .optional(),
   limits: z
     .object({
       username: z
@@ -26,6 +36,14 @@ export const AdminSettingsUpdateRequest = z.object({
   ratelimit_config: z
     .object({ enabled: z.boolean().optional() })
     .catchall(rateLimitEntry)
+    .optional(),
+  lockdown: z
+    .object({
+      enabled: z.boolean(),
+      block_registrations: z.boolean(),
+      ratelimit_divisor: z.number().int().min(1).max(100),
+      slowdown_ms: z.number().int().min(0).max(10000),
+    })
     .optional(),
 });
 

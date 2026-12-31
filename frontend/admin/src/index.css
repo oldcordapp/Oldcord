@@ -10,11 +10,6 @@ body {
     Ubuntu,
     Cantarell,
     sans-serif;
-  overflow: hidden;
-}
-
-body {
-  background-color: #f6f6f7;
   overflow: auto;
 }
 
@@ -168,7 +163,7 @@ body {
 }
 
 .confirmation-modal-inner input::placeholder {
-  color: #e3e5e8;
+  color: #9099a4;
   font-weight: 500;
 }
 
@@ -185,10 +180,6 @@ body {
     0 0 0 1px #7289da,
     0 0 6px 0 #c7d0f0;
   color: #7289da;
-}
-
-.confirmation-modal-inner input::placeholder {
-  color: #9099a4;
 }
 
 .confirmation-modal-inner input:focus::placeholder {
@@ -517,16 +508,6 @@ button {
   margin-left: 10px;
 }
 
-.mainPage-main {
-  display: flex;
-  flex-flow: column;
-  align-items: stretch;
-  justify-content: flex-start;
-  flex: 1 1 auto;
-  margin-right: 0;
-  margin-left: 10px;
-}
-
 .mainPage-main-header {
   display: flex;
   flex-flow: row;
@@ -580,7 +561,7 @@ button {
   margin-left: 0;
   border: 0;
   border-radius: 3px;
-  color: #4f5660;
+  color: #7289dc;
   display: block;
   font-size: 16px;
   font-weight: 500;
@@ -596,10 +577,6 @@ button {
 
 .searchbar-input-text::placeholder {
   color: #e3e5e8;
-}
-
-.searchbar-input-text {
-  color: #7289dc;
 }
 
 .searchbar-input-text input:focus::placeholder {
@@ -1330,4 +1307,66 @@ th {
   display: inline-block;
   font-family: 'Courier New', Courier, monospace;
   margin: 0 5px;
+}
+
+.settings-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 100%;
+}
+
+.settings-message {
+  padding: 12px 20px;
+  border-radius: 5px;
+  font-size: 14px;
+}
+
+.settings-error {
+  color: #f04747;
+  background-color: #fdeeee;
+}
+
+.settings-status {
+  color: #3ca374;
+  background-color: #eaf7f1;
+  border: 1px solid #05cd05;
+}
+
+.settings-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 275px;
+}
+
+.settings-toggle .mainPage-main-components-sidebar-label {
+  margin-bottom: 0;
+}
+
+.settings-checkbox {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: #7289da;
+  cursor: pointer;
+}
+
+.settings-textarea {
+  height: auto;
+  min-height: 90px;
+  padding: 8px 10px;
+  resize: vertical;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 18px;
+}
+
+.settings-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.settings-actions .largeButton {
+  width: auto;
 }

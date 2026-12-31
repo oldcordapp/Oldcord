@@ -1002,11 +1002,7 @@ router.delete(
 
       const guild = req.guild;
 
-      if (guild.channels.length === 1) {
-        return res
-          .status(400)
-          .json({ code: 400, message: 'You cannot delete all channels in this server' });
-      } //Should we let them delete all channels in the server?
+      //Should we let them delete all channels in the server? v4 note: HELL YEAH WE SHOULD.
 
       const type = channelType(req);
       const auditChanges: AuditLogChange[] = [

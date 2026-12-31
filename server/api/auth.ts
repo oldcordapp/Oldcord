@@ -43,6 +43,19 @@ const isCaptchaEnabled = () => {
     : false;
 };
 
+function registrationLockdown(_req: Request, res: Response, next: NextFunction): void {
+  const lockdown = ctx.config?.lockdown;
+
+  if (lockdown?.enabled && lockdown.block_registrations) {
+    res.status(400).json({
+      email: ['Registrations are temporarily closed on this instance.'],
+    });
+    return;
+  }
+
+  next();
+}
+
 function validateRegister(req: Request, res: Response, next: NextFunction): void {
   const limits = ctx.config?.limits;
 
@@ -69,6 +82,7 @@ const validateVerify = (req: Request, res: Response, next: NextFunction) => {
 
 router.post(
   '/register/single-click',
+  registrationLockdown,
   instanceMiddleware('NO_REGISTRATION'),
   rateLimitMiddleware('registration'),
   async (_req: Request, res: Response) => {
@@ -89,6 +103,7 @@ router.post(
 
 router.post(
   '/register',
+  registrationLockdown,
   instanceMiddleware('NO_REGISTRATION'),
   rateLimitMiddleware('registration'),
   validateRegister,

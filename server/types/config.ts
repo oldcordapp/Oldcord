@@ -317,6 +317,12 @@ export interface Config {
       breakdown: number;
     };
   };
+  lockdown?: {
+    enabled: boolean;
+    block_registrations: boolean;
+    ratelimit_divisor: number;
+    slowdown_ms: number;
+  };
   serveDesktopClient: boolean;
   node?: {
     id: string;
