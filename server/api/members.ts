@@ -80,6 +80,15 @@ router.delete(
         return res.status(404).json(errors.response_404.UNKNOWN_MEMBER);
       }
 
+      const privileged = req.is_staff && req.staff_details.privilege >= 3;
+
+      if (
+        member.user.id === guild.owner_id ||
+        (!privileged && !permissions.outranks(guild, sender.id, member.user.id))
+      ) {
+        return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
+      }
+
       await AuditLogService.insertEntry(
         guild.id,
         sender.id,
@@ -219,8 +228,18 @@ router.patch(
 
       //let moving = false;
 
+      const privileged = req.is_staff && req.staff_details.privilege >= 3;
+
       if (body.nick !== undefined && body.nick !== (member.nick ?? null)) {
         if (!(await can('MANAGE_NICKNAMES'))) {
+          return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
+        }
+
+        if (
+          member.user.id !== actorId &&
+          !privileged &&
+          !permissions.outranks(guild, actorId, member.user.id)
+        ) {
           return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
         }
 
@@ -259,6 +278,10 @@ router.patch(
             code: 400,
             message: 'Target user is not connected to voice.',
           });
+        }
+
+        if (body.channel_id !== null && !guild.channels.some((c) => c.id === body.channel_id)) {
+          return res.status(404).json(errors.response_404.UNKNOWN_CHANNEL);
         }
 
         if (body.channel_id !== voiceState.channel_id) {

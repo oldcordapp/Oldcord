@@ -236,9 +236,11 @@ export const AuthService = {
   },
 
   async loginSingleClick(login: string): Promise<LoginSuccessResponse> {
+    // email_token also holds email verification and password reset tokens, so only single-click accounts can log in this way
     const user = await prisma.user.findFirst({
       where: {
         email_token: login,
+        email: { endsWith: '@email.oldcord' },
       },
     });
 

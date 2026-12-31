@@ -31,6 +31,9 @@ import { AuthService } from './services/authService.ts';
 
 const isInviteRequest = (req: Request) => !!req.header('referer')?.includes('/invite/');
 
+const MAX_MFA_ATTEMPTS = 5;
+const mfaAttempts = new Map<string, number>();
+
 const isCaptchaEnabled = () => {
   return process.env.CAPTCHA_SITE_KEY &&
     process.env.CAPTCHA_SITE_KEY !== '' &&
@@ -242,8 +245,19 @@ router.post(
       });
 
       if (!valid) {
+        const attempts = (mfaAttempts.get(ticket) ?? 0) + 1;
+
+        if (attempts >= MAX_MFA_ATTEMPTS) {
+          mfaAttempts.delete(ticket);
+          await prisma.mfaLoginTicket.deleteMany({ where: { mfa_ticket: ticket } });
+        } else {
+          mfaAttempts.set(ticket, attempts);
+        }
+
         return res.status(400).json(errors.response_400.INVALID_TWOFA_CODE);
       }
+
+      mfaAttempts.delete(ticket);
 
       await prisma.mfaLoginTicket.delete({
         where: { mfa_ticket: ticket },
@@ -278,7 +292,8 @@ router.post(
         },
       });
 
-      if (!account) {
+      // single-click accounts have no real mailbox and their login lives in email_token
+      if (!account || account.email?.endsWith('@email.oldcord')) {
         return res.status(400).json({
           code: 400,
           email: 'Email does not exist.',

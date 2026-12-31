@@ -192,6 +192,25 @@ router.put(
         return res.status(204).send(); //dont dispatch more than once
       }
 
+      // adding to an existing reaction is allowed without ADD_REACTIONS, starting a new one isn't
+      const isNewReaction = !message.reactions?.some(
+        (x) => JSON.stringify(x.emoji) === reactionKey,
+      );
+
+      if (
+        isNewReaction &&
+        channel.guild_id &&
+        !(req.is_staff && req.staff_details.privilege >= 3) &&
+        !(await permissions.hasChannelPermissionTo(
+          channel.id,
+          channel.guild_id,
+          account.id,
+          'ADD_REACTIONS',
+        ))
+      ) {
+        return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
+      }
+
       const reactionExists = message.reactions?.some(
         (x) => JSON.stringify(x.emoji) === reactionKey,
       );

@@ -13,6 +13,7 @@ import {
   roleMiddleware,
   validateBody,
 } from '../helpers/middlewares.ts';
+import permissions from '../helpers/permissions.ts';
 import { prisma } from '../prisma.ts';
 import { AuditLogActionType, type AuditLogChange } from '../types/auditlog.ts';
 import {
@@ -24,6 +25,9 @@ import { AuditLogService } from './services/auditLogService.ts';
 import { RoleService } from './services/roleService.ts';
 
 const router = Router({ mergeParams: true });
+
+const isPrivileged = (req: Request) =>
+  req.guild.owner_id === req.account.id || (req.is_staff && req.staff_details.privilege >= 3);
 
 router.get('/:roleid', roleMiddleware, (req: Request, res: Response) => {
   return res.status(200).json(req.role);
@@ -57,6 +61,26 @@ router.patch(
 
       if (role.id === guild.id && body.name !== undefined && body.name !== '@everyone') {
         return res.status(403).json({ code: 403, name: 'Cannot modify name of everyone role.' });
+      }
+
+      if (!isPrivileged(req)) {
+        const actorHighest = permissions.highestRolePosition(guild, req.account.id);
+        const actorBits = permissions.guildPermissionBits(guild, req.account.id);
+
+        if (
+          (role.id !== guild.id && role.position >= actorHighest) ||
+          (body.position !== undefined && body.position >= actorHighest)
+        ) {
+          return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
+        }
+
+        // you can't grant a permission you don't have yourself
+        if (
+          body.permissions !== undefined &&
+          (body.permissions & ~role.permissions & ~actorBits) !== 0
+        ) {
+          return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
+        }
       }
 
       const auditChanges: AuditLogChange[] = [];
@@ -124,6 +148,17 @@ router.delete(
     try {
       const guild = req.guild;
       const role = req.role;
+
+      if (role.id === guild.id) {
+        return res.status(400).json({ code: 400, message: 'Cannot delete the everyone role.' });
+      }
+
+      if (
+        !isPrivileged(req) &&
+        role.position >= permissions.highestRolePosition(guild, req.account.id)
+      ) {
+        return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
+      }
 
       const members_with_role = guild.members.filter((x) => x.roles.some((y) => y === role.id));
 
@@ -203,6 +238,26 @@ router.patch(
           message: 'Bad payload',
         });
       } //figure this one out
+
+      const privileged = isPrivileged(req);
+      const actorHighest = permissions.highestRolePosition(guild, req.account.id);
+
+      for (const item of roles) {
+        const existing = guild.roles.find((r) => r.id === item.id);
+
+        if (!existing) {
+          return res.status(404).json(errors.response_404.UNKNOWN_ROLE);
+        }
+
+        if (existing.position === item.position) continue;
+
+        if (
+          existing.id === guild.id ||
+          (!privileged && (existing.position >= actorHighest || item.position >= actorHighest))
+        ) {
+          return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
+        }
+      }
 
       const updatedRoles = await prisma.$transaction(
         roles.map((role) =>

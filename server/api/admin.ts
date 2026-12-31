@@ -1,6 +1,5 @@
 import { type Request, type Response, Router } from 'express';
 
-import type { Prisma } from '../generated/prisma/client/client.ts';
 import { logText } from '../helpers/logger.ts';
 import {
   missingField,
@@ -131,19 +130,6 @@ router.get('/users/:userid', staffAccessMiddleware(3), async (req: Request, res:
   }
 });
 
-type ApplicationWithOwner = Prisma.ApplicationGetPayload<{
-  select: {
-    id: true;
-    owner_id: true;
-    name: true;
-    icon: true;
-    description: true;
-  };
-  include: {
-    owner: true;
-  };
-}>;
-
 /**
  * GET /guilds/:guildid
  * Optimized guild lookup with owner details.
@@ -157,16 +143,7 @@ router.get('/bots/:userid', staffAccessMiddleware(3), async (req: Request, res: 
       return res.status(404).json(errors.response_404.UNKNOWN_APPLICATION);
     } // there is no point renaming this shit tbh
 
-    const [userRet, guilds]: [
-      ApplicationWithOwner | null,
-      Prisma.GuildGetPayload<{
-        select: {
-          id: true;
-          name: true;
-          icon: true;
-        };
-      }>[],
-    ] = await Promise.all([
+    const [userRet, guilds] = await Promise.all([
       prisma.application.findUnique({
         where: {
           id: userid as string,
@@ -177,10 +154,20 @@ router.get('/bots/:userid', staffAccessMiddleware(3), async (req: Request, res: 
           name: true,
           icon: true,
           description: true,
-          secret: true,
           botId: true,
-          owner: true,
-          bot: true,
+          owner: {
+            select: { id: true, username: true, discriminator: true, avatar: true, bot: true },
+          },
+          bot: {
+            select: {
+              id: true,
+              username: true,
+              discriminator: true,
+              avatar: true,
+              public: true,
+              require_code_grant: true,
+            },
+          },
         },
       }),
 

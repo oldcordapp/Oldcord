@@ -609,6 +609,20 @@ router.put(
 
       const auditChanges: AuditLogChange[] = [];
       const previous = index === -1 ? undefined : overwrites[index];
+      const actorId = req.account.id;
+      const privileged =
+        guild.owner_id === actorId || (req.is_staff && req.staff_details.privilege >= 3);
+
+      // only permissions you have yourself can be allowed or denied
+      if (!privileged) {
+        const changed =
+          (allow ^ ((previous?.allow ?? 0) satisfies number)) |
+          (deny ^ ((previous?.deny ?? 0) satisfies number));
+
+        if ((changed & ~permissions.guildPermissionBits(guild, actorId)) !== 0) {
+          return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
+        }
+      }
 
       if (!previous) {
         auditChanges.push(

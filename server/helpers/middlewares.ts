@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-dynamic-delete */
 /* eslint-disable @typescript-eslint/no-unnecessary-condition */
 import type { NextFunction, Request, Response } from 'express';
 import rateLimit, { ipKeyGenerator, type RateLimitRequestHandler } from 'express-rate-limit';
@@ -28,6 +29,16 @@ import { getTimestamps } from './wayback.ts';
 const config = globalUtils.config;
 const spacebarApis = ['/.well-known/spacebar', '/policies/instance/domains'];
 const cached404s = {} as Record<string, number>;
+const ASSET_NAME = /^[\w-]+(?:\.[\w-]+)*$/;
+const MAX_CACHED_404S = 10000;
+const PUBLIC_WEBHOOK_ROUTE = /^\/webhooks\/\d+\/[^/]+(?:\/(?:github|gitea))?\/?$/;
+const PUBLIC_INVITE_ROUTE = /^\/invites?\/[^/]+\/?$/;
+const PUBLIC_CHANNEL_PERMISSIONS = new Set([
+  'READ_MESSAGES',
+  'SEND_MESSAGES',
+  'READ_MESSAGE_HISTORY',
+  'ADD_REACTIONS',
+]);
 
 /**
  * Returns a cors middleware for the route, this handles roughly whether other websites can make requests to our API on your behalf.
@@ -306,6 +317,15 @@ async function assetsMiddleware(req: Request, res: Response) {
   try {
     globalUtils.addClientCapabilities(req.cookies.release_date as string, req);
 
+    // The name is written to disk below, so it can't be allowed to contain a path
+    if (!ASSET_NAME.test(req.params.asset as string)) {
+      return res.status(404).send('File not found');
+    }
+
+    if (Object.keys(cached404s).length > MAX_CACHED_404S) {
+      for (const key of Object.keys(cached404s)) delete cached404s[key];
+    }
+
     if (cached404s[req.params.asset as string] == 1) {
       return res.status(404).send('File not found');
     }
@@ -452,20 +472,18 @@ function staffAccessMiddleware(privilege_needed: number) {
 
 async function authMiddleware(req: Request, res: Response, next: NextFunction) {
   try {
-    if (req.url.includes('/webhooks/') || (req.url.includes('/invite/') && req.method === 'GET')) {
+    if (
+      (req.method === 'POST' && PUBLIC_WEBHOOK_ROUTE.test(req.path)) ||
+      (req.method === 'GET' && PUBLIC_INVITE_ROUTE.test(req.path))
+    ) {
       next();
       return;
-    } //exclude webhooks and invites from this
+    } //exclude executing webhooks by token and fetching invites
 
     if (spacebarApis.includes(req.path)) {
       next();
       return;
     } // exclude spacebar related apis
-
-    if (/webhooks\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_-]+/.exec(req.url) && req.method === 'POST') {
-      next();
-      return;
-    } //bypass sending to webhooks
 
     const token = req.headers.authorization;
 
@@ -481,9 +499,7 @@ async function authMiddleware(req: Request, res: Response, next: NextFunction) {
       return res.status(401).json(errors.response_401.UNAUTHORIZED);
     }
 
-    if (account.disabled_until) {
-      req.cannot_pass = true;
-    }
+    req.cannot_pass = !!account.disabled_until;
 
     const staffDetails = account.staff;
 
@@ -492,7 +508,7 @@ async function authMiddleware(req: Request, res: Response, next: NextFunction) {
       req.staff_details = staffDetails;
     }
 
-    if (!account.bot) {
+    if (!account.bot && !req.cannot_pass) {
       const xSuperProperties = req.headers['X-Super-Properties'] as string;
       const userAgent = req.headers['User-Agent'] as string;
 
@@ -1065,12 +1081,21 @@ function channelPermissionsMiddleware(permission: string) {
       return;
     }
 
-    if (channel.id.includes('12792182114301050')) {
+    if (channel.id.includes('12792182114301050') && PUBLIC_CHANNEL_PERMISSIONS.has(permission)) {
       next();
       return;
     }
 
     if (!channel.guild_id && channel.recipients) {
+      if (!channel.recipients.some((r) => r.id === sender.id)) {
+        return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
+      }
+
+      // webhooks and overwrites only exist in servers
+      if (permission == 'MANAGE_WEBHOOKS' || permission == 'MANAGE_ROLES') {
+        return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
+      }
+
       if (permission == 'MANAGE_MESSAGES') {
         return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
       }

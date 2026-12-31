@@ -14,6 +14,7 @@ import type { Request, Response } from 'express';
 
 import errors from '../helpers/errors.ts';
 import lazyRequest from '../helpers/lazyRequest.ts';
+import permissions from '../helpers/permissions.ts';
 import { prisma } from '../prisma.ts';
 import { AuditLogActionType } from '../types/auditlog.ts';
 import type { User } from '../types/user.ts';
@@ -70,6 +71,14 @@ router.put(
       }
 
       const member = req.member;
+      const privileged = req.is_staff && req.staff_details.privilege >= 3;
+
+      if (
+        member.user.id === req.guild.owner_id ||
+        (!privileged && !permissions.outranks(req.guild, sender.id, member.user.id))
+      ) {
+        return res.status(403).json(errors.response_403.MISSING_PERMISSIONS);
+      }
 
       await prisma.ban.create({
         data: {

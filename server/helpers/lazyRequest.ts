@@ -682,6 +682,17 @@ const lazyRequest = {
 
           if (!channel) continue;
 
+          if (
+            !(await permissions.hasChannelPermissionTo(
+              channel.id,
+              guild.id,
+              session.user.id,
+              'READ_MESSAGES',
+            ))
+          ) {
+            continue;
+          }
+
           session.subscriptions[guild_id][channelId] = {
             ranges: ranges,
           };

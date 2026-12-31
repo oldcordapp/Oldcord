@@ -428,6 +428,10 @@ export const UploadService = {
     const applyHeaders = () => {
       if (options.immutable !== false) res.setHeader('Cache-Control', IMMUTABLE);
 
+      // uploads are served from the instance's own origin, so never let a browser render them as a page
+      res.setHeader('Content-Type', this.contentTypeFor(key));
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+
       for (const [name, value] of Object.entries(options.headers ?? {})) {
         res.setHeader(name, value);
       }
@@ -455,13 +459,7 @@ export const UploadService = {
 
     res.status(response.status);
 
-    for (const name of [
-      'content-type',
-      'content-length',
-      'content-range',
-      'accept-ranges',
-      'etag',
-    ]) {
+    for (const name of ['content-length', 'content-range', 'accept-ranges', 'etag']) {
       const value = response.headers.get(name);
 
       if (value) res.setHeader(name, value);
@@ -493,11 +491,17 @@ export const UploadService = {
       return base64Data;
     }
 
-    const extension = base64Data.split('/')[1].split(';')[0].replace('jpeg', 'jpg');
-    const imgBuffer = base64Data.replace(/^data:image\/\w+;base64,/, '');
+    // the extension decides the content type it's served with, so only real image types are allowed
+    const match = /^data:image\/(png|jpe?g|gif|webp);base64,([A-Za-z0-9+/=\s]+)$/.exec(base64Data);
+
+    if (!match) {
+      throw new Error('Unsupported image data');
+    }
+
+    const extension = match[1].startsWith('jp') ? 'jpg' : match[1];
     const fileHash = `${extension === 'gif' ? 'a_' : ''}${md5(generateString(30))}`;
 
-    await this.put(`${type}/${id}/${fileHash}.${extension}`, Buffer.from(imgBuffer, 'base64'));
+    await this.put(`${type}/${id}/${fileHash}.${extension}`, Buffer.from(match[2], 'base64'));
 
     return fileHash;
   },

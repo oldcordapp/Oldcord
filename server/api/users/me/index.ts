@@ -692,10 +692,10 @@ router.post(
       }
 
       const valid = totp.verify({
-        secret: user_mfa.mfa_secret ?? secret,
+        secret,
         encoding: 'base32',
         token: code,
-      }); //I KNOW I KNOW
+      });
 
       if (!valid) {
         return res.status(400).json(errors.response_400.INVALID_TWOFA_CODE);

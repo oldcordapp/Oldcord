@@ -1,5 +1,6 @@
 import { prisma } from '../prisma.ts';
 import type { PermissionOverwrite } from '../types/channel.ts';
+import type { Guild } from '../types/guild.ts';
 import { logText } from './logger.ts';
 
 export const PermissionFlags = {
@@ -47,7 +48,11 @@ const permissions = {
       return false;
     }
   },
-  async hasGuildPermissionTo(guild_id: string, user_id: string, key: PermissionKey): Promise<boolean> {
+  async hasGuildPermissionTo(
+    guild_id: string,
+    user_id: string,
+    key: PermissionKey,
+  ): Promise<boolean> {
     try {
       const guild = await prisma.guild.findUnique({
         where: { id: guild_id },
@@ -57,25 +62,25 @@ const permissions = {
             select: {
               role_id: true,
               permissions: true,
-            }
+            },
           },
           members: {
             where: { user_id: user_id },
-            select: { roles: true }
-          }
-        }
+            select: { roles: true },
+          },
+        },
       });
 
       if (!guild || guild.members.length === 0) return false;
       if (guild.owner_id === user_id) return true;
 
       const member = guild.members[0];
-      const everyoneRole = guild.roles.find(r => r.role_id === guild_id);
+      const everyoneRole = guild.roles.find((r) => r.role_id === guild_id);
 
       let totalPermissions = BigInt(everyoneRole?.permissions ?? 0);
 
       for (const roleId of member.roles as string[]) {
-        const role = guild.roles.find(r => r.role_id === roleId);
+        const role = guild.roles.find((r) => r.role_id === roleId);
 
         if (role) totalPermissions |= BigInt(role.permissions);
       }
@@ -95,7 +100,12 @@ const permissions = {
       return false;
     }
   },
-  async hasChannelPermissionTo(channel_id: string, guild_id: string, user_id: string, key: PermissionKey): Promise<boolean> {
+  async hasChannelPermissionTo(
+    channel_id: string,
+    guild_id: string,
+    user_id: string,
+    key: PermissionKey,
+  ): Promise<boolean> {
     try {
       const data = await prisma.guild.findUnique({
         where: { id: guild_id },
@@ -104,26 +114,26 @@ const permissions = {
           roles: { select: { role_id: true, permissions: true } },
           members: {
             where: { user_id: user_id },
-            select: { roles: true }
+            select: { roles: true },
           },
           channels: {
             where: { id: channel_id },
-            select: { permission_overwrites: true }
-          }
-        }
+            select: { permission_overwrites: true },
+          },
+        },
       });
 
       if (!data?.members[0] || !data.channels[0]) return false;
       if (data.owner_id === user_id) return true;
 
       const member = data.members[0];
-      
-      const everyoneRole = data.roles.find(r => r.role_id === guild_id);
+
+      const everyoneRole = data.roles.find((r) => r.role_id === guild_id);
 
       let perms = BigInt(everyoneRole?.permissions ?? 0);
 
       for (const roleId of member.roles as string[]) {
-        const role = data.roles.find(r => r.role_id === roleId);
+        const role = data.roles.find((r) => r.role_id === roleId);
 
         if (role) perms |= BigInt(role.permissions);
       }
@@ -135,7 +145,7 @@ const permissions = {
       const overwrites = data.channels[0].permission_overwrites as unknown as PermissionOverwrite[];
 
       if (overwrites.length > 0) {
-        const everyoneOverwrite = overwrites.find(o => o.id === guild_id);
+        const everyoneOverwrite = overwrites.find((o) => o.id === guild_id);
 
         if (everyoneOverwrite) {
           perms &= ~BigInt(everyoneOverwrite.deny);
@@ -146,7 +156,7 @@ const permissions = {
         let roleDeny = BigInt(0);
 
         for (const roleId of member.roles as string[]) {
-          const overwrite = overwrites.find(o => o.id === roleId);
+          const overwrite = overwrites.find((o) => o.id === roleId);
 
           if (overwrite) {
             roleAllow |= BigInt(overwrite.allow);
@@ -157,7 +167,7 @@ const permissions = {
         perms &= ~roleDeny;
         perms |= roleAllow;
 
-        const memberOverwrite = overwrites.find(o => o.id === user_id);
+        const memberOverwrite = overwrites.find((o) => o.id === user_id);
 
         if (memberOverwrite) {
           perms &= ~BigInt(memberOverwrite.deny);
@@ -174,10 +184,44 @@ const permissions = {
       return (perms & bitmask) === bitmask;
     } catch (error) {
       logText(error, 'error');
-      
 
       return false;
     }
+  },
+  highestRolePosition(guild: Guild, userId: string): number {
+    if (guild.owner_id === userId) return Number.POSITIVE_INFINITY;
+
+    const member = guild.members.find((m) => m.user.id === userId);
+
+    if (!member) return -1;
+
+    const positions = guild.roles
+      .filter((r) => r.id !== guild.id && member.roles.includes(r.id))
+      .map((r) => r.position);
+
+    return positions.length > 0 ? Math.max(...positions) : 0;
+  },
+  guildPermissionBits(guild: Guild, userId: string): number {
+    const ALL = Object.values(PermissionFlags).reduce((bits, flag) => bits | flag, 0);
+
+    if (guild.owner_id === userId) return ALL;
+
+    const member = guild.members.find((m) => m.user.id === userId);
+
+    if (!member) return 0;
+
+    let bits = (guild.roles.find((r) => r.id === guild.id)?.permissions ?? 0) satisfies number;
+
+    for (const role of guild.roles) {
+      if (member.roles.includes(role.id)) bits |= role.permissions satisfies number;
+    }
+
+    return bits & PermissionFlags.ADMINISTRATOR ? ALL : bits;
+  },
+  outranks(guild: Guild, actorId: string, targetId: string): boolean {
+    if (targetId === guild.owner_id) return false;
+
+    return this.highestRolePosition(guild, actorId) > this.highestRolePosition(guild, targetId);
   },
   toObject() {
     return {
