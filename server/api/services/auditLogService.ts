@@ -24,7 +24,7 @@ interface AuditLogWhereClause {
   user_id?: string;
 }
 
-const LEGACY_AUDIT_LOG_CUTOFF = new Date('2018-12-21T00:00:00Z');
+const LEGACY_AUDIT_LOG_CUTOFF = new Date('2019-12-21T00:00:00Z');
 
 const LEGACY_UNSUPPORTED_ACTIONS = [
   AuditLogActionType.MEMBER_MOVE,
