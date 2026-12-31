@@ -5,7 +5,7 @@ import { Text } from '@oldcord/frontend-shared/components/textComponent';
 
 import localStorageManager from '../../../../lib/localStorageManager';
 
-const failedCacheKey = 'oldcord_failed_urls';
+const failedCacheKey = 'oldcord_failed_urls_v2';
 
 export default function ({ isOpen, onClose }) {
   function removeCache() {

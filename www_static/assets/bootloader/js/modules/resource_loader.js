@@ -33,9 +33,6 @@ export class ResourceLoader {
         const response = await fetch(fullUrl);
 
         if (!response.ok) {
-          if (response.status === 404 && normalizedPath.startsWith('/assets/')) {
-            return this.loadResource(normalizedPath.substring(8), type);
-          }
           throw new Error(`HTTP ${response.status}`);
         }
 
@@ -219,7 +216,9 @@ export class ResourceLoader {
       const normalizedUrl = this.normalizeScriptPath(url);
 
       if (utils.getFailedChunks(window.release_date).includes(normalizedUrl)) {
-        continue;
+        const empty = URL.createObjectURL(new Blob([''], { type: 'application/javascript' }));
+        element.setAttribute('src', empty);
+        return empty;
       }
 
       try {
@@ -237,14 +236,13 @@ export class ResourceLoader {
         if (response.status === 200) {
           utils.saveChunkCache(window.release_date, hash, [normalizedUrl]);
           return normalizedUrl;
-        } else {
+        } else if (response.status === 404) {
           utils.saveFailedChunk(window.release_date, normalizedUrl);
         }
       } catch (error) {
         if (error.name === 'AbortError') {
           utils.loadLog(`Chunk request timeout: ${normalizedUrl}`, 'warning');
         }
-        utils.saveFailedChunk(window.release_date, normalizedUrl);
       }
     }
     return null;

@@ -95,7 +95,7 @@ export const utils = {
 
   getFailedChunks(buildId) {
     try {
-      const failed = localStorage.getItem('oldcord_failed_urls');
+      const failed = localStorage.getItem('oldcord_failed_urls_v2');
       return failed ? JSON.parse(failed)?.[buildId] || [] : [];
     } catch {
       return [];
@@ -104,11 +104,11 @@ export const utils = {
 
   saveFailedChunk(buildId, url) {
     try {
-      const failed = JSON.parse(localStorage.getItem('oldcord_failed_urls') || '{}');
+      const failed = JSON.parse(localStorage.getItem('oldcord_failed_urls_v2') || '{}');
       if (!failed[buildId]) failed[buildId] = [];
       if (!failed[buildId].includes(url)) {
         failed[buildId].push(url);
-        localStorage.setItem('oldcord_failed_urls', JSON.stringify(failed));
+        localStorage.setItem('oldcord_failed_urls_v2', JSON.stringify(failed));
       }
     } catch {
       // Ignore storage errors
