@@ -300,15 +300,20 @@ router.get(
     try {
       const account = req.account;
 
-      if (req.params.userid === '456226577798135808' || account.bot) {
+      if (req.params.userid === '456226577798135808') {
         //sure we'll get you their lovely friends list of NOTHING.
         return res.status(200).json([]);
+      }
+
+      if (account.bot) {
+        return res.status(403).json(errors.response_403.BOTS_CANNOT_USE_THIS_ENDPOINT);
       }
 
       const user = req.user;
 
       if (user.bot) {
-        return res.status(403).json(errors.response_403.BOTS_CANNOT_USE_THIS_ENDPOINT);
+        //sure we'll get you their lovely friends list of NOTHING.
+        return res.status(200).json([]);
       }
 
       const mutualFriends = await prisma.user.findMany({
