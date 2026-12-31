@@ -34,6 +34,8 @@ interface GuildMembersChunkData {
   query?: string;
   limit?: number;
   presences?: boolean;
+  user_ids?: string | string[];
+  nonce?: string;
 }
 
 interface GuildMembersChunkPacket {
@@ -685,7 +687,7 @@ async function handleOp8GuildMemberChunks(
 ): Promise<void> {
   if (!socket.session.id) return;
 
-  const { guild_id, query = '', limit, presences: includePresences } = packet.d;
+  const { guild_id, query = '', limit, presences: includePresences, user_ids, nonce } = packet.d;
   const fixedGuild_id: string = Array.isArray(guild_id) ? guild_id[0] : guild_id;
 
   const isMember = await prisma.member.findFirst({
@@ -694,19 +696,32 @@ async function handleOp8GuildMemberChunks(
 
   if (!isMember) return;
 
-  const memberRows = await prisma.member.findMany({
-    where: {
-      guild_id: fixedGuild_id,
-      OR: [
-        { user: { username: { startsWith: query, mode: 'insensitive' } } },
-        { nick: { startsWith: query, mode: 'insensitive' } },
-      ],
-    },
-    take: limit ?? 10,
-    include: {
-      user: true,
-    },
-  });
+  const requestedIds = Array.isArray(user_ids) ? user_ids : user_ids != null ? [user_ids] : [];
+  const targetedIds = requestedIds.slice(0, 100);
+  const effectiveLimit = limit && limit > 0 ? Math.min(limit, 1000) : 1000;
+
+  const memberRows =
+    targetedIds.length > 0
+      ? await prisma.member.findMany({
+          where: { guild_id: fixedGuild_id, user_id: { in: targetedIds } },
+          include: { user: true },
+        })
+      : await prisma.member.findMany({
+          where: {
+            guild_id: fixedGuild_id,
+            OR: [
+              { user: { username: { startsWith: query, mode: 'insensitive' } } },
+              { nick: { startsWith: query, mode: 'insensitive' } },
+            ],
+          },
+          take: effectiveLimit,
+          include: { user: true },
+        });
+
+  const notFound =
+    targetedIds.length > 0
+      ? targetedIds.filter((id) => !memberRows.some((row) => row.user.id === id))
+      : [];
 
   const members: unknown[] = [];
   const presences: PresenceObject[] = [];
@@ -755,13 +770,25 @@ async function handleOp8GuildMemberChunks(
     }
   });
 
-  void socket.session.dispatch('GUILD_MEMBERS_CHUNK', {
-    guild_id: fixedGuild_id,
-    members: members,
-    chunk_index: 0,
-    chunk_count: 1,
-    presences: presences,
-  });
+  const chunkSize = 1000;
+  const chunkCount = Math.max(1, Math.ceil(members.length / chunkSize));
+
+  for (let chunkIndex = 0; chunkIndex < chunkCount; chunkIndex++) {
+    const chunkPayload: Record<string, unknown> = {
+      guild_id: fixedGuild_id,
+      members: members.slice(chunkIndex * chunkSize, (chunkIndex + 1) * chunkSize),
+      chunk_index: chunkIndex,
+      chunk_count: chunkCount,
+      presences: includePresences
+        ? presences.slice(chunkIndex * chunkSize, (chunkIndex + 1) * chunkSize)
+        : [],
+    };
+
+    if (chunkIndex === 0 && notFound.length > 0) chunkPayload.not_found = notFound;
+    if (nonce != null) chunkPayload.nonce = nonce;
+
+    void socket.session.dispatch('GUILD_MEMBERS_CHUNK', chunkPayload);
+  }
 }
 
 async function handleOp14GetGuildMemberChunks(
