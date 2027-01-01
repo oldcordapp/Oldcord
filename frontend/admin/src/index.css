@@ -1134,6 +1134,18 @@ a {
   height: 30px;
   margin-left: 10px;
   margin-right: 10px;
+  position: relative;
+}
+
+.member-status-dot {
+  position: absolute;
+  bottom: -1px;
+  right: -1px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  box-sizing: border-box;
 }
 
 .mainPage-main-components-infoCard-table-member-username {
@@ -1369,4 +1381,112 @@ th {
 
 .settings-actions .largeButton {
   width: auto;
+}
+
+.admin-checklist {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+  text-align: left;
+}
+
+.admin-checklist-empty {
+  color: #9099a4;
+}
+
+.admin-checklist-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: #4f5660;
+  cursor: default;
+  user-select: none;
+}
+
+.admin-checklist-item.editable {
+  cursor: pointer;
+}
+
+.admin-checklist-input {
+  display: none;
+}
+
+.admin-checklist-box {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  border: 2px solid #7289da;
+  box-sizing: border-box;
+  flex-shrink: 0;
+  position: relative;
+  transition: background-color 0.1s ease;
+}
+
+.admin-checklist-input:checked + .admin-checklist-box {
+  background-color: #7289da;
+}
+
+.admin-checklist-box-unclickable {
+  background-color: #3834348a !important;
+  border-color: #8f8f8fad !important;
+}
+
+.admin-checklist-input:checked + .admin-checklist-box::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 0;
+  width: 4px;
+  height: 9px;
+  border: solid #fff;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.admin-checklist-item.editable:hover .admin-checklist-box {
+  border-color: #5b6eae;
+}
+
+.admin-edit-input {
+  width: 100%;
+  margin-top: 4px;
+  padding: 6px 8px;
+  font-size: 14px;
+  color: #4f5660;
+  background-color: #f6f6f7;
+  border: 1px solid #dcddde;
+  border-radius: 4px;
+  box-sizing: border-box;
+}
+
+.admin-edit-input:focus {
+  outline: none;
+  border-color: #7289da;
+}
+
+.admin-edit-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.admin-edit-actions button {
+  flex: 1;
+  padding: 8px;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 14px;
+}
+
+.admin-edit-save {
+  background-color: #7289da;
+  color: #fff;
+}
+
+.admin-edit-cancel {
+  background-color: #e3e5e8;
+  color: #4f5660;
 }

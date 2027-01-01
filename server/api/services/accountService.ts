@@ -1,5 +1,6 @@
 import { totp } from 'speakeasy';
 
+import { localPresenceOf } from '../../bus/presence.ts';
 import { events } from '../../bus/publish.ts';
 import { clusterVoice } from '../../bus/voice.ts';
 import ctx from '../../context.ts';
@@ -532,6 +533,10 @@ export const AccountService = {
       prisma.bot.updateMany({ where: { id: userId }, data: { avatar: null } }),
     ]);
 
+    await this.broadcastUserUpdate(userId);
+  },
+
+  async broadcastUserUpdate(userId: string): Promise<void> {
     const account = (await this.getById(userId)) as Account | null;
 
     if (!account) return;
@@ -561,6 +566,18 @@ export const AccountService = {
         }),
       ),
     );
+
+    const presence = localPresenceOf(userId);
+    const status = presence && presence.status !== 'invisible' ? presence.status : 'offline';
+
+    await events.toFriends(userId, 'PRESENCE_UPDATE', {
+      status,
+      game: presence?.game ?? null,
+      activities: presence?.activities ?? [],
+      guild_id: null,
+      user,
+      roles: [],
+    });
   },
 
   async deleteBot(botId: string): Promise<void> {

@@ -24,7 +24,10 @@ import type { Account } from '../types/account.ts';
 import { AdminDeleteUserRequest } from '../types/requests/adminDeleteRequest.ts';
 import { AdminDisableUserRequest } from '../types/requests/adminDisableUserRequest.ts';
 import { AdminReportUpdateRequest } from '../types/requests/adminReportUpdateRequest.ts';
-import { AdminSettingsUpdateRequest } from '../types/requests/adminSettingsUpdateRequest.ts';
+import {
+  AdminLockdownUpdateRequest,
+  AdminSettingsUpdateRequest,
+} from '../types/requests/adminSettingsUpdateRequest.ts';
 import { StaffCreateRequest, StaffUpdateRequest } from '../types/requests/staffCreateRequest.ts';
 import { type StaffAuditLogEntry } from '../types/staff.ts';
 import type { User } from '../types/user.ts';
@@ -348,6 +351,98 @@ router.delete('/guilds/:guildid', staffAccessMiddleware(3), async (req: Request,
     return res.status(204).send();
   } catch (error) {
     logText(error, 'error');
+    return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+  }
+});
+
+router.patch(
+  '/users/:userid',
+  staffAccessMiddleware(3),
+  userMiddleware,
+  async (req: Request, res: Response) => {
+    try {
+      const userid = req.params.userid;
+      const body = req.body as {
+        username?: string;
+        discriminator?: string;
+        email?: string;
+        verified?: boolean;
+        flags?: number;
+      };
+
+      const data: {
+        username?: string;
+        discriminator?: string;
+        email?: string;
+        verified?: boolean;
+        flags?: number;
+      } = {};
+
+      if (body.username !== undefined) data.username = body.username;
+
+      if (body.discriminator !== undefined) {
+        const n = parseInt(body.discriminator, 10);
+
+        if (!/^\d+$/.test(body.discriminator.trim()) || n < 1 || n > 9999) {
+          return res
+            .status(400)
+            .json({ code: 400, discriminator: 'Discriminator must be between 0001 and 9999.' });
+        }
+
+        data.discriminator = String(n).padStart(4, '0');
+      }
+
+      if (body.email !== undefined) data.email = body.email;
+      if (body.verified !== undefined) data.verified = body.verified;
+      if (body.flags !== undefined) data.flags = body.flags;
+
+      await prisma.user.update({
+        where: { id: userid as string },
+        data,
+      });
+
+      await AccountService.broadcastUserUpdate(userid as string);
+
+      return res.status(204).send();
+    } catch (error) {
+      logText(error, 'error');
+
+      return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+    }
+  },
+);
+
+router.patch('/guilds/:guildid', staffAccessMiddleware(3), async (req: Request, res: Response) => {
+  try {
+    const guildid = req.params.guildid;
+    const body = req.body as { name?: string; features?: string[] };
+
+    const data: { name?: string; features?: InputJsonValue } = {};
+
+    if (body.name !== undefined) data.name = body.name;
+    if (body.features !== undefined) data.features = body.features;
+
+    const updatedGuild = await prisma.guild.update({
+      where: { id: guildid as string },
+      data,
+      include: {
+        owner: {
+          select: { id: true, username: true, discriminator: true, avatar: true, bot: true },
+        },
+        ...guildInclude,
+      },
+    });
+
+    await events.toGuild(
+      updatedGuild.id,
+      'GUILD_UPDATE',
+      GuildService._formatResponse(updatedGuild),
+    );
+
+    return res.status(204).send();
+  } catch (error) {
+    logText(error, 'error');
+
     return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
   }
 });
@@ -1039,6 +1134,63 @@ router.post(
 
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
       }
+    } catch (error) {
+      logText(error, 'error');
+
+      return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+    }
+  },
+);
+
+const LOCKDOWN_DEFAULTS = {
+  enabled: false,
+  block_registrations: true,
+  ratelimit_divisor: 5,
+  slowdown_ms: 1000,
+};
+
+router.get('/lockdown', staffAccessMiddleware(3), (_req: Request, res: Response) => {
+  try {
+    const configJson = JSON.parse(
+      readFileSync(join(process.cwd(), 'config.json'), { encoding: 'utf-8' }),
+    ) as Record<string, unknown>;
+
+    return (
+      res
+        .status(200)
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+        .json({ lockdown: { ...LOCKDOWN_DEFAULTS, ...((configJson.lockdown as object) ?? {}) } })
+    );
+  } catch (error) {
+    logText(error, 'error');
+
+    return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+  }
+});
+
+router.post(
+  '/lockdown',
+  staffAccessMiddleware(3),
+  validateBody(AdminLockdownUpdateRequest),
+  (req: Request, res: Response) => {
+    try {
+      const lockdown = req.body as AdminLockdownUpdateRequest;
+      const configFile = join(process.cwd(), 'config.json');
+      const configJson = JSON.parse(readFileSync(configFile, { encoding: 'utf-8' })) as Record<
+        string,
+        unknown
+      >;
+
+      configJson.lockdown = lockdown;
+
+      writeFileSync(configFile, JSON.stringify(configJson, null, 2), {
+        encoding: 'utf-8',
+        flag: 'w',
+      });
+
+      if (ctx.config) Object.assign(ctx.config, configJson);
+
+      return res.status(204).send();
     } catch (error) {
       logText(error, 'error');
 

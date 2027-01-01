@@ -4,6 +4,7 @@ import DefaultAvatar from '../../assets/default-avatar.png';
 import Ic_dots from '../../assets/ic_dots.svg?react';
 import Confirmation from '../modals/confirmation';
 import InputSingle from '../modals/inputsingle';
+import Checklist, { USER_FLAGS, flagsToKeys } from './checklist';
 import Dropdown from './dropdown';
 import Member from './member';
 import Paginator from './paginator';
@@ -19,6 +20,53 @@ const Bot = ({ data }) => {
   const dropdownRef = useRef(null);
 
   const user_data = JSON.parse(localStorage.getItem('user_data'));
+
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(null);
+
+  const startEditing = () => {
+    setDraft({
+      username: data.username,
+      discriminator: data.discriminator,
+      flags: data.flags ?? 0,
+    });
+    setEditing(true);
+  };
+
+  const cancelEditing = () => {
+    setDraft(null);
+    setEditing(false);
+  };
+
+  const updateDraft = (changes) => setDraft((prev) => ({ ...prev, ...changes }));
+
+  const toggleFlag = (key) => {
+    const flag = USER_FLAGS.find((option) => option.key === key);
+    if (!flag) return;
+    setDraft((prev) => ({ ...prev, flags: prev.flags ^ flag.bit }));
+  };
+
+  const saveBot = () => {
+    fetch(`${window.ADMIN_ENV.API_ENDPOINT}/admin/users/${data.id}`, {
+      headers: {
+        Authorization: localStorage.getItem('token').replace(/"/g, ''),
+        'Content-Type': 'application/json',
+        Cookie: 'release_date=october_5_2017;',
+      },
+      method: 'PATCH',
+      body: JSON.stringify({
+        username: draft.username,
+        discriminator: draft.discriminator,
+        flags: draft.flags,
+      }),
+    })
+      .then(() => {
+        location.reload();
+      })
+      .catch((error) => {
+        console.log('failed to save bot ' + error);
+      });
+  };
 
   const clearAvatar = () => {
     fetch(`${window.ADMIN_ENV.API_ENDPOINT}/admin/users/${data.id}/avatar`, {
@@ -134,7 +182,7 @@ const Bot = ({ data }) => {
   }, [popoutContextMenu]);
 
   const menuActions = [
-    { name: 'Edit Info', not_implemented_yet: true, action: () => {} },
+    { name: 'Edit Info', not_implemented_yet: false, action: startEditing },
     {
       name: 'Clear Avatar',
       not_implemented_yet: !data.avatar || (user_data && user_data.id === data.id),
@@ -222,15 +270,32 @@ const Bot = ({ data }) => {
           ></div>
         </div>
         <div className='mainPage-main-components-sidebar-text'>
-          {data.username}
-          <span
-            style={{
-              color: '#9099a4',
-              fontSize: '17px',
-            }}
-          >
-            #{data.discriminator}
-          </span>
+          {editing ? (
+            <>
+              <input
+                className='admin-edit-input'
+                value={draft.username}
+                onChange={(e) => updateDraft({ username: e.target.value })}
+              />
+              <input
+                className='admin-edit-input'
+                value={draft.discriminator}
+                onChange={(e) => updateDraft({ discriminator: e.target.value })}
+              />
+            </>
+          ) : (
+            <>
+              {data.username}
+              <span
+                style={{
+                  color: '#9099a4',
+                  fontSize: '17px',
+                }}
+              >
+                #{data.discriminator}
+              </span>
+            </>
+          )}
         </div>
         <div className='mainPage-main-components-sidebar-separator'></div>
         <div className='mainPage-main-components-sidebar-infoLine'>
@@ -291,8 +356,23 @@ const Bot = ({ data }) => {
         </div>
         <div className='mainPage-main-components-sidebar-infoLine'>
           <div className='mainPage-main-components-sidebar-label'>Flags</div>
-          {data.flags || 0}
+          <Checklist
+            options={USER_FLAGS}
+            selected={flagsToKeys(editing ? draft.flags : data.flags, USER_FLAGS)}
+            editing={editing}
+            onToggle={toggleFlag}
+          />
         </div>
+        {editing && (
+          <div className='admin-edit-actions'>
+            <button className='admin-edit-save' onClick={saveBot}>
+              Save
+            </button>
+            <button className='admin-edit-cancel' onClick={cancelEditing}>
+              Cancel
+            </button>
+          </div>
+        )}
       </div>
       <div className='mainPage-main-components-main'>
         <div className='mainPage-main-components-wrapper'>

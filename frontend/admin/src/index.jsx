@@ -7,6 +7,7 @@ import { AuthUserProvider } from './components/context/AuthContext';
 import Login from './components/login';
 import AuditLogs from './components/main/auditlogs';
 import Bots from './components/main/bots';
+import Lockdown from './components/main/lockdown';
 import Messages from './components/main/messages';
 import PRIVILEGE from './components/main/privilege';
 import Reports from './components/main/reports';
@@ -84,6 +85,12 @@ root.render(
             path='/updates'
             element={
               <AuthCheck appPage={Updates} enforced={true} minClearance={PRIVILEGE.JANITOR} />
+            }
+          />
+          <Route
+            path='/lockdown'
+            element={
+              <AuthCheck appPage={Lockdown} enforced={true} minClearance={PRIVILEGE.ADMIN} />
             }
           />
           <Route

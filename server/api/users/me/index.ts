@@ -24,6 +24,7 @@ import { z } from 'zod';
 import { AccountDeletionResult, AccountService } from '../../../api/services/accountService.ts';
 import { MessageService } from '../../../api/services/messageService.ts';
 import { UploadService } from '../../../api/services/uploadService.ts';
+import { localPresenceOf } from '../../../bus/presence.ts';
 import { events } from '../../../bus/publish.ts';
 import ctx from '../../../context.ts';
 import type { InputJsonValue } from '../../../generated/prisma/client/internal/prismaNamespace.ts';
@@ -388,6 +389,18 @@ router.patch(
             }),
           ),
         );
+
+        const presence = localPresenceOf(full.id);
+        const status = presence && presence.status !== 'invisible' ? presence.status : 'offline';
+
+        await events.toFriends(full.id, 'PRESENCE_UPDATE', {
+          status,
+          game: presence?.game ?? null,
+          activities: presence?.activities ?? [],
+          guild_id: null,
+          user,
+          roles: [],
+        });
       }
 
       return res.status(200).json(payload);

@@ -9,6 +9,13 @@ const rateLimitEntry = z.object({
 
 const secret = z.string().trim().min(16, 'Must be at least 16 characters.').max(256);
 
+export const lockdownSettings = z.object({
+  enabled: z.boolean(),
+  block_registrations: z.boolean(),
+  ratelimit_divisor: z.number().int().min(1).max(100),
+  slowdown_ms: z.number().int().min(0).max(10000),
+});
+
 export const AdminSettingsUpdateRequest = z.object({
   token_secret: secret.optional(),
   ack_secret: secret.optional(),
@@ -37,14 +44,11 @@ export const AdminSettingsUpdateRequest = z.object({
     .object({ enabled: z.boolean().optional() })
     .catchall(rateLimitEntry)
     .optional(),
-  lockdown: z
-    .object({
-      enabled: z.boolean(),
-      block_registrations: z.boolean(),
-      ratelimit_divisor: z.number().int().min(1).max(100),
-      slowdown_ms: z.number().int().min(0).max(10000),
-    })
-    .optional(),
+  lockdown: lockdownSettings.optional(),
 });
 
 export type AdminSettingsUpdateRequest = z.infer<typeof AdminSettingsUpdateRequest>;
+
+export const AdminLockdownUpdateRequest = lockdownSettings;
+
+export type AdminLockdownUpdateRequest = z.infer<typeof AdminLockdownUpdateRequest>;

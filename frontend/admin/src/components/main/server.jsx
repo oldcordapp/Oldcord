@@ -5,6 +5,7 @@ import Ic_dots from '../../assets/ic_dots.svg?react';
 import Confirmation from '../modals/confirmation';
 import InputSingle from '../modals/inputsingle';
 import Channel from './channel';
+import Checklist, { GUILD_FEATURES } from './checklist';
 import Dropdown from './dropdown';
 import Member from './member';
 import Paginator from './paginator';
@@ -17,6 +18,53 @@ const Server = ({ data }) => {
   const closeConfirmation = () => setConfirmation(null);
   const closeInputPopup = () => setInputPopup(null);
   const dropdownRef = useRef(null);
+
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(null);
+
+  const startEditing = () => {
+    setDraft({
+      name: data.name,
+      features: Array.isArray(data.features) ? [...data.features] : [],
+    });
+    setEditing(true);
+  };
+
+  const cancelEditing = () => {
+    setDraft(null);
+    setEditing(false);
+  };
+
+  const updateDraft = (changes) => setDraft((prev) => ({ ...prev, ...changes }));
+
+  const toggleFeature = (key) =>
+    setDraft((prev) => ({
+      ...prev,
+      features: prev.features.includes(key)
+        ? prev.features.filter((feature) => feature !== key)
+        : [...prev.features, key],
+    }));
+
+  const saveGuild = () => {
+    fetch(`${window.ADMIN_ENV.API_ENDPOINT}/admin/guilds/${data.id}`, {
+      headers: {
+        Authorization: localStorage.getItem('token').replace(/"/g, ''),
+        'Content-Type': 'application/json',
+        Cookie: 'release_date=october_5_2017;',
+      },
+      method: 'PATCH',
+      body: JSON.stringify({
+        name: draft.name,
+        features: draft.features,
+      }),
+    })
+      .then(() => {
+        location.reload();
+      })
+      .catch((error) => {
+        console.log('failed to save guild ' + error);
+      });
+  };
 
   const clearIcon = () => {
     fetch(`${window.ADMIN_ENV.API_ENDPOINT}/guilds/${data.id}`, {
@@ -84,10 +132,10 @@ const Server = ({ data }) => {
   }, [popoutContextMenu]);
 
   const menuActions = [
-    { name: 'Edit Info', not_implemented_yet: true, action: () => {} },
+    { name: 'Edit Info', not_implemented_yet: false, action: startEditing },
     {
       name: 'Clear Icon',
-      not_implemented_yet: false,
+      not_implemented_yet: !data.icon,
       action: () =>
         setConfirmation({
           summary: `Are you sure you want to clear the server "${data.name}"'s icon?`,
@@ -144,6 +192,12 @@ const Server = ({ data }) => {
     return map[type] ?? 'Text';
   };
 
+  const presenceMap = {};
+  (data.presences ?? []).forEach((presence) => {
+    const presenceUserId = presence.user?.id ?? presence.user_id;
+    if (presenceUserId) presenceMap[presenceUserId] = presence.status;
+  });
+
   return (
     <>
       <div className='mainPage-main-components-sidebar'>
@@ -181,7 +235,17 @@ const Server = ({ data }) => {
             }}
           ></div>
         </div>
-        <div className='mainPage-main-components-sidebar-text'>{data.name}</div>
+        <div className='mainPage-main-components-sidebar-text'>
+          {editing ? (
+            <input
+              className='admin-edit-input'
+              value={draft.name}
+              onChange={(e) => updateDraft({ name: e.target.value })}
+            />
+          ) : (
+            data.name
+          )}
+        </div>
         <div className='mainPage-main-components-sidebar-separator'></div>
         <div className='mainPage-main-components-sidebar-infoLine'>
           <div className='mainPage-main-components-sidebar-label'>Server ID</div>
@@ -223,9 +287,16 @@ const Server = ({ data }) => {
             ? 'HIGH'
             : ((data.verification_level === 2 ? 'MEDIUM' : 'LOW') ?? 'NONE')}
         </div>
-        <div className='mainPage-main-components-sidebar-infoLine'>
+        <div className='mainPage-main-components-sidebar-infoLine' style={{
+          overflow: 'scroll'
+        }}>
           <div className='mainPage-main-components-sidebar-label'>Features</div>
-          {data.features == null || data.features.length === 0 ? 'NONE' : data.features.join(',')}
+          <Checklist
+            options={GUILD_FEATURES}
+            selected={editing ? draft.features : (data.features ?? [])}
+            editing={editing}
+            onToggle={toggleFeature}
+          />
         </div>
         <div className='mainPage-main-components-sidebar-infoLine'>
           <div className='mainPage-main-components-sidebar-label'>
@@ -233,6 +304,16 @@ const Server = ({ data }) => {
           </div>
           {data.default_message_notifications === 1 ? 'Only Mentions' : 'All Messages'}
         </div>
+        {editing && (
+          <div className='admin-edit-actions'>
+            <button className='admin-edit-save' onClick={saveGuild}>
+              Save
+            </button>
+            <button className='admin-edit-cancel' onClick={cancelEditing}>
+              Cancel
+            </button>
+          </div>
+        )}
       </div>
       <div className='mainPage-main-components-main'>
         <div className='mainPage-main-components-wrapper'>
@@ -254,6 +335,7 @@ const Server = ({ data }) => {
                     username={`${member.user.username}#${member.user.discriminator}`}
                     discriminator={member.user.id}
                     id={member.user.id}
+                    status={presenceMap[member.user.id] ?? 'offline'}
                     actuallyServer={false}
                   />
                 ))}

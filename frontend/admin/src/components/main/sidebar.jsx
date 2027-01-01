@@ -4,6 +4,7 @@ import ic_applications from '../../assets/ic_applications.svg?react';
 import ic_archived from '../../assets/ic_archived.svg?react';
 import ic_bots from '../../assets/ic_bots.svg?react';
 import ic_experiments from '../../assets/ic_experiments.svg?react';
+import ic_lockdown from '../../assets/ic_lockdown.jsx';
 import ic_messages from '../../assets/ic_messages.svg?react';
 import ic_reports from '../../assets/ic_reports.svg?react';
 import ic_servers from '../../assets/ic_servers.svg?react';
@@ -87,6 +88,13 @@ const Sidebar = ({ active }) => {
             name='Updates'
             Icon={ic_updates}
             active={active}
+          ></SidebarMenuItem>
+          <SidebarMenuItem
+            path='/lockdown'
+            name='Lockdown'
+            Icon={ic_lockdown}
+            active={active}
+            disabled={privilege < PRIVILEGE.ADMIN}
           ></SidebarMenuItem>
           <SidebarMenuItem
             path='/settings'

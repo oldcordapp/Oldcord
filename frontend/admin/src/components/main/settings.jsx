@@ -5,13 +5,6 @@ import { useAuthUser } from '../context/AuthContext';
 import Avatar from './avatar';
 import Sidebar from './sidebar';
 
-const LOCKDOWN_DEFAULTS = {
-  enabled: false,
-  block_registrations: true,
-  ratelimit_divisor: 5,
-  slowdown_ms: 1000,
-};
-
 const toList = (text) =>
   text
     .split(/[\n,]/)
@@ -46,7 +39,7 @@ const Settings = () => {
           return;
         }
 
-        const loaded = { ...config, lockdown: { ...LOCKDOWN_DEFAULTS, ...config.lockdown } };
+        const loaded = { ...config };
 
         setData(loaded);
         setOriginal(loaded);
@@ -86,7 +79,6 @@ const Settings = () => {
         flags: toList(flagsText),
       },
       ratelimit_config: { enabled: !!data.ratelimit_config?.enabled },
-      lockdown: data.lockdown,
     };
 
     if (data.token_secret !== original.token_secret) body.token_secret = data.token_secret;
@@ -139,20 +131,6 @@ const Settings = () => {
         placeholder={placeholder}
         value={path.reduce((obj, key) => obj?.[key], data) ?? ''}
         onChange={(e) => set(path, e.target.value)}
-      />
-    </div>
-  );
-
-  const numberField = (label, path, min, max) => (
-    <div className='mainPage-main-components-sidebar-infoLine pd2'>
-      <div className='mainPage-main-components-sidebar-label'>{label}</div>
-      <input
-        className='input-field'
-        type='number'
-        min={min}
-        max={max}
-        value={path.reduce((obj, key) => obj?.[key], data) ?? 0}
-        onChange={(e) => set(path, Math.min(max, Math.max(min, parseInt(e.target.value) || 0)))}
       />
     </div>
   );
@@ -218,25 +196,6 @@ const Settings = () => {
                 {status && <div className='settings-message settings-status'>{status}</div>}
                 {data && (
                   <>
-                  {card(
-                    'Instance Lockdown',
-                    <>
-                      {toggle('Lockdown Enabled', ['lockdown', 'enabled'])}
-                      {toggle('Block Registrations', ['lockdown', 'block_registrations'])}
-                      {numberField(
-                        'Rate Limit Divisor (limits are divided by this)',
-                        ['lockdown', 'ratelimit_divisor'],
-                        1,
-                        100,
-                      )}
-                      {numberField(
-                        'Global Slowdown (ms added to every request)',
-                        ['lockdown', 'slowdown_ms'],
-                        0,
-                        10000,
-                      )}
-                    </>,
-                  )}
                   {card(
                     'Secrets',
                     <>
