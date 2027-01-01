@@ -193,7 +193,6 @@ const globalUtils = {
       (1 << 6) | // House Bravery
       (1 << 7) | // House Brilliance
       (1 << 8) | // House Balance
-      (1 << 9) | // Early Supporter
       (1 << 14); // Bug Hunter Level 2
 
     const cleanFlags = flags || 0;

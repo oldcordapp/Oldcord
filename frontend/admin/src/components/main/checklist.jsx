@@ -3,10 +3,10 @@ export const USER_FLAGS = [
   { key: 'PARTNER', label: 'Partnered Server Owner', bit: 1 << 1 },
   { key: 'HYPESQUAD', label: 'HypeSquad Events', bit: 1 << 2 },
   { key: 'BUG_HUNTER_LEVEL_1', label: 'Bug Hunter', bit: 1 << 3 },
+  { key: 'BUG_HUNTER_LEVEL_2', label: 'Bug Hunter Level 2', bit: 1 << 14 },
   { key: 'HOUSE_BRAVERY', label: 'HypeSquad Bravery', bit: 1 << 6 },
   { key: 'HOUSE_BRILLIANCE', label: 'HypeSquad Brilliance', bit: 1 << 7 },
   { key: 'HOUSE_BALANCE', label: 'HypeSquad Balance', bit: 1 << 8 },
-  { key: 'EARLY_SUPPORTER', label: 'Early Supporter', bit: 1 << 9 },
 ];
 
 export const GUILD_FEATURES = [
