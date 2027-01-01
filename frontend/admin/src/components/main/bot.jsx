@@ -237,9 +237,9 @@ const Bot = ({ data }) => {
       <div className='mainPage-main-components-sidebar'>
         <Ic_dots
           style={{
-            width: '12px',
-            height: '12px',
-            color: 'gray',
+            width: '24px',
+            height: '24px',
+            fill: '#3834348a',
             position: 'absolute',
             right: '10px',
             top: '10px',
