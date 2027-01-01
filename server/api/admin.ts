@@ -165,21 +165,8 @@ router.get('/bots/:userid', staffAccessMiddleware(3), async (req: Request, res: 
               discriminator: true,
               avatar: true,
               public: true,
+              flags: true,
               require_code_grant: true,
-              application: {
-                select: {
-                  id: true,
-                  name: true,
-                  description: true,
-                  owner: {
-                    select: {
-                      id: true,
-                      username: true,
-                      discriminator: true,
-                    },
-                  },
-                },
-              },
             },
           },
         },
@@ -203,12 +190,13 @@ router.get('/bots/:userid', staffAccessMiddleware(3), async (req: Request, res: 
       return res.status(404).json(errors.response_404.UNKNOWN_APPLICATION);
     }
 
-    const userWithGuilds = {
-      ...userRet,
-      guilds,
-    };
+    const { bot, ...application } = userRet;
 
-    return res.status(200).json(userWithGuilds);
+    return res.status(200).json({
+      ...bot,
+      application,
+      guilds,
+    });
   } catch (error) {
     logText(error, 'error');
 
