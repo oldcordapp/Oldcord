@@ -316,7 +316,10 @@ router.post(
       }
 
       if (account.disabled_until) {
-        return res.status(403).json(errors.response_403.ACCOUNT_DISABLED);
+        return res.status(403).json({
+          code: 20013,
+          email: 'This account is disabled',
+        }); //needs to be email: here not message:
       } //figure this original one out from 2017
 
       let emailToken: string | null = globalUtils.generateString(60);
