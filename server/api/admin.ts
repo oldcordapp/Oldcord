@@ -166,6 +166,20 @@ router.get('/bots/:userid', staffAccessMiddleware(3), async (req: Request, res: 
               avatar: true,
               public: true,
               require_code_grant: true,
+              application: {
+                select: {
+                  id: true,
+                  name: true,
+                  description: true,
+                  owner: {
+                    select: {
+                      id: true,
+                      username: true,
+                      discriminator: true,
+                    },
+                  },
+                },
+              },
             },
           },
         },
