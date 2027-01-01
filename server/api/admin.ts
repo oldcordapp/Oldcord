@@ -21,7 +21,6 @@ import globalUtils from '../helpers/globalutils.ts';
 import { deconstruct, generate } from '../helpers/snowflake.ts';
 import { prisma } from '../prisma.ts';
 import type { Account } from '../types/account.ts';
-import type { Message } from '../types/message.ts';
 import { AdminDeleteUserRequest } from '../types/requests/adminDeleteRequest.ts';
 import { AdminDisableUserRequest } from '../types/requests/adminDisableUserRequest.ts';
 import { AdminReportUpdateRequest } from '../types/requests/adminReportUpdateRequest.ts';
@@ -727,7 +726,6 @@ router.get('/messages', staffAccessMiddleware(2), async (req: Request, res: Resp
     let messageId: string | null = req.query.messageId as string;
     let context: string | null = req.query.context as string;
     let cdnLink: string | null = req.query.cdnLink as string;
-    let message;
 
     const normalizeParam = (param: string) => {
       if (param === 'null' || param === 'undefined' || param === '') {
@@ -772,7 +770,7 @@ router.get('/messages', staffAccessMiddleware(2), async (req: Request, res: Resp
     }
 
     if (messageId) {
-      message = await prisma.message.findUnique({
+      const message = await prisma.message.findUnique({
         where: {
           message_id: messageId,
         },
@@ -782,7 +780,7 @@ router.get('/messages', staffAccessMiddleware(2), async (req: Request, res: Resp
         return res.status(404).json(errors.response_404.UNKNOWN_MESSAGE);
       }
 
-      channelId ??= message.channel_id;
+      channelId = message.channel_id;
     }
 
     if (!channelId) {
@@ -802,45 +800,11 @@ router.get('/messages', staffAccessMiddleware(2), async (req: Request, res: Resp
       return res.status(404).json(errors.response_404.UNKNOWN_CHANNEL);
     }
 
-    const retMessages: Message[] = [];
-    const targetMessageId = messageId;
-    const messagesBefore = await globalUtils.getChannelMessages(
-      channelId,
-      '',
-      25,
-      targetMessageId,
-      null,
-      false,
-    ); // move this to use the ChannelService.getChannelMessages function
+    const messages = messageId
+      ? await MessageService.getMessagesAround(channelId, messageId, 50)
+      : await MessageService.getChannelMessages(channelId, 25);
 
-    retMessages.push(...messagesBefore);
-
-    if (message != null) {
-      retMessages.push(message as unknown as Message);
-    }
-
-    const messagesAfter = await globalUtils.getChannelMessages(
-      channelId,
-      '',
-      25,
-      null,
-      targetMessageId,
-      false,
-    ); // move this to use the ChannelService.getChannelMessages function
-
-    retMessages.push(...messagesAfter);
-
-    const uniqueMessagesMap = new Map<string, Message>();
-
-    for (const msg of retMessages) {
-      uniqueMessagesMap.set(msg.id, msg);
-    }
-
-    const finalMessages = Array.from(uniqueMessagesMap.values());
-
-    finalMessages.sort((a, b) => a.id.localeCompare(b.id));
-
-    return res.status(200).json(finalMessages);
+    return res.status(200).json(messages.reverse());
   } catch (error) {
     logText(error, 'error');
 

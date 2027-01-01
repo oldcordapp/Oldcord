@@ -24,8 +24,7 @@ router.post(
           description: description,
           subject: subject,
           problem: problem,
-          // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-          email_address: email_address!,
+          email_address: email_address ?? 'No email address provided',
           id: generate(),
           action: 'PENDING',
         },
