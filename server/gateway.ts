@@ -194,12 +194,22 @@ export class GatewayServer extends EventEmitter {
   }
 
   private async handleClientMessage(socket: WebSocket, data: Buffer) {
-    try {
-      socket.hb?.reset();
+    socket.hb?.reset();
 
+    let packet: GatewayPayload;
+
+    try {
       const raw =
         socket.wantsEtf && erlpack ? erlpack.unpack(data) : JSON.parse(data.toString('utf-8'));
-      const packet = parseGatewayPayload(raw);
+      packet = parseGatewayPayload(raw);
+    } catch (error) {
+      this.debug(`Invalid payload: ${error instanceof Error ? error.message : String(error)}`);
+
+      socket.close(4002, 'Invalid payload');
+      return;
+    }
+
+    try {
       const handler = gatewayHandlers[packet.op];
 
       if (!QUIET_OPCODES.includes(packet.op)) {
