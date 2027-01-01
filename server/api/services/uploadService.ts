@@ -309,7 +309,7 @@ export const UploadService = {
     return `${cfg.secure ? 'https' : 'http'}://${cfg.base_url}${globalUtils.nonStandardPort ? `:${String(cfg.port)}` : ''}`;
   },
 
-  // Removes every file under each prefix, then purges the attachment urls from Cloudflare
+  // Removes every file under each prefix, then purges the attachment and avatar urls from Cloudflare
   async removeFiles(prefixes: string[]): Promise<void> {
     const removed: string[] = [];
 
@@ -332,9 +332,19 @@ export const UploadService = {
         .filter((key) => key.startsWith('attachments/'))
         .map((key) => `${this.attachmentOrigin()}/${key}`),
     );
+
+    const avatarDirs = new Set(
+      removed.filter((key) => key.startsWith('avatars/')).map((key) => `${dirname(key)}/`),
+    );
+    const host = this.attachmentOrigin().replace(/^https?:\/\//, '');
+
+    await this.purgeCdn(
+      [...avatarDirs].map((dir) => `${host}/${dir}`),
+      'prefixes',
+    );
   },
 
-  async purgeCdn(urls: string[]): Promise<void> {
+  async purgeCdn(urls: string[], field: 'files' | 'prefixes' = 'files'): Promise<void> {
     const { CLOUDFLARE_ZONE_ID, CLOUDFLARE_PURGE_TOKEN } = process.env;
 
     if (!CLOUDFLARE_ZONE_ID || !CLOUDFLARE_PURGE_TOKEN || urls.length === 0) return;
@@ -350,7 +360,7 @@ export const UploadService = {
               Authorization: `Bearer ${CLOUDFLARE_PURGE_TOKEN}`,
               'Content-Type': 'application/json',
             },
-            body: JSON.stringify({ files: urls.slice(i, i + 30) }),
+            body: JSON.stringify({ [field]: urls.slice(i, i + 30) }),
             signal: AbortSignal.timeout(5000),
           },
         );

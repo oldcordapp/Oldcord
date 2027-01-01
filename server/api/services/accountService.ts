@@ -524,6 +524,45 @@ export const AccountService = {
     return AccountDeletionResult.Deleted;
   },
 
+  async clearAvatar(userId: string): Promise<void> {
+    await UploadService.removeFiles([`avatars/${userId}`]);
+
+    await prisma.$transaction([
+      prisma.user.updateMany({ where: { id: userId }, data: { avatar: null } }),
+      prisma.bot.updateMany({ where: { id: userId }, data: { avatar: null } }),
+    ]);
+
+    const account = (await this.getById(userId)) as Account | null;
+
+    if (!account) return;
+
+    const user = globalUtils.miniUserObject(account);
+
+    await events.toUser(userId, 'USER_UPDATE', {
+      ...user,
+      email: account.email,
+      verified: account.verified,
+      claimed: account.claimed,
+      mfa_enabled: account.mfa_enabled,
+      flags: account.flags,
+    });
+
+    const memberships = await prisma.member.findMany({
+      where: { user_id: userId },
+      select: { guild_id: true, roles: true },
+    });
+
+    await Promise.all(
+      memberships.map((m) =>
+        events.toGuild(m.guild_id, 'GUILD_MEMBER_UPDATE', {
+          roles: m.roles as string[],
+          user,
+          guild_id: m.guild_id,
+        }),
+      ),
+    );
+  },
+
   async deleteBot(botId: string): Promise<void> {
     const bot = await prisma.bot.findUnique({
       where: { id: botId },

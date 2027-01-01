@@ -20,24 +20,17 @@ const User = ({ data }) => {
   const user_data = JSON.parse(localStorage.getItem('user_data'));
 
   const clearAvatar = () => {
-    fetch(`${window.ADMIN_ENV.API_ENDPOINT}/admin/users/${data.id}`, {
+    fetch(`${window.ADMIN_ENV.API_ENDPOINT}/admin/users/${data.id}/avatar`, {
       headers: {
         Authorization: localStorage.getItem('token').replace(/"/g, ''),
         'Content-Type': 'application/json',
         Cookie: 'release_date=october_5_2017;',
       },
-      method: 'PATCH',
-      body: JSON.stringify({
-        avatar: null,
-        name: data.name,
-      }),
+      method: 'DELETE',
     })
       .then((response) => {
-        return response.json();
-      })
-      .then((data) => {
-        if (data.code > 400) {
-          console.log('failed to clear avatar: ' + data);
+        if (!response.ok) {
+          console.log('failed to clear avatar: ' + response.status);
         }
 
         location.reload();
@@ -74,6 +67,28 @@ const User = ({ data }) => {
       })
       .catch((error) => {
         console.log('failed to disable user ' + error);
+      });
+
+    closeConfirmation();
+  };
+
+  const reinstateUser = (internal_reason) => {
+    fetch(`${window.ADMIN_ENV.API_ENDPOINT}/admin/users/${data.id}/moderate/enable`, {
+      headers: {
+        Authorization: localStorage.getItem('token').replace(/"/g, ''),
+        'Content-Type': 'application/json',
+        Cookie: 'release_date=october_5_2017;',
+      },
+      method: 'POST',
+      body: JSON.stringify({
+        internal_reason: internal_reason,
+      }),
+    })
+      .then(() => {
+        location.reload();
+      })
+      .catch((error) => {
+        console.log('failed to reinstate user ' + error);
       });
 
     closeConfirmation();
@@ -121,25 +136,29 @@ const User = ({ data }) => {
     { name: 'Edit Info', not_implemented_yet: true, action: () => {} },
     {
       name: 'Clear Avatar',
-      not_implemented_yet: true,
+      not_implemented_yet: !data.avatar || (user_data && user_data.id === data.id),
       action: () =>
         setConfirmation({
-          summary: `Are you sure you want to clear "${data.username}"'s avatar?`,
+          summary: `Are you sure you want to clear "${data.username}"'s avatar? This permanently deletes their avatar files.`,
           onYes: clearAvatar,
         }),
     },
     {
-      name: 'Disable',
+      name: data.disabled_until ? 'Reinstate' : 'Disable',
       not_implemented_yet: user_data && user_data.id === data.id,
       action: () => {
         setInputPopup({
-          summary: `Are you sure you want to disable "${data.username}"?`,
+          summary: `Are you sure you want to ${data.disabled_until ? 'reinstate' : 'disable'} "${data.username}"?`,
           fieldType: 'text',
           field: `Internal Reason`,
           showFieldSpan: false,
           cancelName: `No`,
           onComplete: (internal_reason) => {
-            disableUser(internal_reason);
+            if (data.disabled_until) {
+              reinstateUser(internal_reason);
+            } else {
+              disableUser(internal_reason);
+            }
           }, //to-do add support for temporary disabling
           completeName: `Yes`,
         });

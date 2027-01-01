@@ -61,6 +61,7 @@ router.get('/users/:userid', staffAccessMiddleware(3), async (req: Request, res:
           avatar: true,
           bot: true,
           flags: true,
+          disabled_until: true,
           private_channels: true,
           guild_settings: true,
         },
@@ -118,7 +119,7 @@ router.get('/users/:userid', staffAccessMiddleware(3), async (req: Request, res:
     const userRetTotal = {
       ...userWithoutSettings,
       guilds,
-      formattedBots,
+      bots: formattedBots,
     };
 
     return res.status(200).json(userRetTotal);
@@ -142,7 +143,7 @@ router.get('/bots/:userid', staffAccessMiddleware(3), async (req: Request, res: 
       return res.status(404).json(errors.response_404.UNKNOWN_APPLICATION);
     } // there is no point renaming this shit tbh
 
-    const [userRet, guilds] = await Promise.all([
+    const [userRet, guilds, botUser] = await Promise.all([
       prisma.application.findUnique({
         where: {
           id: userid as string,
@@ -182,6 +183,11 @@ router.get('/bots/:userid', staffAccessMiddleware(3), async (req: Request, res: 
           icon: true,
         },
       }),
+
+      prisma.user.findUnique({
+        where: { id: userid as string },
+        select: { disabled_until: true },
+      }),
     ]);
 
     if (!userRet) {
@@ -192,6 +198,7 @@ router.get('/bots/:userid', staffAccessMiddleware(3), async (req: Request, res: 
 
     return res.status(200).json({
       ...bot,
+      disabled_until: botUser?.disabled_until ?? null,
       application,
       guilds,
     });
@@ -220,6 +227,7 @@ router.get('/guilds/:guildid', staffAccessMiddleware(3), async (req: Request, re
 
     return res.status(200).json({
       ...GuildService._formatResponse(guild),
+      creation_date: guild.creation_date,
       owner: globalUtils.miniUserObject(guild.owner as User),
     });
   } catch (error) {
@@ -438,6 +446,87 @@ router.post(
         logText(error, 'error');
         return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
       }
+    } catch (error) {
+      logText(error, 'error');
+
+      return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+    }
+  },
+);
+
+router.post(
+  '/users/:userid/moderate/enable',
+  staffAccessMiddleware(3),
+  userMiddleware,
+  missingField('internal_reason'),
+  validateBody(AdminDeleteUserRequest),
+  async (req: Request, res: Response) => {
+    try {
+      const user = req.user;
+
+      if (user.id === req.account.id || req.is_user_staff) {
+        return res
+          .status(404)
+          .json(user.bot ? errors.response_404.UNKNOWN_BOT : errors.response_404.UNKNOWN_USER);
+      }
+
+      if (!user.disabled_until) {
+        return res.status(400).json({ code: 400, message: 'This account is not disabled.' });
+      }
+
+      const { internal_reason } = req.body as AdminDeleteUserRequest;
+
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { disabled_until: null, disabled_reason: null },
+      });
+
+      const audit_log = req.staff_details.audit_log;
+      const moderation_id = generate();
+
+      const audit_entry = {
+        moderation_id: moderation_id,
+        timestamp: deconstruct(moderation_id).date.toISOString(),
+        action: 'enable_user',
+        moderated: {
+          id: user.id,
+        },
+        reasoning: internal_reason,
+      } as StaffAuditLogEntry;
+
+      audit_log.push(audit_entry);
+
+      await prisma.staff.update({
+        where: { user_id: req.staff_details.user_id },
+        data: { audit_log: audit_log as unknown as InputJsonValue },
+      });
+
+      return res.status(200).json(audit_entry);
+    } catch (error) {
+      logText(error, 'error');
+
+      return res.status(500).json(errors.response_500.INTERNAL_SERVER_ERROR);
+    }
+  },
+);
+
+router.delete(
+  '/users/:userid/avatar',
+  staffAccessMiddleware(3),
+  userMiddleware,
+  async (req: Request, res: Response) => {
+    try {
+      const user = req.user;
+
+      if (user.id === req.account.id || req.is_user_staff) {
+        return res
+          .status(404)
+          .json(user.bot ? errors.response_404.UNKNOWN_BOT : errors.response_404.UNKNOWN_USER);
+      }
+
+      await AccountService.clearAvatar(user.id);
+
+      return res.status(204).send();
     } catch (error) {
       logText(error, 'error');
 
