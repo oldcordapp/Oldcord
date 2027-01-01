@@ -6,7 +6,7 @@ import type { Activity, Game, Presence } from './presence.ts';
 
 const heartbeatPayload = z.object({
   op: z.literal(1),
-  d: z.number().nullable(),
+  d: z.number().nullish(),
   s: z.int().nullish(),
   t: z.string().nullish(),
 });
@@ -15,12 +15,12 @@ const identifyPayload = z.object({
   op: z.literal(2),
   d: z.object({
     token: z.string(),
-    properties: z.looseObject({}).optional(),
-    compress: z.boolean().optional(),
-    large_threshold: z.number().min(50).max(250).optional(),
-    shard: z.tuple([z.number(), z.number()]).optional(),
+    properties: z.looseObject({}).nullish(),
+    compress: z.boolean().nullish(),
+    large_threshold: z.number().nullish(),
+    shard: z.tuple([z.number(), z.number()]).nullish(),
     intents: z.number().nullish(),
-    presence: z.looseObject({}).optional(),
+    presence: z.looseObject({}).nullish(),
   }),
   s: z.int().nullish(),
   t: z.string().nullish(),
@@ -31,7 +31,7 @@ const resumePayload = z.object({
   d: z.object({
     token: z.string(),
     session_id: z.string(),
-    seq: z.number(),
+    seq: z.number().nullable(),
   }),
   s: z.int().nullish(),
   t: z.string().nullish(),
@@ -67,6 +67,18 @@ export const GatewayPayloadSchema = z.union([
 ]);
 
 export type GatewayPayload = z.infer<typeof GatewayPayloadSchema>;
+
+const strictSchemas: Record<number, z.ZodType<GatewayPayload> | undefined> = {
+  1: heartbeatPayload,
+  2: identifyPayload,
+  6: resumePayload,
+  10: heartbeatInfoPayload,
+};
+
+export function parseGatewayPayload(raw: unknown): GatewayPayload {
+  const op = (raw as { op?: number } | null)?.op ?? -1;
+  return (strictSchemas[op] ?? FallbackGatewayPayloadSchema).parse(raw);
+}
 
 export enum GatewayOpcode {
   DISPATCH = 0,

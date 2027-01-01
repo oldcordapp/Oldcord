@@ -11,7 +11,7 @@ import ctx from './context.ts';
 import { gatewayHandlers } from './handlers/gateway.js';
 import globalUtils from './helpers/globalutils.js';
 import { logText } from './helpers/logger.ts';
-import { GatewayOpcode, type GatewayPayload, GatewayPayloadSchema } from './types/gateway.ts';
+import { GatewayOpcode, type GatewayPayload, parseGatewayPayload } from './types/gateway.ts';
 
 let erlpack: typeof import('erlpack') | null = null;
 
@@ -33,6 +33,12 @@ const DeflationSettings = {
 
 const HEARTBEAT_INTERVAL = 45000;
 const TIMEOUT_MAX = 65000;
+
+const QUIET_OPCODES: number[] = [
+  GatewayOpcode.HEARTBEAT,
+  GatewayOpcode.IDENTIFY,
+  GatewayOpcode.RESUME,
+];
 
 export class GatewayServer extends EventEmitter {
   public server: WebSocketServer | null = null;
@@ -193,16 +199,14 @@ export class GatewayServer extends EventEmitter {
 
       const raw =
         socket.wantsEtf && erlpack ? erlpack.unpack(data) : JSON.parse(data.toString('utf-8'));
-      const packet = GatewayPayloadSchema.parse(raw);
+      const packet = parseGatewayPayload(raw);
       const handler = gatewayHandlers[packet.op];
 
-      const heartbeatOpcode: number = GatewayOpcode.HEARTBEAT;
-
-      if (packet.op !== heartbeatOpcode) {
+      if (!QUIET_OPCODES.includes(packet.op)) {
         this.debug(
           `Incoming -> ${socket.wantsEtf ? JSON.stringify(packet) : data.toString('utf-8')}`,
         );
-      } //ignore heartbeat stuff
+      } //ignore heartbeats, and identify/resume since they contain tokens
 
       // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
       if (handler) {

@@ -4,7 +4,7 @@ import { type RawData, WebSocket } from 'ws';
 import ctx from './context.ts';
 import { mrHandlers, OPCODES } from './handlers/mr.ts';
 import { logText } from './helpers/logger.ts';
-import { type GatewayPayload, GatewayPayloadSchema } from './types/gateway.ts';
+import { type GatewayPayload, parseGatewayPayload } from './types/gateway.ts';
 
 interface MediaServerNode {
   socket: WebSocket;
@@ -169,7 +169,7 @@ export class MediaRelayServer extends EventEmitter {
   public async handleClientMessage(socket: WebSocket, data: RawData) {
     try {
       const raw_data = Buffer.from(data as never).toString('utf-8');
-      const packet: GatewayPayload = GatewayPayloadSchema.parse(JSON.parse(raw_data));
+      const packet: GatewayPayload = parseGatewayPayload(JSON.parse(raw_data));
 
       this.debug(`Incoming -> ${raw_data}`);
 
