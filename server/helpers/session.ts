@@ -808,6 +808,31 @@ class session implements Session {
           channelUsers.forEach((user) => users.add(user));
 
         filteredDMs.push(chan);
+
+        const dmAck = await prisma.acknowledgement.findUnique({
+          where: {
+            user_id_channel_id: {
+              user_id: this.user.id,
+              channel_id: chan.id,
+            },
+          },
+        });
+
+        this.read_states.push(
+          dmAck
+            ? {
+                id: dmAck.channel_id,
+                mention_count: dmAck.mention_count,
+                last_message_id: dmAck.message_id,
+                last_pin_timestamp: dmAck.last_pin_timestamp ?? '0',
+              }
+            : {
+                id: chan.id,
+                last_message_id: chan.last_message_id ?? null,
+                last_pin_timestamp: '0',
+                mention_count: 0,
+              },
+        );
       }
 
       const connectedAccounts = await AccountService.getConnectedAccounts(this.user.id);

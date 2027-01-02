@@ -55,6 +55,14 @@ const hexToDecimal = (hex: string): number => {
   return parseInt(cleanHex, 16);
 };
 
+const clampMediaDimensions = (width: number, height: number, max = 800) => {
+  if (width <= max && height <= max) return { width, height };
+
+  const scale = Math.min(max / width, max / height);
+
+  return { width: Math.round(width * scale), height: Math.round(height * scale) };
+};
+
 export interface MediaDimensions {
   url: string;
   width: number;
@@ -507,8 +515,7 @@ const embedder = {
               ? {
                   proxy_url: `/proxy/${encodeURIComponent(result.image.url)}`,
                   url: result.image.url,
-                  width: result.image.width > 800 ? 800 : result.image.width,
-                  height: result.image.height > 800 ? 800 : result.image.height,
+                  ...clampMediaDimensions(result.image.width, result.image.height),
                 }
               : null;
         }

@@ -99,7 +99,7 @@ export default {
   name: 'Open Selector',
   description: 'Adds an "Open Selector" option to the settings cog right-click menu.',
   authors: ['Oldcord Team'],
-  mandatory: true,
+  mandatory: false,
   configurable: true,
   defaultEnabled: true,
   compatibleBuilds: 'all',
