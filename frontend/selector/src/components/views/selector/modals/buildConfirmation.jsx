@@ -14,7 +14,7 @@ export default function ({ isOpen, onClose, onConfirm, selectedBuild, enabledPlu
   const [displayedPlugins, setDisplayedPlugins] = useState(enabledPlugins);
   const { plugins } = useOldplugerPlugins();
 
-  const oldplungerEnabled = cookieManager.get('oldplunger_enabled');
+  const oldplungerEnabled = cookieManager.get('oldplunger_enabled') !== 'false';
 
   useEffect(() => {
     if (selectedBuild) {
@@ -47,7 +47,7 @@ export default function ({ isOpen, onClose, onConfirm, selectedBuild, enabledPlu
     >
       <div style={{ paddingBottom: '20px' }}>
         <Text variant='body'>Selected Build: {displayedBuild}</Text>
-        {oldplungerEnabled !== 'true' &&
+        {!oldplungerEnabled &&
           displayedPlugins &&
           displayedPlugins.legacy &&
           displayedPlugins.legacy.length > 0 && (
@@ -64,7 +64,7 @@ export default function ({ isOpen, onClose, onConfirm, selectedBuild, enabledPlu
               </ul>
             </>
           )}
-        {oldplungerEnabled === 'true' &&
+        {oldplungerEnabled &&
           displayedPlugins &&
           displayedPlugins.oldplunger &&
           displayedPlugins.oldplunger.length > 0 && (
@@ -81,7 +81,7 @@ export default function ({ isOpen, onClose, onConfirm, selectedBuild, enabledPlu
               </ul>
             </>
           )}
-        {oldplungerEnabled === 'true' && (
+        {oldplungerEnabled && (
           <InfoCard style={{ marginTop: '20px', marginBottom: '0' }}>
             Oldplunger is enabled! Oldplunger is Discord mod that replaces the legacy patching
             system. As such, old patches will not be applied.

@@ -94,7 +94,7 @@ class Bootloader {
 
       // Load the mod immediately before loading Discord locally
       this.oldplunger =
-        document.cookie.includes('oldplunger_enabled=true') &&
+        utils.isOldplungerEnabled() &&
         (await import(`${location.protocol}//${window.location.host}/assets/oldplunger/index.js`));
 
       const envCheck = await this.checkEnvironment();

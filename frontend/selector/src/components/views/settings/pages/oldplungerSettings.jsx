@@ -10,7 +10,7 @@ const oldplungerEnabledKey = 'oldplunger_enabled';
 
 export default function () {
   const [oldplungerEnabled, setOldplungerEnabled] = useState(
-    cookieManager.get(oldplungerEnabledKey) === 'true' ? true : false,
+    cookieManager.get(oldplungerEnabledKey) !== 'false',
   );
 
   function enableOldplunger() {

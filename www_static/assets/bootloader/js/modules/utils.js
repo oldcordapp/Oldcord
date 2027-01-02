@@ -4,7 +4,8 @@ export const utils = {
   },
 
   isOldplungerEnabled() {
-    return document.cookie.includes('oldplunger_enabled=true');
+    // Oldplunger is on by default; only an explicit opt-out disables it.
+    return !document.cookie.includes('oldplunger_enabled=false');
   },
 
   loadLog(message, status = 'info') {
